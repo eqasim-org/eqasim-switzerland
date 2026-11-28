@@ -377,13 +377,16 @@ def _figure_directory(context):
     # Output placement is run metadata, read from Synpp's global config so a
     # reporting destination does not become an input to every computational stage.
     config = getattr(context, "pipeline_config", {})
-    if not config.get("output_path"):
-        return None
-    return (
-        Path(config["output_path"]).expanduser().resolve()
-        / str(config.get("output_id") or "")
-        / "monitoring"
-    )
+    if config.get("output_path"):
+        directory = Path(config["output_path"]).expanduser().resolve()
+        if config.get("output_id"):
+            directory /= str(config["output_id"])
+    else:
+        working = getattr(context, "working_directory", None)
+        if working is None:
+            return None
+        directory = Path(working).expanduser().resolve()
+    return directory / "monitoring"
 
 
 def figure_path(context, module):

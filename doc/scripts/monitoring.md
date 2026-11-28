@@ -34,8 +34,16 @@ Each working directory contains `state.json` and `performance.json`,
 plus timestamped JSON run archives. Images are written directly to
 `<output_path>/<output_id>/monitoring/sumo.png` and
 `<output_path>/<output_id>/monitoring/mode_choice.png` (or `<package>.png`).
-The output location comes from Synpp’s global run configuration; when no
-`output_path` is configured, JSON monitoring continues without writing figures. Existing SUMO monitoring records remain usable
+The output location comes from Synpp's shared runtime metadata:
+
+- With `output_path` and `output_id`: `<output_path>/<output_id>/monitoring/`.
+- With only `output_path`: `<output_path>/monitoring/`.
+- Without `output_path`: `<working_directory>/monitoring/`; an `output_id` alone is ignored.
+
+JSON and checkpoints always remain in the working directory. Figures require an
+output path or working directory. Synpp forwards output settings only when they
+are present in the run config; stages need not register them individually.
+Existing SUMO monitoring records remain usable
 at their previous paths. Reports contain the module name, original run/job IDs,
 stage wall time, sampled peak process-tree RSS, sampled CPU time and disk I/O.
 A separate background worker per active package samples every two seconds.

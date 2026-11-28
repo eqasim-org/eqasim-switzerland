@@ -62,8 +62,9 @@ update every five seconds. The latest combined report is available at:
 <working_directory>/sumo_monitoring/performance.json
 ```
 
-JSON stays in the working directory; the figure is written directly to the output
-folder without an export step. Each execution also writes a JSON archive under
+JSON stays in the working directory; the figure is written directly without an
+export step. With only `output_path`, use `<output_path>/monitoring/sumo.png`.
+Without `output_path`, use `<working_directory>/monitoring/sumo.png`. Each execution also writes a JSON archive under
 `sumo_monitoring/<timestamp>_<pid>/`. Normal interpreter shutdown finalizes the
 last update. An abrupt termination leaves the latest complete checkpoint and
 figure. Monitoring failures are logged without replacing stage exceptions.
