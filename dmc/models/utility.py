@@ -33,15 +33,7 @@ def build(context, arrays, beta, modes, *, power, maximum, exp):
         elif mode == 'pt':
             for endpoint in ['origin', 'destination']:
                 value += beta[f'beta_pt_{endpoint}_quality'] * power(arrays[f'{endpoint}PtQuality'], beta[f'gamma_pt_{endpoint}_quality'])
-            for name in ['in_vehicle', 'access_egress']:
-                value += beta[f'beta_pt_{name}_time_min'] * power(arrays[f'pt_{name}_time_min'] / constants.TIME_SCALE_MIN, beta[f'lambda_pt_{name}_time'])
-            value += beta['beta_pt_transfer_time_min'] * maximum(arrays['pt_transfer_time_min'], 0.) / constants.TIME_SCALE_MIN
-            count = maximum(arrays['pt_transfers'], 0.)
-            q = beta['transfer_count_power']
-            transformed = ((1. + count)**q - 1.) / (2.**q - 1.)
-            x = maximum(distance, 0.) / beta['transfer_peak_km']
-            transformed *= 1. + beta['transfer_amplitude'] * power(x * exp(1. - x), beta['transfer_shape'])
-            value += beta['beta_pt_transfers'] * transformed
+            value += pt_routing_utility(arrays, beta, power=power, maximum=maximum, exp=exp)
             value += beta['beta_cost_CHF'] * arrays['pt_cost_CHF'] * cost_factor
         else:
             exponent = 'lambda_car_passenger_travel_time' if mode == 'car_passenger' else f'lambda_{mode}'
@@ -57,3 +49,22 @@ def build(context, arrays, beta, modes, *, power, maximum, exp):
                 value += beta['beta_passenger_history_any'] * arrays['passenger_history_any']
         result[mode] = value
     return result
+
+
+def pt_routing_utility(arrays, beta, *, power, maximum, exp, time_scale=constants.TIME_SCALE_MIN):
+    """PT time and transfer terms, shared with departure-time selection.
+
+    Euclidean distance modulates the penalty for transfers even when the trip's
+    endpoints are fixed. Person, location, monetary cost and ASC terms are separate.
+    """
+    value = 0.
+    for name in ['in_vehicle', 'access_egress']:
+        value += beta[f'beta_pt_{name}_time_min'] * power(
+            arrays[f'pt_{name}_time_min'] / time_scale, beta[f'lambda_pt_{name}_time'])
+    value += beta['beta_pt_transfer_time_min'] * maximum(arrays['pt_transfer_time_min'], 0.) / time_scale
+    count = maximum(arrays['pt_transfers'], 0.)
+    q = beta['transfer_count_power']
+    transformed = ((1. + count)**q - 1.) / (2.**q - 1.)
+    x = maximum(arrays['euclidean_distance_km'], 0.) / beta['transfer_peak_km']
+    transformed *= 1. + beta['transfer_amplitude'] * power(x * exp(1. - x), beta['transfer_shape'])
+    return value + beta['beta_pt_transfers'] * transformed
