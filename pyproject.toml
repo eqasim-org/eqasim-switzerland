@@ -65,7 +65,7 @@ dependencies = [
 override-dependencies = ["pandas>=3.0.2"]
 
 [tool.uv.sources]
-synpp = { git = "https://github.com/matsim-eth/synpp.git", rev = "e7a1b44fee4c6c5f395244085b9a23f65d5fbb70" }
+synpp = { git = "https://github.com/matsim-eth/synpp.git", rev = "9cdf67740660ec9cbefd5603561c86de3b294d3a" }
 torch = { index = "pytorch-cpu" }
 
 [[tool.uv.index]]
