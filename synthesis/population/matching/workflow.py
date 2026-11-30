@@ -16,11 +16,17 @@ import numpy as np
 import pandas as pd
 
 from data.utils import coerce_boolean_series
+from dmc.pt_quality import encode_pt_quality
 from synthesis.population.models.non_private import home_only_mask
 from . import opening_hours, spatial_feature
 from .commute import population_commutes, write_diagnostics
 
 logger = logging.getLogger("synpp")
+
+
+def matching_pt_quality(values):
+    """Group accessibility for V1/V3: A/B = 0, C/D = 1, no service = 2."""
+    return encode_pt_quality(values) // 2
 
 
 @dataclass
@@ -316,13 +322,13 @@ def prepare_v1(context, const, roster):
         df_population["urban"]             = (df_population["municipality_type"].isin(["urbancore"])).astype(int)
         df_population["sp_region"]         = df_population["sp_region"].astype(int)
         df_population["canton_id"]         = df_population["canton_id"].astype(int)
-        df_population["ovgk"]              = (df_population["ovgk"] != "None").astype(int)
+        df_population["ovgk"] = matching_pt_quality(df_population["ovgk"])
 
         df_source["municipality_type"] = df_source["municipality_type"].astype(str)
         df_source["urban"]             = (df_source["municipality_type"].isin(["urbancore"])).astype(int)
         df_source["sp_region"]         = df_source["sp_region"].astype(int)
         df_source["canton_id"]         = df_source["canton_id"].astype(int)
-        df_source["ovgk"]              = (df_source["ovgk"] != "None").astype(int)
+        df_source["ovgk"] = matching_pt_quality(df_source["ovgk"])
 
     return df_source, df_population, None
 
@@ -421,7 +427,7 @@ def prepare_v3(context, const, roster):
             frame["age_class"] = np.digitize(frame.age, [6, 15, 18, 24, 40, 51, 65, 80])
             frame["income_class"] = frame.income_class.astype(int).map({0: 1, 1: 1, 2: 1, 3: 2, 4: 2, 5: 2, 6: 3, 7: 3, 8: 3})
             frame["urban"] = frame.municipality_type.astype(str).eq("urbancore").astype(int)
-            frame["ovgk"] = frame.ovgk.ne("None").astype(int)
+            frame["ovgk"] = matching_pt_quality(frame["ovgk"])
             for column in ("sp_region", "canton_id"):
                 frame[column] = frame[column].astype(int)
     return donors.sort_values("mz_id").reset_index(drop=True), population, None

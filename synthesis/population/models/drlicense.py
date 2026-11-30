@@ -5,6 +5,7 @@ from catboost import CatBoostClassifier
 import logging
 
 from data.cross_border.count_assignment_inputs import configure_swiss, assigned_swiss
+from dmc.pt_quality import encode_pt_quality
 
 logger = logging.getLogger("synpp")
 # ---------------------------------------------------------
@@ -112,16 +113,16 @@ def _execute_model(context):
     survey_df = survey_df.dropna(subset=["income_class"])
     survey_df = survey_df[survey_df["income_class"] >= 0].copy()
 
-    # recode ovgk
-    survey_df["ovgk_grouped"] = survey_df["ovgk"].isin(["A","B","C"]).map({True: "ABC", False: "D_or_None"})
-    pop_df["ovgk_grouped"] = pop_df["ovgk"].isin(["A","B","C"]).map({True: "ABC", False: "D_or_None"})
-
     # -------------------------------------------------------------------
     # 2. PREP POP: ensure income_class exists
     # -------------------------------------------------------------------
     pop_df["age"] = pd.to_numeric(pop_df["age"], errors="coerce")
     if "income_class" not in pop_df.columns:
         pop_df["income_class"] = pd.NA
+
+    # Use ordered accessibility codes without changing the stored OVGK labels.
+    for df in (survey_df, pop_df):
+        df["ovgk_code"] = encode_pt_quality(df["ovgk"])
 
     # -------------------------------------------------------------------
     # 3. AGE BINS + CATEGORICAL CLEANING
@@ -137,9 +138,9 @@ def _execute_model(context):
 
     cat_cols = [
         "age_bin", "sex", "canton_id",
-        "municipality_type", "marital_status",  "ovgk_grouped", "employment_status", "income_class"
+        "municipality_type", "marital_status", "employment_status", "income_class"
     ]
-    num_cols = ["age", "age_sq", "household_size", "N_adults", "N_children_under_18"]
+    num_cols = ["age", "age_sq", "household_size", "N_adults", "N_children_under_18", "ovgk_code"]
 
     for df in (survey_df, pop_df):
         for col in cat_cols:
@@ -469,12 +470,12 @@ def _execute_model(context):
     # Remove helper columns used only for model fitting/diagnostics.
     pop_df = pop_df.drop(columns=[        
         "N_adults",
-        "ovgk_grouped",
         "age_bin",
         "age_sq",
         "DL_has_or_learning_hat",
         "N_children_under_18_exact",
         "age_group",
+        "ovgk_code",
     ], errors="ignore")
 
     return pop_df

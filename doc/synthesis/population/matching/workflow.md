@@ -44,6 +44,13 @@ membership when recovering child and adult counts.
 - `prepare_v3` retains its existing categories and encodings for the profile
   search. Profile definitions and hard constraints stay in `V3.inputs`.
 
+V1 and V3 group home accessibility into `A/B=0`, `C/D=1`, and `None=2`
+in their working frames. Missing or unrecognized classes join the no-service
+group. These are categorical comparisons, not numerical distances. V2 retains
+all five categorical labels. The original roster's `ovgk` labels remain
+unchanged. Grouping changes donor similarity and V1's accessibility-specific
+matching cells; the definitions of hard and relaxable fields are unchanged.
+
 Residence opening-hours regions are attached by `preprocess` after preparation.
 The compatibility facades `V2.inputs.prepare_inputs` and
 `V3.inputs.prepare_inputs` delegate to this module without region attachment,

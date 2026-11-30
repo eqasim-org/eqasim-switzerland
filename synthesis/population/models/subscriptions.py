@@ -5,6 +5,7 @@ from catboost import CatBoostClassifier
 import logging
 
 from data.utils import binary_code_series, coerce_boolean_series
+from dmc.pt_quality import encode_pt_quality
 from synthesis.population.models import ga_ownership
 
 logger = logging.getLogger("synpp")
@@ -483,11 +484,10 @@ def _execute_model(context):
         pd.to_numeric(pop_df["HH_CAR_OWN_class"], errors="coerce") / denom_p
     ).fillna(0.0).clip(lower=0.0)
 
-    #
-    # Adjust ovgk
-    #
-    survey_df["ovgk"] = (~survey_df["ovgk"].isin(["None", "D"])).astype("int64")
-    pop_df["ovgk"] = (~pop_df["ovgk"].isin(["None", "D"])).astype("int64")
+    # Use ordered accessibility codes without changing the stored OVGK labels.
+    for df in (survey_df, pop_df):
+        df["ovgk_code"] = encode_pt_quality(df["ovgk"])
+
     # -------------------------------------------------------------------
     # 4. TARGET PREP (survey)
     # -------------------------------------------------------------------
@@ -541,7 +541,6 @@ def _execute_model(context):
         "sex",
         "canton_id",
         "municipality_type",
-        "ovgk",
         "employment_status",
         "HH_CAR_OWN_class",
         "car_availability",
@@ -549,7 +548,8 @@ def _execute_model(context):
 
     candidate_num = [
         "age",
-        "commute_km"
+        "commute_km",
+        "ovgk_code",
     ]
 
     # We will align names by only taking intersection of columns we actually have in each df
@@ -585,8 +585,8 @@ def _execute_model(context):
     # -------------------------
     # youth model features
     # -------------------------
-    youth_cat_wanted = ["age_bin", "sex", "canton_id", "municipality_type", "ovgk", "commute_class"]
-    youth_num_wanted = ["age"]
+    youth_cat_wanted = ["age_bin", "sex", "canton_id", "municipality_type", "commute_class"]
+    youth_num_wanted = ["age", "ovgk_code"]
 
     cat_cols_youth = [c for c in youth_cat_wanted if c in survey_df.columns and c in pop_df.columns]
     num_cols_youth = [c for c in youth_num_wanted if c in survey_df.columns and c in pop_df.columns]

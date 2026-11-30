@@ -8,6 +8,19 @@ The subscription model uses SBB postcode ranks for adult GA ownership and distin
 
 Run `synthesis.population.models.subscriptions` to inspect the assigned products or `matsim.simulation.prepare` to use them in a prepared scenario.
 
+## Accessibility predictors
+
+The youth and adult subscription models and the driving-licence model use one
+numeric accessibility predictor: `A=0`, `B=1`, `C=2`, `D=3`, and `None=4`.
+Missing or unrecognized classes receive code 4. The tree models can split this
+ordered feature at different thresholds; no monotonic constraint is imposed.
+Car ownership retains its full categorical feature.
+
+Model outputs keep the original `ovgk` labels, including residents bypassing
+prediction with home-only plans. The numeric model matrices are separate from
+the returned population. Downstream mode choice encodes these labels as
+0/1/2/3/4; it must not receive the old subscription model's binary 0/1 values.
+
 ## Swiss residents aged 16 and over
 
 The model ranks home postcodes by their 2015 SBB GA ownership percentage. Higher rates get higher ranks. Ties receive their average rank. Flagged and missing rates are excluded. The weighted MZ subscription model learns the association between rank and individual ownership alongside its existing predictors. A common shift in the predicted GA log odds keeps the country's expected number of adult GA holders equal to the original model. The realised count can vary with the person-level draw.
