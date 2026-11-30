@@ -1,4 +1,3 @@
-import gzip
 import os
 import re
 import unicodedata
@@ -8,9 +7,12 @@ from zipfile import ZipFile
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import xopen
 from shapely import Point
 
 from utils.gtfs_router.pricing import SLOID, station_id
+
+import matsim_events
 
 # The UIC code (8 digits, the last one a check digit) at the end of an SNCF stop id: StopArea:OCE87745497,
 # StopPoint:OCETrain TER-87745497
@@ -107,20 +109,16 @@ def _normalize_stop_name(name):
 
 
 def find_schedule_file(matsim_output_folder):
-    for name in ("output_transitSchedule.xml.gz", "output_transitSchedule.xml"):
-        path = os.path.join(matsim_output_folder, name)
-        if os.path.exists(path):
-            return path
-    return None
+    """output_transitSchedule.xml(.gz/.zst) of the MATSim output folder, None if missing."""
+    return matsim_events.output_file(matsim_output_folder, "output_transitSchedule.xml.gz")
 
 
 def read_schedule_stops(schedule_path):
     """One row per stop of a MATSim transit schedule. The id is the one of the stop facility
     before any ".link:" suffix, i.e. the one used by the passenger counts."""
-    opener = gzip.open if schedule_path.endswith(".gz") else open
     rows = {}
 
-    with opener(schedule_path, "rb") as f:
+    with xopen.xopen(schedule_path, "rb") as f:
         for _, element in ET.iterparse(f):
             if element.tag == "stopFacility":
                 stop_id = element.attrib["id"].split(".")[0]
@@ -135,11 +133,10 @@ def read_schedule_stops(schedule_path):
 
 def read_schedule_line_modes(schedule_path):
     """{transit line id: transport mode of most of its routes (bus, tram, subway, rail ...)}"""
-    opener = gzip.open if schedule_path.endswith(".gz") else open
     modes = {}
     line_id = None
 
-    with opener(schedule_path, "rb") as f:
+    with xopen.xopen(schedule_path, "rb") as f:
         for event, element in ET.iterparse(f, events = ("start", "end")):
             if event == "start" and element.tag == "transitLine":
                 line_id = element.attrib["id"]
@@ -154,11 +151,10 @@ def read_schedule_line_modes(schedule_path):
 
 def read_schedule_route_stops(schedule_path):
     """{(transit line id, transit route id): [stop facility refIds in the order of the route]}"""
-    opener = gzip.open if schedule_path.endswith(".gz") else open
     routes = {}
     line_id = route_id = stops = None
 
-    with opener(schedule_path, "rb") as f:
+    with xopen.xopen(schedule_path, "rb") as f:
         for event, element in ET.iterparse(f, events = ("start", "end")):
             if event == "start":
                 if element.tag == "transitLine":

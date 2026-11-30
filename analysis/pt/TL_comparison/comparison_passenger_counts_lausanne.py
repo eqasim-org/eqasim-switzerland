@@ -18,10 +18,12 @@ from pt_data import PtData # pyright: ignore[reportMissingImports]
 import comparison          # pyright: ignore[reportMissingImports]
 import gtfs_utils          # pyright: ignore[reportMissingImports]
 import line_matching       # pyright: ignore[reportMissingImports]
-import interactive_map     # pyright: ignore[reportMissingImports]
 import plotting            # pyright: ignore[reportMissingImports]
 import stages              # pyright: ignore[reportMissingImports]
 import tpg_data            # pyright: ignore[reportMissingImports]
+from analysis import simulation_run
+from analysis.pt import dashboard
+from analysis.pt.TL_comparison import tl_annual
 
 REFERENCE_NAME = "TL"
 
@@ -43,11 +45,11 @@ def configure(context):
 
     context.config("data_path")
     context.config("input_downsampling")
-    context.config("output_path")
-    context.config("output_id")
-    context.config("simulation_directory", default = "simulation_output")
+    simulation_run.configure_simulation_run(context)
 
     context.config("analysis.pt.tl_processed_counts_path", default = "Lausanne_passenger_counts/tl data 2024/processed")
+    # Annual passengers per line of the TL (Trends tab of the dashboard, analysis.pt.TL_comparison.tl_annual); left out if missing
+    context.config("analysis.pt.tl_annual_counts_path", default = "Lausanne_passenger_counts/tl data 2017-2025/tl_fréquentation 2017-2025.xlsx")
     context.config("analysis.pt.tl_perimeter",             default = "spatial/LausanneExtent/LausanneExtent.shp")
 
     # Rebuild the processed TL counts from the raw ones first (analysis.pt.TL_comparison.tl_2024)
@@ -76,11 +78,7 @@ def configure(context):
 def execute(context):
     data_path = context.config("data_path")
 
-    matsim_output_folder = os.path.join(
-        context.config("output_path"),
-        context.config("output_id"),
-        context.config("simulation_directory")
-    )
+    matsim_output_folder = simulation_run.simulation_path(context)
 
     output_dir = run(
         gtfs_path                = "%s/output" % context.path("data.gtfs.cleaned"),
@@ -102,9 +100,20 @@ def execute(context):
                                    if context.config("analysis.pt.include_mbc") else None),
     )
 
+    # Trends tab: the annual passengers of the TL lines over the years.
+
+    annual_path = os.path.join(data_path, context.config("analysis.pt.tl_annual_counts_path"))
+    if os.path.exists(annual_path):
+        tl_annual.write(output_dir, annual_path)
+    else:
+        print(f"WARNING no annual TL passengers ({annual_path}): no Trends tab")
+
     return dict(done = True, path = output_dir)
 
 
+def validate(context):
+    # run again when another simulation is read (analysis.simulation_run: latest)
+    return simulation_run.validation_token(context)
 
 
 def resolve_tl_stats_path(processed_dir):
@@ -321,13 +330,12 @@ def run(gtfs_path, perimeter_shapefile, tl_processed_counts_path, matsim_output_
     )
 
     data       = PtData(cfg)
-    output_dir = output_dir or os.path.join(matsim_output_folder, "pt_comparison_tl_2024")
+    output_dir = output_dir or os.path.join(matsim_output_folder, "pt_comparison_tl")
     os.makedirs(output_dir, exist_ok = True)
 
     tl_mofr = build_tl_mofr(data, resolve_tl_stats_path(tl_processed_counts_path), mbc_stats_path)
 
-    stop_hour_df     = comparison.build_stop_hour_table(tl_mofr, data.gtfs_stops, data.stops_in_perimeter)
-    global_hourly_df = comparison.build_global_hourly_table(stop_hour_df)
+    stop_hour_df = comparison.build_stop_hour_table(tl_mofr, data.gtfs_stops, data.stops_in_perimeter)
 
     hour_range            = (map_hour_start, map_hour_end)
     windowed_stop_hour_df = stop_hour_df[stop_hour_df["hour"].between(*hour_range)]
@@ -336,13 +344,10 @@ def run(gtfs_path, perimeter_shapefile, tl_processed_counts_path, matsim_output_
     stop_hour_df.to_csv(os.path.join(output_dir, "tl_stop_hour_comparison.csv"), index = False)
     windowed_full_day_df.to_csv(os.path.join(output_dir, "tl_stop_full_day_comparison.csv"), index = False)
 
-    plotting.plot_global_hourly_comparison(
-        global_hourly_df, os.path.join(output_dir, "tl_global_hourly_comparison.png"), reference_name = reference_name,
+    plotting.plot_global_hourly_split_comparison(
+        comparison.build_global_hourly_split_table(tl_mofr, data.stops_in_perimeter),
+        os.path.join(output_dir, "tl_global_hourly_comparison_boardings_alightings.png"), reference_name = reference_name,
         year = 2024,  # tl2024_agg_workday_*.csv, see resolve_tl_stats_path
-    )
-    interactive_map.build_hourly_map(
-        stop_hour_df, os.path.join(output_dir, "tl_stop_map_by_hour.html"),
-        perimeter_shapefile = perimeter_shapefile, hour_range = hour_range, reference_name = reference_name,
     )
 
     sbb_station_df = None
@@ -350,10 +355,12 @@ def run(gtfs_path, perimeter_shapefile, tl_processed_counts_path, matsim_output_
         print(f"Running the SBB station passenger counts comparison -> {output_dir}")
         sbb_station_df = stages.run_sbb_stations(data, output_dir, year = sbb_year, day = day_scenario, prefix = "tl")
 
-    interactive_map.build_full_day_map(
-        windowed_stop_hour_df, windowed_full_day_df, os.path.join(output_dir, f"tl_stop_map_{map_hour_start}_{map_hour_end}.html"),
-        perimeter_shapefile = perimeter_shapefile, reference_name = reference_name, sbb_station_df = sbb_station_df,
+    dashboard.write_stops(
+        output_dir, "tl", reference_name, 2024, tl_mofr, data.gtfs_stops, data.stops_in_perimeter, perimeter_shapefile,
+        hour_range, "line_name", sbb_station_df = sbb_station_df, source = matsim_output_folder,
+        sample_note = f"MATSim counts scaled by 1/{input_downsampling:g}.",
     )
+    dashboard.write_transfers(output_dir, "tl", reference_name, matsim_output_folder, data.schedule_path, perimeter_shapefile, input_downsampling)
 
     return output_dir
 

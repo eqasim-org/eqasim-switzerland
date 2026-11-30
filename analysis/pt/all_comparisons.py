@@ -1,11 +1,10 @@
 """Runs all the PT analyses of a simulation output in one stage:
-- the TL comparisons (Lausanne): passenger counts by stop and line map
-- the TPG comparisons (Geneva): passenger counts by stop and line map
-- the cross-border flow maps by car and by PT (Geneva and Lausanne extents)
+- the TL comparisons (Lausanne): passenger counts by stop and by line, in tl_dashboard.html (analysis.pt.dashboard)
+- the TPG comparisons (Geneva): passenger counts by stop and by line, in tpg_dashboard.html
 
 The counts of the operators are the processed ones already in the processed folders, unless analysis.pt.tl_rebuild_counts /
 analysis.pt.tpg_rebuild_counts is true: analysis.pt.TL_comparison.tl_2024 / analysis.pt.TPG_comparison.tpg_raw_stats_2025
-(gigabytes of raw counts) then run first. The TPG line map needs
+(gigabytes of raw counts) then run first. The TPG line tabs need
 the counts per direction of tpg_raw_stats_2025 (tpg<year>_agg_workday_<date>_by_direction.csv): it is left out, with a
 warning, as long as they do not exist."""
 import glob
@@ -19,8 +18,6 @@ STAGES = [
     "analysis.pt.TL_comparison.line_comparison",
     "analysis.pt.TPG_comparison.comparison_passenger_counts_geneva",
     "analysis.pt.TPG_comparison.line_comparison",
-    "analysis.counts.cross_border_flow_cars",
-    "analysis.counts.cross_border_flow_pt",
 ]
 
 
@@ -31,7 +28,7 @@ def configure(context):
     context.config("analysis.pt.tpg_rebuild_counts", default = False)
 
     if not _tpg_counts_have_directions(context):
-        logger.warning("No TPG counts per direction: the TPG line map is left out (run analysis.pt.TPG_comparison.tpg_raw_stats_2025 once)")
+        logger.warning("No TPG counts per direction: the TPG dashboard has no line tabs (run analysis.pt.TPG_comparison.tpg_raw_stats_2025 once)")
     for stage in _stages(context):
         context.stage(stage)
 
@@ -51,7 +48,7 @@ def _tpg_counts_have_directions(context):
         return True
     folder = os.path.join(context.config("data_path"), context.config("analysis.pt.tpg_processed_counts_path"))
     year = context.config("analysis.pt.tpg_year")
-    return year == 2024 or len(glob.glob(os.path.join(folder, f"tpg{year}_agg_workday_*_by_direction.csv"))) > 0
+    return year in (2016, 2024) or len(glob.glob(os.path.join(folder, f"tpg{year}_agg_workday_*_by_direction.csv"))) > 0
 
 
 def _stages(context):

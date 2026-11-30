@@ -19,7 +19,7 @@ class PtData:
     def require_schedule_path(self):
         if self.schedule_path is None:
             raise FileNotFoundError(
-                f"output_transitSchedule.xml.gz not found in {self.cfg.matsim_output_folder}: it is needed "
+                f"output_transitSchedule.xml(.gz/.zst) not found in {self.cfg.matsim_output_folder}: it is needed "
                 "to match the stops and to get the stop order of the routes"
             )
 

@@ -1,5 +1,3 @@
-import os
-
 import pandas as pd
 
 import gtfs_utils
@@ -28,8 +26,8 @@ def counts_source_available(matsim_output_folder, counts_source = "auto"):
     if counts_source not in COUNTS_SOURCES:
         raise ValueError(f"counts_source must be one of {COUNTS_SOURCES}, not {counts_source!r}")
 
-    has_file   = os.path.exists(os.path.join(matsim_output_folder, matsim_events.COUNTS_FILE))
-    has_events = os.path.exists(os.path.join(matsim_output_folder, matsim_events.EVENTS_FILE))
+    has_file   = matsim_events.output_file(matsim_output_folder, matsim_events.COUNTS_FILE) is not None
+    has_events = matsim_events.output_file(matsim_output_folder, matsim_events.EVENTS_FILE) is not None
 
     source = ("file" if has_file else "events") if counts_source == "auto" else counts_source
     if not (has_file if source == "file" else has_events):
@@ -47,11 +45,11 @@ def read_matsim_counts(matsim_output_folder, stop_alias = None, night_hours = 0,
     ones after midnight. The hours 24-29 are all moved to 0-5, so that with n < 6 the hours n-5 add up to the ones
     of the morning. With n = 0 the hours are kept as they are (up to 24)."""
     if counts_source_available(matsim_output_folder, counts_source) == "file":
-        counts = pd.read_csv(os.path.join(matsim_output_folder, matsim_events.COUNTS_FILE), sep = ";")
+        counts = pd.read_csv(matsim_events.output_file(matsim_output_folder, matsim_events.COUNTS_FILE), sep = ";")
     else:
         schedule_path = gtfs_utils.find_schedule_file(matsim_output_folder)
         if schedule_path is None:
-            raise FileNotFoundError(f"output_transitSchedule.xml.gz not found in {matsim_output_folder}: it is needed to count the passengers of the events")
+            raise FileNotFoundError(f"output_transitSchedule.xml(.gz/.zst) not found in {matsim_output_folder}: it is needed to count the passengers of the events")
         counts = matsim_events.read_counts_from_events(matsim_output_folder, schedule_path)
 
     counts.loc[:, "hour"] = counts["time_bin"].str.extract(r"^(\d{1,2})").astype(int)
@@ -173,36 +171,3 @@ def match_line_directions(tpg_data_path, tpg_stops, counts_ge):
     counts_ge["line_alone"] = counts_ge["line_name"]
 
     return line_directions, counts_ge
-
-
-_DIRECTION_LETTER = {"Aller": "H", "Retour": "R"}
-
-
-def build_line_route_geometries(tpg_data_path, tpg_stops, gtfs_stops):
-
-    tpg_lines = pd.read_csv(f"{tpg_data_path}/TPG_stops_info/tpg_Lignes-arrêts_2024.csv")
-    tpg_lines = tpg_lines[tpg_lines["Occasionnel"] == 0]
-    tpg_lines = tpg_lines.reset_index(names = "_row_order")
-
-    tpg_lines = tpg_lines.merge(tpg_stops[["stop_code", "gtfs_code"]], left_on = "Code", right_on = "stop_code", how = "inner")
-    tpg_lines = tpg_lines.merge(gtfs_stops[["stop_id", "stop_lat", "stop_lon"]], left_on = "gtfs_code", right_on = "stop_id", how = "inner")
-    tpg_lines = tpg_lines.sort_values("_row_order")
-
-    tpg_lines["line"] = tpg_lines["Ligne"].astype(str)
-    tpg_lines["direction_letter"] = tpg_lines["Sens"].map(_DIRECTION_LETTER)
-    tpg_lines = tpg_lines[tpg_lines["direction_letter"].notna()]
-
-    records = []
-    for (line, direction_letter), group in tpg_lines.groupby(["line", "direction_letter"], sort = False):
-        coords = list(zip(group["stop_lat"], group["stop_lon"]))
-        if len(coords) < 2:
-            continue
-        records.append({
-            "line": line,
-            "direction_letter": direction_letter,
-            "first_stop": group["Arrêt"].iloc[0],
-            "last_stop": group["Arrêt"].iloc[-1],
-            "coords": coords,
-        })
-
-    return pd.DataFrame(records)

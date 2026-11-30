@@ -14,13 +14,16 @@ class ExternalPopulationConstants:
     person_type = "FR"
     is_external = "isExternalFR"
 
+
     @staticmethod
     def convert_sex(sex):
-        sex = sex.values
-        sex_array = np.zeros(len(sex), dtype=int)
+        sex       = sex.values
+        sex_array = np.zeros(len(sex), dtype = int)
         # sex.loc[sex=="male"]   = 0
-        sex_array[sex=="female"] = 1
+        sex_array[sex == "female"] = 1
+        
         return sex_array
+
     
     @staticmethod
     def get_subscriptions(df): 
@@ -45,18 +48,22 @@ class ExternalPopulationConstants:
         subscriptions[~df["ga"] & df["subscriptions_halbtax"] & ~df["vb"]] = 3
         subscriptions[~df["ga"] & df["subscriptions_halbtax"] & df["vb"]] = 4
         return subscriptions
+    
 
     @staticmethod
     def convert_car_availability(car_availability):
         conversion_dict = {"never": 0, "always": 1}
         return car_availability.map(conversion_dict).astype(int).values
+
     
     @staticmethod
-    def convert_bike_availability(bike_availability,cst):        
-        return (bike_availability!=cst.BIKE_AVAILABILITY_NEVER).astype(int).values
+    def convert_bike_availability(bike_availability, cst):        
+        return (bike_availability != cst.BIKE_AVAILABILITY_NEVER).astype(int).values
+
 
 def configure(context):
     pass
+
 
 def execute(context):
     return ExternalPopulationConstants()

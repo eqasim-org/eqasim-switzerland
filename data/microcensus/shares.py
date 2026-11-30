@@ -22,7 +22,7 @@ def configure(context):
         context.stage("data.external_population.constants")
 
 
-def merge_same_trips(context, df):
+def merge_same_trips(df):
     """Merge consecutive legs that represent the same trip for a person.
 
     Two legs are merged when they belong to the same person, use the same mode
@@ -34,22 +34,22 @@ def merge_same_trips(context, df):
         return df
 
     # Columns we aggregate differently when merging a chain of legs
-    columns_to_keep_last = ['destination_x', 'destination_y', 'arrival_time', 'purpose', 'activity_duration', 'parking_cost']
-    columns_to_sum = ['crowfly_distance', 'network_distance']
+    columns_to_keep_last = ["destination_x", "destination_y", "arrival_time", "purpose", "activity_duration", "parking_cost"]
+    columns_to_sum       = ["crowfly_distance", "network_distance"]
 
     columns_to_keep_last = [c for c in columns_to_keep_last if c in df.columns]
-    columns_to_sum = [c for c in columns_to_sum if c in df.columns]
+    columns_to_sum       = [c for c in columns_to_sum if c in df.columns]
 
     # Ensure deterministic ordering (trip_id is chronological within the person/day)
-    df = df.sort_values(["person_id", "trip_id"]).reset_index(drop=True)
+    df = df.sort_values(["person_id", "trip_id"]).reset_index(drop = True)
 
     # Identify whether the current leg should be merged with the previous one.
     # Using shift(1) correctly handles chains A->B->C: both B and C stay in the same group
     # because each continues the previous leg.
     merge_with_prev = (
-        (df["person_id"] == df["person_id"].shift(1)) &
-        (df["mode"] == df["mode"].shift(1)) &
-        (df["mode"] == "car") & 
+        (df["person_id"]      == df["person_id"].shift(1)) &
+        (df["mode"]           == df["mode"].shift(1)) &
+        (df["mode"]           == "car") & 
         (df["departure_time"] == df["arrival_time"].shift(1))
     )
 
@@ -57,14 +57,16 @@ def merge_same_trips(context, df):
     group_id = (~merge_with_prev).cumsum()
     
     # Build aggregation map: default to first row, override sums/lasts
-    agg_map = {c: 'first' for c in df.columns}
+    agg_map = {c: "first" for c in df.columns}
+
     for c in columns_to_sum:
-        agg_map[c] = 'sum'
+        agg_map[c] = "sum"
     for c in columns_to_keep_last:
-        agg_map[c] = 'last'
+        agg_map[c] = "last"
 
     merged = df.groupby(group_id, sort=False, as_index=False).agg(agg_map)
     logger.info(f"Merged trips: {len(df) - len(merged)}")
+
     return merged.reset_index(drop=True)
 
 
@@ -91,40 +93,43 @@ def load_clean_trips(context):
     pandas.DataFrame
          Filtered trips DataFrame including merged person attributes.
     """
+
     persons = context.stage("data.microcensus.persons")
     trips, filterout_ids, persons_outside_ch, persons_crossing_the_border = context.stage("data.microcensus.trips")
 
     # Merge with persons
-    persons = persons[['person_id', 'person_weight', 'age', 'sex', 
-                        'income_class', 'canton_id', 'household_weight', 'weekend']]
+    persons = persons[["person_id", "person_weight", "age", "sex", 
+                       "income_class", "canton_id", "household_weight", "weekend"]]
     
-    trips = trips.merge(persons, how="left", on="person_id")
+    trips = trips.merge(persons, how = "left", on = "person_id")
 
     # Identify weekend persons to filter out
-    week_end_persons = persons[persons['weekend']]["person_id"].unique()
-    filterout_ids = filterout_ids.union(set(week_end_persons))
+    week_end_persons = persons[persons["weekend"]]["person_id"].unique()
+    filterout_ids    = filterout_ids.union(set(week_end_persons))
 
     # remove these persons crossing the border, because they won't do mode choice anyway
     filterout_ids = filterout_ids.union(set(persons_outside_ch)).union(set(persons_crossing_the_border))
     
     # filter trips
-    trips = trips[~trips['person_id'].isin(filterout_ids)]
+    trips = trips[~trips["person_id"].isin(filterout_ids)]
 
     # further filter trips
-    modes = ["car","pt","bike","walk","car_passenger"]        
+    modes = ["car", "pt", "bike", "walk", "car_passenger"]       
+
     sel = ((trips.household_weight.notna()) & 
             (trips.person_weight.notna()) &
             (trips.crowfly_distance>1) &
             (trips["mode"].isin(modes)) )
+    
     trips = trips[sel].reset_index(drop=True)       
 
     # keep only trips within switzerland
-    df_switzerland = context.stage("data.spatial.swiss_border")
-    ch_polygon = df_switzerland.buffer(0).iloc[0] 
-    inside_origin = contains_xy(ch_polygon, trips["origin_x"].values, trips["origin_y"].values)
+    df_switzerland     = context.stage("data.spatial.swiss_border")
+    ch_polygon         = df_switzerland.buffer(0).iloc[0] 
+    inside_origin      = contains_xy(ch_polygon, trips["origin_x"].values, trips["origin_y"].values)
     inside_destination = contains_xy(ch_polygon, trips["destination_x"].values, trips["destination_y"].values)
-    within_ch = inside_origin&inside_destination 
-    trips = trips[within_ch].reset_index(drop=True)
+    within_ch          = inside_origin & inside_destination 
+    trips              = trips[within_ch].reset_index(drop=True)
 
     # merge same trips
     # trips = merge_same_trips(context, trips)

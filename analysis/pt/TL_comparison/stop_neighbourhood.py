@@ -15,7 +15,6 @@ import bisect
 import io
 import math
 import os
-import random
 import sys
 import tempfile
 from collections import Counter, defaultdict
@@ -197,18 +196,8 @@ def follow_persons(events_path, persons):
 
 
 def matsim_events_stream(events_path, grep_arguments):
-    import subprocess
-
-    zcat = subprocess.Popen(["zcat", events_path], stdout = subprocess.PIPE)
-    grep = subprocess.Popen(["grep", "-a"] + grep_arguments, stdin = zcat.stdout, stdout = subprocess.PIPE, text = True)
-    zcat.stdout.close()
-
-    for line in grep.stdout:
+    for line in matsim_events.grep_lines(events_path, grep_arguments):
         yield dict(matsim_events._ATTRIBUTES.findall(line))
-
-    if grep.wait() not in (0, 1):
-        raise RuntimeError(f"Could not read the events of {events_path}")
-    zcat.wait()
 
 
 def activities_in_area(events_path, center, radius):
@@ -551,7 +540,9 @@ def build_map(output_path, center, target, target_name, records, passengers, cel
 # ---------------------------------------------------------------------------
 
 def run(simulation_path, input_downsampling = 1.0, stop = "8592052", radius = 600.0, output_dir = None, extent_path = None):
-    events_path   = os.path.join(simulation_path, EVENTS_FILE)
+    events_path   = matsim_events.output_file(simulation_path, EVENTS_FILE)
+    if events_path is None:
+        raise FileNotFoundError(f"No {EVENTS_FILE} (.gz/.zst) in {simulation_path}")
     schedule_path = visualize._find_output_file(simulation_path, "output_transitSchedule.xml.gz")
     output_dir    = output_dir or os.path.join(simulation_path, "pt_stop_neighbourhood", stop)
     os.makedirs(output_dir, exist_ok = True)

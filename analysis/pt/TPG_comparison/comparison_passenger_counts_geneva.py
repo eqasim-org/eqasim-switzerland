@@ -8,6 +8,14 @@ from config import Config
 import stages
 import tpg_data
 from pt_data import PtData
+from analysis import simulation_run
+
+# The results of the TPG comparisons, in the MATSim output folder: the dashboard (all the years) and the results of all the
+# years (SBB, Lemanis) in OUTPUT_FOLDER, the tables and figures of each year of the counts in OUTPUT_FOLDER/<year>
+OUTPUT_FOLDER = "pt_comparison_tpg"
+
+# The years whose raw counts have a stage (analysis.pt.TPG_comparison.tpg_raw_stats_<year>)
+RAW_STATS_YEARS = (2016, 2024, 2025)
 
 
 def configure(context):
@@ -16,19 +24,22 @@ def configure(context):
 
     context.config("data_path")
     context.config("input_downsampling")
-    context.config("output_path")
-    context.config("output_id")
-    context.config("simulation_directory", default = "simulation_output")
+    simulation_run.configure_simulation_run(context)
 
     context.config("analysis.pt.tpg_processed_counts_path", default = "Geneva_passenger_counts/TPG/processed")
     context.config("analysis.pt.tpg_perimeter", default = "spatial/MMT/CMDP_Limites_WG84.shp")
     context.config("analysis.pt.tpg_data",      default = "Geneva_passenger_counts/TPG")
     context.config("analysis.pt.tpg_year",      default = 2025)
+    # Years of the TPG counts offered on the dashboard (switched on the page), with analysis.pt.tpg_year: the years
+    # whose processed counts are missing are left out
+    context.config("analysis.pt.tpg_dashboard_years", default = [2024, 2025])
 
-    # Rebuild the processed TPG counts from the raw ones first (analysis.pt.TPG_comparison.tpg_raw_stats_2025, ~5 GB)
+    # Rebuild the processed TPG counts of all the years of the dashboard from the raw ones first
+    # (analysis.pt.TPG_comparison.tpg_raw_stats_<year>, several GB)
     context.config("analysis.pt.tpg_rebuild_counts", default = False)
     if context.config("analysis.pt.tpg_rebuild_counts"):
-        context.stage("analysis.pt.TPG_comparison.tpg_raw_stats_%s" % context.config("analysis.pt.tpg_year"))
+        for year in tpg_years(context):
+            context.stage("analysis.pt.TPG_comparison.tpg_raw_stats_%d" % year)
 
     context.config("analysis.pt.min_stop_avg_events",   default = 10.0)
     context.config("analysis.pt.min_stop_active_hours", default = 6)
@@ -61,11 +72,7 @@ def configure(context):
 def execute(context):
     data_path = context.config("data_path")
 
-    matsim_output_folder = os.path.join(
-        context.config("output_path"),
-        context.config("output_id"),
-        context.config("simulation_directory")
-    )
+    matsim_output_folder = simulation_run.simulation_path(context)
 
     lemanis_year = context.config("analysis.pt.lemanis_year")
     lemanis_path = None
@@ -98,10 +105,21 @@ def execute(context):
         stop_all_lines            = context.config("analysis.pt.stop_all_lines"),
         skip_global_comparison    = context.config("analysis.pt.skip_global_comparison"),
         counts_source             = context.config("analysis.pt.counts_source"),
+        dashboard_years           = context.config("analysis.pt.tpg_dashboard_years"),
     )
 
     return dict(done = True, path = output_dir)
 
+
+def validate(context):
+    # run again when another simulation is read (analysis.simulation_run: latest)
+    return simulation_run.validation_token(context)
+
+
+def tpg_years(context):
+    """analysis.pt.tpg_year and the years of analysis.pt.tpg_dashboard_years, those with a raw counts stage."""
+    years = {int(context.config("analysis.pt.tpg_year")), *(int(y) for y in context.config("analysis.pt.tpg_dashboard_years"))}
+    return sorted(year for year in years if year in RAW_STATS_YEARS)
 
 
 
@@ -111,7 +129,8 @@ def run(gtfs_path, perimeter_shapefile, tpg_data_path, matsim_output_folder, inp
         night_hours = 5, include_lemanis = False, lemanis_year = 2022, lemanis_path = None, day_scenario = "workday",
         sbb_path = None, sbb_year = 2024,
         stop_line_comparison = False, stop = "Genève, gare Cornavin", line = None,
-        use_schedule_stops = True, stop_all_lines = None, skip_global_comparison = False, counts_source = "auto"):
+        use_schedule_stops = True, stop_all_lines = None, skip_global_comparison = False, counts_source = "auto",
+        dashboard_years = ()):
 
     if include_lemanis and not lemanis_path:
         raise RuntimeError("include_lemanis is true but lemanis_path is not set")
@@ -148,7 +167,7 @@ def run(gtfs_path, perimeter_shapefile, tpg_data_path, matsim_output_folder, inp
 
     data = PtData(cfg)  # GTFS, MATSim counts and schedule: read once for all the stages
 
-    output_dir = output_dir or os.path.join(matsim_output_folder, f"pt_comparison_tpg_{year}")
+    output_dir = output_dir or os.path.join(matsim_output_folder, OUTPUT_FOLDER)
 
     border_crossing_df = None
     if include_lemanis and lemanis_year == 2024:
@@ -161,15 +180,28 @@ def run(gtfs_path, perimeter_shapefile, tpg_data_path, matsim_output_folder, inp
         sbb_station_df = stages.run_sbb_stations(data, output_dir, year = sbb_year, day = day_scenario)
 
     if not skip_global_comparison:
-        print(f"Running global (perimeter-wide) PT comparison for {year} -> {output_dir}")
-        stages.run_global_comparison(data, output_dir, year, border_crossing_df = border_crossing_df, sbb_station_df = sbb_station_df)
+        # each year of the dashboard: its tables in <output_dir>/<year>, its part of the dashboard in output_dir (the
+        # transfers, MATSim only, once); the years without processed counts are left out, except the main one
+        years = sorted({int(year), *(int(y) for y in dashboard_years)})
+        for other in [int(year)] + [y for y in years if y != int(year)]:
+            if other != int(year):
+                try:
+                    stages._resolve_tpg_stats_path(cfg.processed_counts_path, other)
+                except FileNotFoundError:
+                    print(f"WARNING no processed TPG {other} counts in {cfg.processed_counts_path}: TPG {other} left out of the dashboard")
+                    continue
+            year_dir = os.path.join(output_dir, str(other))
+            print(f"Running global (perimeter-wide) PT comparison for {other} -> {year_dir} (dashboard in {output_dir})")
+            stages.run_global_comparison(data, year_dir, other, border_crossing_df = border_crossing_df, sbb_station_df = sbb_station_df,
+                                         dashboard_dir = output_dir, variant = str(other) if len(years) > 1 else None,
+                                         transfers = other == int(year))
 
     if stop_line_comparison:
         if line is None:
-            line = "1_H" if year == 2024 else "1"
+            line = "1_H" if year in (2016, 2024) else "1"
 
-        print(f"Running {year} stop/line PT comparison for stop={stop!r} line={line!r} -> {output_dir}")
-        stages.run_stop_line_comparison(data, output_dir, year, stop = stop, line = line)
+        print(f"Running {year} stop/line PT comparison for stop={stop!r} line={line!r} -> {output_dir}/{year}")
+        stages.run_stop_line_comparison(data, os.path.join(output_dir, str(year)), year, stop = stop, line = line)
 
     if stop_all_lines:
         print(f"Running all-lines passenger movements for stop {stop_all_lines!r} -> {output_dir}")
@@ -195,8 +227,10 @@ def main(argv = None):
     parser.add_argument("--tpg-processed-counts", default = None,
                         help = "Folder with tpg<year>_agg_workday_*.csv (default: --tpg-data)")
     parser.add_argument("--year", type = int, default = 2025)
+    parser.add_argument("--dashboard-years", type = int, nargs = "*", default = [2024, 2025],
+                        help = "Years of the TPG counts offered on the dashboard, with --year (missing ones are left out)")
     parser.add_argument("--output-dir", default = None,
-                        help = "Where to write the results (default: <matsim-output>/pt_comparison_tpg_<year>)")
+                        help = "Where to write the results (default: <matsim-output>/pt_comparison_tpg, a subfolder per year)")
     parser.add_argument("--min-stop-avg-events", type = float, default = 10.0)
     parser.add_argument("--min-stop-active-hours", type = int, default = 6)
     parser.add_argument("--map-hour-start", type = int, default = 6)
@@ -233,7 +267,7 @@ def main(argv = None):
         stop_line_comparison = args.stop_line_comparison, stop = args.stop, line = args.line,
         use_schedule_stops = not args.no_schedule_stops,
         stop_all_lines = args.stop_all_lines, skip_global_comparison = args.skip_global_comparison,
-        counts_source = args.counts_source,
+        counts_source = args.counts_source, dashboard_years = args.dashboard_years,
     )
     print("Results written to", output_dir)
 
