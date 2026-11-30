@@ -53,6 +53,7 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [Interactive network-cleaning inspector](analysis/network/cleaning_process.md)
 - [Interactive selected-link Spyder viewer](analysis/spyder/README.md)
 - [Population mode choice](mode_choice/README.md)
+- [GTFS-based public-transport accessibility](data/spatial/ovgk.md)
 - [PT-based departure-time selection](synthesis/population/departure_times.md)
 - [Experimental FLASH-TB routing and benchmarks](mode_choice/routing/flash/README.md)
 - [Java / FLASH population PT router comparison](analysis/pt_routers/README.md)
