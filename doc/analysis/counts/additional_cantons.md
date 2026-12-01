@@ -4,6 +4,10 @@ The pipeline includes official **Ticino**, **Thurgau**, **St. Gallen** and **Cit
 `analysis.counts.run` and `analysis.counts.target`. Each canton has a preparation
 stage under `analysis.counts.cantons` and a comparison stage under
 `analysis.counts.runs`. Stage names are `ticino`, `thurgau`, `saint_gallen` and `fribourg`.
+Each stage declares its own dependencies and runs its preprocessing or comparison
+directly, following the existing canton stages. The calibration target registers
+and loads each canton explicitly; there is no additional canton registry or
+authority execution layer.
 
 ## Sources and offline delivery
 

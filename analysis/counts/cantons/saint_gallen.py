@@ -9,7 +9,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import contextily as ctx
-from ..authorities import export_counts
 
 logger = logging.getLogger("synpp")
 MATCH_RADIUS_M = 15
@@ -36,7 +35,7 @@ def execute(context):
     # Export the same station identifiers plus separate all-days and weekday means.
 
     counts["station_id"] = counts.objectid.astype(str)
-    output = export_counts(context, "saint_gallen", counts)
+    output = export_counts(context, counts)
     counts = gpd.read_file(output)
     if not counts.empty:
         figure, axis = plt.subplots(figsize=(10, 10))
@@ -119,8 +118,33 @@ def validate(context):
     root = Path(context.config("counts_path")) / "Saint-gallen"
     digest = hashlib.sha256()
     files = [*sorted(root.glob("*.parquet")), root / f"cantonal_counts_{context.config('analysis.counts.saint_gallen_canton_year')}.csv"]
-    digest.update(Path(__file__).parents[1].joinpath("authorities.py").read_bytes())
     for path in files:
         stat = path.stat()
         digest.update(f"{path}:{stat.st_size}:{stat.st_mtime_ns}".encode())
     return digest.hexdigest()
+
+
+def export_counts(context, counts):
+    """Export valid counts after removing this canton's federal duplicates."""
+    city = 'saint_gallen'
+    counts = counts.copy()
+    valid = np.isfinite(counts[["flow", "flow_w"]]).all(axis=1) & counts.flow_w.gt(0) & counts.flow.gt(0)
+    counts = counts.loc[valid & counts.geometry.notna() & ~counts.geometry.is_empty].copy()
+    station_file, _, _ = context.stage("analysis.counts.cantons.ch")
+    federal = pd.read_excel(station_file, skiprows=10)
+    federal.columns = [str(column).split()[1] for column in federal.columns]
+    xy = federal[["Ost", "Nord"]].apply(pd.to_numeric, errors="coerce")
+    geometry = gpd.GeoSeries(gpd.points_from_xy(xy.Ost, xy.Nord), crs=2056)
+    overlapping, _ = geometry.sindex.query(counts.to_crs(2056).geometry, predicate="dwithin", distance=10)
+    duplicate = np.zeros(len(counts), dtype=bool)
+    duplicate[overlapping] = True
+    counts.loc[duplicate].drop(columns="geometry").to_csv(Path(context.path()) / "federal_duplicates.csv", index=False)
+    logger.info("%s: %d usable weekday stations; %d already covered by ASTRA.", city, len(counts), duplicate.sum())
+    counts = counts.loc[~duplicate].copy()
+    counts["id"] = city + ":" + counts.station_id.astype(str)
+    if not counts.id.is_unique:
+        raise ValueError(f"{city} has duplicate station IDs for the selected year")
+    output = Path(context.path()) / "processed_data.gpkg"
+    counts.to_file(output, driver="GPKG")
+    counts.drop(columns="geometry").to_csv(Path(context.path()) / "processed_daily_counts.csv", index=False)
+    return str(output)

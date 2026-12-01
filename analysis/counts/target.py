@@ -11,7 +11,6 @@ from .run_utils import filter_data, save_as_target
 from .runs.geneva_transcality import aggregate_counts_by_link
 from .construction_sites import configure_filter, filter_counts
 from .cantons.ch_overrides import STATION_OSM_OVERRIDES
-from .authorities import CANTONS, SEARCH_RADIUS_M, load_counts as load_authority_counts
 from .cantons.saint_gallen import MATCH_RADIUS_M as SAINT_GALLEN_MATCH_RADIUS_M
 
 logger = logging.getLogger("synpp")
@@ -35,8 +34,9 @@ def configure(context):
     context.stage("analysis.counts.cantons.vaud")
     context.stage("analysis.counts.cantons.zurich")
     context.stage("analysis.counts.cantons.annemasse")
-    for city in CANTONS:
-        context.stage(f"analysis.counts.cantons.{city}")
+    context.stage("analysis.counts.cantons.ticino")
+    context.stage("analysis.counts.cantons.thurgau")
+    context.stage("analysis.counts.cantons.fribourg")
     context.stage("analysis.counts.matching.network_from_prepare")
     context.stage("data.spatial.swiss_border")
 
@@ -51,7 +51,8 @@ def execute(context):
     network = context.stage("analysis.counts.matching.network_from_prepare")
 
     # Get prepared count data
-    city_order = ["aargau", "bern", "ch", "geneva", "lausanne_transcality", "luzern", "saint_gallen", "vaud", "zurich", *CANTONS]
+    city_order = ["aargau", "bern", "ch", "geneva", "lausanne_transcality", "luzern", "saint_gallen",
+                  "vaud", "zurich", "ticino", "thurgau", "fribourg"]
     weights = {"aargau": 1, "bern": 1, "ch": 1, "geneva": 1.2, "luzern": 1, "saint_gallen": 1,
                "vaud": 0.3, "zurich": 1.2, "annemasse":0.3}
 
@@ -91,10 +92,7 @@ def _load_counts_and_match(context, network, city):
         # The two sources have different columns and aggregation requirements.
         city = context.config("analysis.counts.geneva_source")
 
-    if city in CANTONS:
-        counts = load_authority_counts(context, city)
-        match_kwargs = dict(mode="bidirectional", search_radius=SEARCH_RADIUS_M)
-    elif city == "aargau":
+    if city == "aargau":
         file_path = context.stage("analysis.counts.cantons.aargau")
         counts = Counts(
             file_path=file_path,
@@ -204,6 +202,21 @@ def _load_counts_and_match(context, network, city):
         )
         # TrafficDataMatcher detects osm_id/angle and uses the manual match.
         match_kwargs = {}
+    elif city == "ticino":
+        file_path = context.stage("analysis.counts.cantons.ticino")
+        counts = Counts(file_path=file_path, id_column="id",
+                        columns_to_keep={"flow": "flow", "flow_w": "flow_w"}, context=context)
+        match_kwargs = dict(mode="bidirectional", search_radius=30)
+    elif city == "thurgau":
+        file_path = context.stage("analysis.counts.cantons.thurgau")
+        counts = Counts(file_path=file_path, id_column="id",
+                        columns_to_keep={"flow": "flow", "flow_w": "flow_w"}, context=context)
+        match_kwargs = dict(mode="bidirectional", search_radius=30)
+    elif city == "fribourg":
+        file_path = context.stage("analysis.counts.cantons.fribourg")
+        counts = Counts(file_path=file_path, id_column="id",
+                        columns_to_keep={"flow": "flow", "flow_w": "flow_w"}, context=context)
+        match_kwargs = dict(mode="bidirectional", search_radius=30)
     elif city == "annemasse":
         file_path = context.stage("analysis.counts.cantons.annemasse")
         counts = Counts(
@@ -246,6 +259,6 @@ def validate(context):
     digest = hashlib.sha256()
     for name in ("cantons/ch_overrides.py", "run_utils.py", "matching/matcher.py",
                  "matching/station_overrides.py", "matching/road_matching.py",
-                 "matching/counts.py", "runs/geneva_transcality.py", "authorities.py"):
+                 "matching/counts.py", "runs/geneva_transcality.py"):
         digest.update((root / name).read_bytes())
     return digest.hexdigest()
