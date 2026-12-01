@@ -22,6 +22,7 @@ import passenger_profiles # pyright: ignore[reportMissingImports]
 import line_asymmetry # pyright: ignore[reportMissingImports]
 import gtfs_utils # pyright: ignore[reportMissingImports]
 from analysis.output_files import find_simulation_output
+from analysis.pt.counts_matching import filter_to_simulated_flow
 from comparison_passenger_counts_lausanne import TL_TO_MATSIM_LINE, SUBMODE_NAMES, SUBMODE_OF_LINE
 
 # the MATSim line -> the TL line
@@ -369,6 +370,17 @@ def run(simulation_path, reference, gtfs_path, input_downsampling = 1.0, lines =
         order = line_order(routes, line_id)
         matsim = read_matsim(counts, line, line_id, order, names)
         tl_data = read_tl(tl_line, line, order, xy, tl_xy)
+        simulated = pd.concat(matsim.values(), ignore_index = True) if matsim else pd.DataFrame(
+            columns = ["code", "hour", "boardings", "alightings"])
+        tl_data = {direction: filter_to_simulated_flow(table, simulated, ["code"])
+                   for direction, table in tl_data.items()}
+        compared_codes = {code for table in tl_data.values() for code in table["code"]}
+        order = [code for code in order if code in compared_codes]
+        if len(order) < 2:
+            print(f"Line {line}: fewer than two compared stops with simulated movements, skipped")
+            continue
+        matsim = {direction: table[table["code"].isin(compared_codes)].copy()
+                  for direction, table in matsim.items()}
         mode = next(route["mode"] for route in routes_by_name[line] if route["line_id"] == line_id)
         titles = {"fwd": f"{names[order[0]]} → {names[order[-1]]}", "rev": f"{names[order[-1]]} → {names[order[0]]}"}
 
