@@ -84,4 +84,5 @@ def validate(context):
     from hashlib import sha256
     from pathlib import Path
     from . import utils
-    return sha256(Path(utils.__file__).read_bytes()).hexdigest()
+    from data.microcensus import shares
+    return sha256(Path(utils.__file__).read_bytes() + Path(shares.__file__).read_bytes()).hexdigest()

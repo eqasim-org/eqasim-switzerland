@@ -1,9 +1,16 @@
 import pandas as pd
 import os
 from shapely import contains_xy
-import logging 
+import logging
 
 logger = logging.getLogger("synpp")
+
+# BFS canton IDs; pool weighted trips, then return the same shares for each member.
+CANTON_GROUPS = {
+    "st_gallen_appenzell": [17, 15, 16],  # SG, AR, AI
+    "glarus_schwyz": [8, 5],             # GL, SZ
+    "unterwalden_uri": [6, 7, 4],        # OW, NW, UR
+}
 
 """
 This stage reads trip data from microcensus and computes modal shares.
@@ -14,12 +21,80 @@ def configure(context):
     context.stage("data.microcensus.trips")
     context.stage("data.microcensus.persons")
     context.stage("data.spatial.cantons")
-    context.stage("data.spatial.swiss_border")
+    context.stage("data.spatial.simulation_region")
 
     context.config("include_external_population", default=True)
     if context.config("include_external_population"):
         context.stage("data.external_population.hts_trips.trips")
         context.stage("data.external_population.constants")
+
+
+def execute(context):
+
+    # Load the filtered weekday survey trips.
+
+    final_trips = load_clean_trips(context)
+
+    # Attach canton name.
+
+    df_cantons = context.stage("data.spatial.cantons")[["canton_id","canton_name_en"]].copy()
+    df_cantons = df_cantons.rename(columns={"canton_name_en": "canton_name"})
+
+    df_cantons["canton_id"]  = df_cantons["canton_id"].astype(int)
+    final_trips["canton_id"] = final_trips["canton_id"].astype(int)
+
+    final_trips = pd.merge(final_trips, df_cantons, on = "canton_id",  how = "left")
+    assert final_trips.canton_name.notnull().all(), "Not all persons have a canton name assigned. Check the canton data."
+
+    # Compute global modal split shares.
+
+    total_weighted_trips = final_trips["person_weight"].sum()
+    global_mode_weights  = (
+        final_trips.groupby("mode")["person_weight"]
+        .sum()
+        .reset_index(name = "total_weight")
+    )
+    global_mode_weights["mode_share"] = (global_mode_weights["total_weight"] / total_weighted_trips).round(4)
+    global_modal_shares = global_mode_weights[["mode", "mode_share"]]
+
+    # Pool the configured cantons while preserving one output row per canton.
+
+    cantonal_modal_shares = compute_cantonal_mode_shares(final_trips)
+    names = df_cantons.set_index("canton_id").canton_name
+    cantonal_modal_shares.index = cantonal_modal_shares.index.map(names)
+    cantonal_modal_shares.index.name = "canton_name"
+    cantonal_modal_shares = cantonal_modal_shares.round(3).sort_index()
+
+    if context.config("include_external_population"):
+        fr_trips       = context.stage("data.external_population.hts_trips.trips")
+        ex_constants   = context.stage("data.external_population.constants")
+
+        mode_shares_fr = fr_trips.groupby("mode", as_index = False)["trip_weight"].sum()
+
+        mode_shares_fr["trip_weight"] = (mode_shares_fr["trip_weight"] / fr_trips["trip_weight"].sum()).round(3)
+        mode_shares_fr = mode_shares_fr.rename(columns = {"trip_weight": ex_constants.canton_name})
+        mode_shares_fr = mode_shares_fr.T
+
+        mode_shares_fr.columns = mode_shares_fr.iloc[0]
+        mode_shares_fr = mode_shares_fr.drop("mode")
+
+        cantonal_modal_shares = pd.concat([cantonal_modal_shares, mode_shares_fr])
+
+    # Define output file paths.
+
+    global_shares_output_path   = os.path.join(context.path(), "globalModeShares.csv")
+    cantonal_shares_output_path = os.path.join(context.path(), "cantonalModeShares.csv")
+
+    # Save global modal shares.
+
+    global_modal_shares.to_csv(global_shares_output_path, index=False)
+
+    # Save cantonal modal shares.
+
+    cantonal_modal_shares.index.name = "canton_name"
+    cantonal_modal_shares.to_csv(cantonal_shares_output_path, index=True)
+
+    return global_shares_output_path, cantonal_shares_output_path
 
 
 def merge_same_trips(context, df):
@@ -49,13 +124,13 @@ def merge_same_trips(context, df):
     merge_with_prev = (
         (df["person_id"] == df["person_id"].shift(1)) &
         (df["mode"] == df["mode"].shift(1)) &
-        (df["mode"] == "car") & 
+        (df["mode"] == "car") &
         (df["departure_time"] == df["arrival_time"].shift(1))
     )
 
     # Start a new group when the current row does NOT merge with the previous one
     group_id = (~merge_with_prev).cumsum()
-    
+
     # Build aggregation map: default to first row, override sums/lasts
     agg_map = {c: 'first' for c in df.columns}
     for c in columns_to_sum:
@@ -95,9 +170,9 @@ def load_clean_trips(context):
     trips, filterout_ids, persons_outside_ch, persons_crossing_the_border = context.stage("data.microcensus.trips")
 
     # Merge with persons
-    persons = persons[['person_id', 'person_weight', 'age', 'sex', 
+    persons = persons[['person_id', 'person_weight', 'age', 'sex',
                         'income_class', 'canton_id', 'household_weight', 'weekend']]
-    
+
     trips = trips.merge(persons, how="left", on="person_id")
 
     # Identify weekend persons to filter out
@@ -106,93 +181,42 @@ def load_clean_trips(context):
 
     # remove these persons crossing the border, because they won't do mode choice anyway
     filterout_ids = filterout_ids.union(set(persons_outside_ch)).union(set(persons_crossing_the_border))
-    
+
     # filter trips
     trips = trips[~trips['person_id'].isin(filterout_ids)]
 
     # further filter trips
-    modes = ["car","pt","bike","walk","car_passenger"]        
-    sel = ((trips.household_weight.notna()) & 
+    modes = ["car","pt","bike","walk","car_passenger"]
+    sel = ((trips.household_weight.notna()) &
             (trips.person_weight.notna()) &
             (trips.crowfly_distance>1) &
             (trips["mode"].isin(modes)) )
-    trips = trips[sel].reset_index(drop=True)       
+    trips = trips[sel].reset_index(drop=True)
 
     # keep only trips within switzerland
-    df_switzerland = context.stage("data.spatial.swiss_border")
-    ch_polygon = df_switzerland.buffer(0).iloc[0] 
+    df_switzerland = context.stage("data.spatial.simulation_region")
+    ch_polygon = df_switzerland.buffer(0).iloc[0]
     inside_origin = contains_xy(ch_polygon, trips["origin_x"].values, trips["origin_y"].values)
     inside_destination = contains_xy(ch_polygon, trips["destination_x"].values, trips["destination_y"].values)
-    within_ch = inside_origin&inside_destination 
+    within_ch = inside_origin&inside_destination
     trips = trips[within_ch].reset_index(drop=True)
 
     # merge same trips
     # trips = merge_same_trips(context, trips)
     return trips
 
-
-def execute(context):
-    final_trips = load_clean_trips(context)
-
-    # Attach canton name
-    df_cantons = context.stage("data.spatial.cantons")[["canton_id","canton_name_en"]].copy()
-    df_cantons = df_cantons.rename(columns={"canton_name_en": "canton_name"})
-    
-    df_cantons["canton_id"]  = df_cantons["canton_id"].astype(int)
-    final_trips["canton_id"] = final_trips["canton_id"].astype(int)
-
-    final_trips = pd.merge(final_trips, df_cantons, on = "canton_id",  how = "left")
-    assert final_trips.canton_name.notnull().all(), "Not all persons have a canton name assigned. Check the canton data."
-
-    # Compute global modal split shares
-    total_weighted_trips = final_trips["person_weight"].sum()
-    global_mode_weights  = (
-        final_trips.groupby("mode")["person_weight"]
-        .sum()
-        .reset_index(name = "total_weight")
-    )
-    global_mode_weights["mode_share"] = (global_mode_weights["total_weight"] / total_weighted_trips).round(4)
-    global_modal_shares = global_mode_weights[["mode", "mode_share"]]
-
-    # Compute cantonal modal split shares
-    cantonal_modal_shares = (
-        final_trips
-        .groupby(["canton_name", "mode"], observed = False)["person_weight"]
-        .sum()
-        .groupby(level = "canton_name", observed=False)
-        .transform(lambda x: x / x.sum())
-        .rename("mode_share")
-        .reset_index()
-        .pivot(index = "canton_name", columns = "mode", values = "mode_share")
-        .fillna(0)
-        .round(3)
-        .sort_values(by = "canton_name")
-    )
-
-    if context.config("include_external_population"):
-        fr_trips       = context.stage("data.external_population.hts_trips.trips")
-        ex_constants   = context.stage("data.external_population.constants")
-
-        mode_shares_fr = fr_trips.groupby("mode", as_index = False)["trip_weight"].sum() 
-
-        mode_shares_fr["trip_weight"] = (mode_shares_fr["trip_weight"] / fr_trips["trip_weight"].sum()).round(3)
-        mode_shares_fr = mode_shares_fr.rename(columns = {"trip_weight": ex_constants.canton_name})
-        mode_shares_fr = mode_shares_fr.T
-
-        mode_shares_fr.columns = mode_shares_fr.iloc[0]
-        mode_shares_fr = mode_shares_fr.drop("mode")
-
-        cantonal_modal_shares = pd.concat([cantonal_modal_shares, mode_shares_fr])
-
-    # Define output file paths
-    global_shares_output_path   = os.path.join(context.path(), "globalModeShares.csv")
-    cantonal_shares_output_path = os.path.join(context.path(), "cantonalModeShares.csv")
-
-    # Save global modal shares
-    global_modal_shares.to_csv(global_shares_output_path, index=False)
-
-    # Save cantonal modal shares
-    cantonal_modal_shares.index.name = "canton_name"
-    cantonal_modal_shares.to_csv(cantonal_shares_output_path, index=True)
-
-    return global_shares_output_path, cantonal_shares_output_path
+def compute_cantonal_mode_shares(trips):
+    """Pool person-weighted trips without changing anyone's residence canton."""
+    members = [canton for group in CANTON_GROUPS.values() for canton in group]
+    if len(members) != len(set(members)):
+        raise ValueError("A canton cannot belong to more than one mode-share group")
+    mapping = {canton: group[0] for group in CANTON_GROUPS.values() for canton in group}
+    canton_ids = trips.canton_id.astype(int)
+    group_ids = canton_ids.map(mapping).fillna(canton_ids).astype(int)
+    weights = trips.groupby([group_ids.rename("canton_group"), "mode"], observed=True).person_weight.sum()
+    totals = weights.groupby(level="canton_group").transform("sum")
+    shares = weights.div(totals).unstack("mode", fill_value=0)
+    cantons = pd.Index(sorted(canton_ids.unique()), name="canton_id")
+    result = shares.reindex([mapping.get(canton, canton) for canton in cantons]).copy()
+    result.index = cantons
+    return result

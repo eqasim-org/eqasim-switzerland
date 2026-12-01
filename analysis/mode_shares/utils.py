@@ -1,7 +1,7 @@
 import pandas as pd
 import geopandas as gpd
 import shapely
-from data.microcensus.shares import load_clean_trips
+from data.microcensus.shares import load_clean_trips, compute_cantonal_mode_shares
 import os
 import numpy as np
 import logging
@@ -321,6 +321,16 @@ class ModeShareAnalyzer:
         return result.reset_index(drop=True)
 
 
+    def get_observations(self, by=None, *, consider_external_population=True):
+        """Return filtered trip observations for uncertainty estimation, without aggregation."""
+        frame = self.trips
+        if not consider_external_population:
+            frame = frame.loc[frame.canton_id != self.ex_cst.canton_id]
+        person_column = "person" if self.from_matsim else "person_id"
+        columns = [person_column, "mode", "person_weight"] + ([by] if by else [])
+        return frame[columns].rename(columns={person_column: "person_id", "person_weight": "weight"}).copy()
+
+
     def compute_mode_shares(self, consider_external_population: bool = True):
         df = self.trips.copy()
 
@@ -343,6 +353,9 @@ class ModeShareAnalyzer:
 
         if not consider_external_population:
             df = df[df.canton_id != self.ex_cst.canton_id].reset_index(drop = True)
+
+        if by == "canton_id" and self.source == "microcensus":
+            return compute_cantonal_mode_shares(df).reindex(columns=FRENCH_MODES, fill_value=0)
 
         mode_share =  (df
                         .groupby([by, "mode"], observed=False)["person_weight"]
