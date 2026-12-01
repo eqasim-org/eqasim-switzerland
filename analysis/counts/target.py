@@ -8,30 +8,35 @@ from .matching.network import RoadNetwork
 from .matching.counts import Counts
 from .matching.matcher import TrafficDataMatcher
 from .run_utils import filter_data, save_as_target
-from .runs.transcality import aggregate_counts_by_link
+from .runs.geneva_transcality import aggregate_counts_by_link
 from .construction_sites import configure_filter, filter_counts
 from .cantons.ch_overrides import STATION_OSM_OVERRIDES
+from .authorities import CANTONS, SEARCH_RADIUS_M, load_counts as load_authority_counts
+from .cantons.saint_gallen import MATCH_RADIUS_M as SAINT_GALLEN_MATCH_RADIUS_M
 
 logger = logging.getLogger("synpp")
 
 
 def configure(context):
     configure_filter(context)
-    geneva_source = context.config("analysis.counts.geneva_source", default="transcality")
-    if geneva_source not in ("geneva", "transcality"):
-        raise ValueError("analysis.counts.geneva_source must be 'geneva' or 'transcality'")
+    geneva_source = context.config("analysis.counts.geneva_source", default="geneva_transcality")
+    if geneva_source not in ("geneva", "geneva_transcality"):
+        raise ValueError("analysis.counts.geneva_source must be 'geneva' or 'geneva_transcality'")
     context.stage("analysis.counts.cantons.aargau")
     context.stage("analysis.counts.cantons.bern")
     context.stage("analysis.counts.cantons.ch")
     context.stage("analysis.counts.cantons.geneva",
                   alias="geneva_counts" if geneva_source == "geneva" else None)
-    context.stage("analysis.counts.cantons.transcality",
-                  alias="geneva_counts" if geneva_source == "transcality" else None)
+    context.stage("analysis.counts.cantons.geneva_transcality",
+                  alias="geneva_counts" if geneva_source == "geneva_transcality" else None)
+    context.stage("analysis.counts.cantons.lausanne_transcality")
     context.stage("analysis.counts.cantons.luzern")
     context.stage("analysis.counts.cantons.saint_gallen")
     context.stage("analysis.counts.cantons.vaud")
     context.stage("analysis.counts.cantons.zurich")
     context.stage("analysis.counts.cantons.annemasse")
+    for city in CANTONS:
+        context.stage(f"analysis.counts.cantons.{city}")
     context.stage("analysis.counts.matching.network_from_prepare")
     context.stage("data.spatial.swiss_border")
 
@@ -46,7 +51,7 @@ def execute(context):
     network = context.stage("analysis.counts.matching.network_from_prepare")
 
     # Get prepared count data
-    city_order = ["aargau", "bern", "ch", "geneva", "luzern", "saint_gallen", "vaud", "zurich"]
+    city_order = ["aargau", "bern", "ch", "geneva", "lausanne_transcality", "luzern", "saint_gallen", "vaud", "zurich", *CANTONS]
     weights = {"aargau": 1, "bern": 1, "ch": 1, "geneva": 1.2, "luzern": 1, "saint_gallen": 1,
                "vaud": 0.3, "zurich": 1.2, "annemasse":0.3}
 
@@ -81,12 +86,15 @@ def execute(context):
 
 
 def _load_counts_and_match(context, network, city):
-    if city in ("geneva", "transcality"):
+    if city in ("geneva", "geneva_transcality"):
         file_path = context.stage("geneva_counts")
         # The two sources have different columns and aggregation requirements.
         city = context.config("analysis.counts.geneva_source")
 
-    if city == "aargau":
+    if city in CANTONS:
+        counts = load_authority_counts(context, city)
+        match_kwargs = dict(mode="bidirectional", search_radius=SEARCH_RADIUS_M)
+    elif city == "aargau":
         file_path = context.stage("analysis.counts.cantons.aargau")
         counts = Counts(
             file_path=file_path,
@@ -134,7 +142,9 @@ def _load_counts_and_match(context, network, city):
                         context = context)
         # TrafficDataMatcher detects osm_id/angle and uses the manual match.
         match_kwargs = {}
-    elif city == "transcality":
+    elif city in ("geneva_transcality", "lausanne_transcality"):
+        if city == "lausanne_transcality":
+            file_path = context.stage("analysis.counts.cantons.lausanne_transcality")
         counts = Counts(
             file_path=file_path,
             id_column="OBJECTID",
@@ -160,18 +170,16 @@ def _load_counts_and_match(context, network, city):
             search_radius=10,
         )
     elif city == "saint_gallen":
-        if context.config("only_weekday"):
-            return None
         file_path = context.stage("analysis.counts.cantons.saint_gallen")
         counts = Counts(
             file_path=file_path,
             id_column="objectid",
-            columns_to_keep={"flow": "flow"},
+            columns_to_keep={"flow": "flow", "flow_w": "flow_w"},
             context=context,
         )
         match_kwargs = dict(
             mode="bidirectional",
-            search_radius=2,
+            search_radius=SAINT_GALLEN_MATCH_RADIUS_M,
         )
     elif city == "vaud":
         file_path = context.stage("analysis.counts.cantons.vaud")
@@ -213,10 +221,10 @@ def _load_counts_and_match(context, network, city):
 
     matcher = TrafficDataMatcher()
     matched = matcher.match(network=network, counts=counts, **match_kwargs)
-    if city in ("geneva", "transcality"):
+    if city in ("geneva", "geneva_transcality"):
         counts, matched = filter_counts(context, counts, matched, network, city)
-    if city == "transcality" and not matched.empty:
-        counts, matched = aggregate_counts_by_link(counts, matched, network)
+    if city in ("geneva_transcality", "lausanne_transcality") and not matched.empty:
+        counts, matched = aggregate_counts_by_link(counts, matched, network, city=city)
 
     flow_col = "flow_w" if context.config("only_weekday") and "flow_w" in counts.counts.columns else "flow"
     station_flows = counts.counts[["id", flow_col]].rename(columns={flow_col: "flow"})
@@ -238,6 +246,6 @@ def validate(context):
     digest = hashlib.sha256()
     for name in ("cantons/ch_overrides.py", "run_utils.py", "matching/matcher.py",
                  "matching/station_overrides.py", "matching/road_matching.py",
-                 "matching/counts.py"):
+                 "matching/counts.py", "runs/geneva_transcality.py", "authorities.py"):
         digest.update((root / name).read_bytes())
     return digest.hexdigest()

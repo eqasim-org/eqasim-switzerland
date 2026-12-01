@@ -1,85 +1,20 @@
-from ..matching.counts import Counts
-from ..matching.matcher import TrafficDataMatcher
-from ..matching.plots import Plotter
-from ..matching.results import save_count_results
-import os
-from ..paths import configure_simulation_path, get_analysis_output_path, matches_found
+"""Compare St. Gallen city and cantonal weekday counts with simulated traffic."""
+import hashlib
+from pathlib import Path
+from .. import authorities
+from ..cantons.saint_gallen import MATCH_RADIUS_M
+
 
 def configure(context):
-    context.stage("analysis.counts.cantons.saint_gallen")
-    context.stage("analysis.counts.matching.network")
-    context.stage("analysis.counts.matching.compare")
-    context.stage("data.spatial.swiss_border")
+    authorities.configure_run(context, "saint_gallen")
 
-    context.config("input_downsampling")
-    configure_simulation_path(context)
-    context.config("only_weekday", default=True)
 
-def execute(context):       
-    if context.config("only_weekday"):
-        return None # this data doesn't have weekdays only option
-    
-    # paths and parameters  
-    saint_gallen_counts_data  = context.stage("analysis.counts.cantons.saint_gallen")
-    city = "saint_gallen"
-    sample_size = context.config("input_downsampling")
-    path_to_images = get_analysis_output_path(context)
-    os.makedirs(path_to_images, exist_ok=True)
+def execute(context):
 
-    # Load the network and the counts
-    network = context.stage("analysis.counts.matching.network")
+    # Use the standard GEH scatter plots, HTML details and shared matching policy.
 
-    # load counts
-    counts = Counts(file_path=saint_gallen_counts_data, id_column="objectid",
-                columns_to_keep={'flow':"flow"}, context = context)
-        
-    # Match the data with the network
-    matcher = TrafficDataMatcher()
-    matched = matcher.match(network = network,
-                            counts = counts,
-                            mode="bidirectional",
-                            search_radius=2)
+    return authorities.execute_run(context, "saint_gallen", id_column="objectid", search_radius=MATCH_RADIUS_M)
 
-    if not matches_found(matched, city):
-        return None
 
-    # Compare the with simulation
-    cmp     = context.stage("analysis.counts.matching.compare")    
-    flows   = cmp.compare_flow_total_efficient(counts, matched, network, 
-                                            sample_size = sample_size, 
-                                            get_average=False, 
-                                            flow_col = "flow")
-    
-    if not matches_found(flows, city, source="simulation flow results"):
-        return None
-
-    # Identify the stations that might be mismatched
-    stations_to_drop = flows[(abs(flows.flow-flows.simulated_flow)>10000)|
-                            (flows.simulated_flow<1000)|
-                            (flows.flow<1000)|
-                            (~flows.pdiff.between(-70,200))]["id"].unique()
-
-    # Plot the network and highligh these links in green  
-    plotter = Plotter()
-
-    # filter out stations to drop and save results
-    flows = flows[~flows['id'].isin(stations_to_drop)].reset_index(drop=True)
-    matched = matched[~matched['id'].isin(stations_to_drop)].reset_index(drop=True)
-
-    path_to_results = save_count_results(city, matched, flows, context.path())
-
-    # Plot statistics
-    plotter.plot_flow(flows = flows, 
-                    counts = counts, 
-                    distance_to_border = 2000, 
-                    title = f"Observed vs Simulated Traffic Flows ({city})",
-                    output_file = os.path.join(path_to_images, f"flow_comparaison_{city}.png"),
-                    show_range = False)
-
-    plotter.plot_flow_by_road_type(flows, network, matched, counts,
-                                distance_to_border = 0, 
-                                title = f"Average Observed vs Simulated Flow by Highway Type ({city})",
-                                output_file = os.path.join(path_to_images, f"flow_by_road_type_{city}.png"))
-    
-    return path_to_results
-   
+def validate(context):
+    return hashlib.sha256(Path(authorities.__file__).read_bytes()).hexdigest()

@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from analysis.counts.cantons.transcality import (
+from analysis.counts.cantons.geneva_transcality import (
     DAILY_FLOW_OVERRIDES, EXCLUDED_DETECTOR_IDS, _read_matches,
     prepare_transcality_counts,
 )

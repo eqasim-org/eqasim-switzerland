@@ -37,9 +37,13 @@ ROAD_TYPES_TO_SHOW = [
 ]
 
 
-def configure(context):
-    configure_filter(context, for_map=True)
-    context.stage("analysis.counts.cantons.transcality")
+def configure(context, *, counts_stage="analysis.counts.cantons.geneva_transcality",
+              construction_sites=True):
+    if construction_sites:
+        configure_filter(context, for_map=True)
+    else:
+        context.config("analysis.counts.exclude_construction_sites", default=True)
+    context.stage(counts_stage)
     context.stage("analysis.counts.matching.network")
     context.stage("analysis.counts.matching.compare")
     context.stage("data.spatial.swiss_border")
@@ -48,18 +52,25 @@ def configure(context):
     configure_simulation_path(context)
 
 
-def execute(context, *, counts_stage="analysis.counts.cantons.transcality",
-            comparison_stage="analysis.counts.matching.compare", peak_hours=None):
-    city = "transcality" if peak_hours is None else "transcality_peak_hour"
+def execute(context, *, counts_stage="analysis.counts.cantons.geneva_transcality",
+            comparison_stage="analysis.counts.matching.compare", peak_hours=None,
+            city="geneva_transcality", construction_sites=True):
+
+    # Prepare the output location and comparison period.
+
+    if peak_hours is not None:
+        city += "_peak_hour"
     period_hours = 24 if peak_hours is None else peak_hours[1] - peak_hours[0]
     period = "daily" if peak_hours is None else f"{peak_hours[0]:02d}:00–{peak_hours[1]:02d}:00"
-    label = "Transcality" if peak_hours is None else f"Transcality {period}"
+    label = city if peak_hours is None else f"{city} {period}"
     flow_unit = "vehicles/day" if peak_hours is None else f"vehicles/{period}"
     sample_size = context.config("input_downsampling")
     output_directory = get_analysis_output_path(context)
     if peak_hours is not None:
-        output_directory = os.path.join(output_directory, f"transcality_peak_hour_{peak_hours[0]:02d}-{peak_hours[1]:02d}")
+        output_directory = os.path.join(output_directory, f"{city}_{peak_hours[0]:02d}-{peak_hours[1]:02d}")
     os.makedirs(output_directory, exist_ok=True)
+
+    # Match detectors by OSM provenance and direction, then aggregate by link.
 
     counts = Counts(
         file_path=context.stage(counts_stage),
@@ -78,7 +89,11 @@ def execute(context, *, counts_stage="analysis.counts.cantons.transcality",
     )
     network = context.stage("analysis.counts.matching.network")
     matched = TrafficDataMatcher().match(network=network, counts=counts, mode="directional")
-    counts = annotate_counts(context, counts, matched, network, city)
+    if construction_sites:
+        counts = annotate_counts(context, counts, matched, network, city)
+    else:
+        counts.count_data["construction_affected"] = False
+        counts.count_data["construction_reason"] = ""
     if not matches_found(matched, city):
         return None
 
@@ -90,7 +105,9 @@ def execute(context, *, counts_stage="analysis.counts.cantons.transcality",
     audit.merge(
         counts.counts.drop(columns="geometry"), on="id", validate="one_to_one"
     ).to_csv(os.path.join(context.path(), "detector_matches.csv"), index=False)
-    counts, matched = aggregate_counts_by_link(counts, matched, network)
+    counts, matched = aggregate_counts_by_link(counts, matched, network, city=city)
+
+    # Compare observed totals with the simulated flows for the same period.
 
     comparison = context.stage(comparison_stage)
     flows = comparison.compare_flow_total_efficient(
@@ -129,8 +146,11 @@ def execute(context, *, counts_stage="analysis.counts.cantons.transcality",
         default="Within bounds",
     )
 
+    # Keep construction flags in HTML; apply exclusions to scatter plots.
+
     save_map(context, counts, flows, network, comparison, sample_size, output_directory, city, peak_hours, period, flow_unit)
-    counts, matched = filter_counts(context, counts, matched, network, city)
+    if construction_sites:
+        counts, matched = filter_counts(context, counts, matched, network, city)
     flows = flows[flows.id.isin(counts.counts.id)].copy()
     if not matches_found(flows, city, source="construction-filtered observations"):
         return None
@@ -321,7 +341,7 @@ def prepare_flow_colored_links(network, link_stats, sample_size, road_types):
     return gpd.GeoDataFrame(roads, geometry="geometry", crs=network.crs), legend
 
 
-def aggregate_counts_by_link(counts, matched, network):
+def aggregate_counts_by_link(counts, matched, network, *, city="geneva_transcality"):
     """Sum detector observations once per directed simulation link.
 
     Bounds are summed envelopes, not quantiles of the daily total. A group
@@ -339,7 +359,7 @@ def aggregate_counts_by_link(counts, matched, network):
     rows, matches = [], []
     for link_id, group in observations.groupby("simulation_link_id", sort=True):
         first = group.iloc[0]
-        observation_id = f"transcality:link:{link_id}"
+        observation_id = f"{city}:link:{link_id}"
         profile = sum_profiles(group["profile_json"])
         rows.append({
             "id": observation_id,

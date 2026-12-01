@@ -1,66 +1,126 @@
-import matplotlib.pyplot as plt
-import pandas as pd
+"""Weekday counts from St. Gallen city observations and cantonal DWV reports."""
+import hashlib
+import logging
+from pathlib import Path
+
+from dateutil.easter import easter
 import geopandas as gpd
-import os
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
 import contextily as ctx
-from shapely import wkb
+from ..authorities import export_counts
+
+logger = logging.getLogger("synpp")
+MATCH_RADIUS_M = 15
+
 
 def configure(context):
     context.config("data_path")
-    context.config("counts_path", default=os.path.join(context.config("data_path"),"traffic_counts"))
+    context.config("counts_path", default=str(Path(context.config("data_path")) / "traffic_counts"))
+    context.config("analysis.counts.saint_gallen_year", default=2024)
+    context.config("analysis.counts.saint_gallen_canton_year", default=2025)
+    context.stage("analysis.counts.cantons.ch")
+
 
 def execute(context):
-    # Define paths
-    data_path = context.config("counts_path")    
-    input_path = os.path.join(data_path, "Saint-gallen","verkehrszahlung-miv-stadt-stgallen.parquet")  
-    locations_data = os.path.join(data_path, "Saint-gallen","detailplane-und-geokoordinaten-miv-zahlstellen-stadt-stgallen.parquet")  
-    output_path = os.path.join(context.path(),"processed_data.gpkg")
-    
-    # Read the files
-    df = pd.read_parquet(input_path)
-    loc = pd.read_parquet(locations_data)
 
-    # filters
-    df["datum"] = pd.to_datetime(df["datum"])
-    df = df[df.datum.dt.year.isin([2023,2024])]
-    df = df[df.standort.notna()]
-    df = df[df.tagestotal.notna()]
-    df = df[df.tagestotal>0]
+    # Combine city observations with the published cantonal weekday means.
 
-    # keep only two directional data
-    df = df[df['ri'].isin(['1','2'])]
-    df = df[df.groupby("ort_id").ri.transform("nunique")==2]
+    root = Path(context.config("counts_path")) / "Saint-gallen"
+    year = context.config("analysis.counts.saint_gallen_year")
+    city = prepare_city_counts(root, year)
+    canton = prepare_cantonal_counts(root, context.config("analysis.counts.saint_gallen_canton_year"))
+    counts = combine_counts(city, canton)
 
-    # get the average by roads (two directional)
-    df = (df.groupby(["ort_id","ri"])
-            .agg({"tagestotal":"mean"})
-            .groupby(["ort_id"])
-            .agg({"tagestotal":"sum"})
-            ).reset_index()
+    # Export the same station identifiers plus separate all-days and weekday means.
 
-    # build geometry
-    loc["standort"] = loc["standort"].apply(wkb.loads)
-    loc = gpd.GeoDataFrame(loc,geometry="standort", crs="EPSG:4326")
-    loc = loc.to_crs("EPSG:2056")
+    counts["station_id"] = counts.objectid.astype(str)
+    output = export_counts(context, "saint_gallen", counts)
+    counts = gpd.read_file(output)
+    if not counts.empty:
+        figure, axis = plt.subplots(figsize=(10, 10))
+        counts.plot(ax=axis, color="red", markersize=5)
+        ctx.add_basemap(axis, source=ctx.providers.OpenStreetMap.Mapnik, crs=counts.crs)
+        axis.set_axis_off()
+        figure.savefig(Path(context.path()) / "fig.png", dpi=200)
+        plt.close(figure)
+    return str(output)
 
-    df = df.merge(loc[['ort_id','standort']], how="left", on="ort_id")
 
-    df = df.rename(columns={"ort_id":"objectid",
-                            "standort":"geometry",
-                            "tagestotal":"flow",
-                            })
-    # convert to geopandas
-    df = gpd.GeoDataFrame(df, geometry = "geometry", crs="EPSG:2056")                        
+def prepare_city_counts(root, year, *, minimum_days=120, minimum_months=6):
+    root = Path(root)
+    data = pd.read_parquet(root / "verkehrszahlung-miv-stadt-stgallen.parquet")
+    data["datum"] = pd.to_datetime(data.datum)
+    data["ri"] = pd.to_numeric(data.ri, errors="coerce")
+    data = data.loc[data.datum.dt.year.eq(year) & data.ri.isin([1, 2])].copy()
+    data["ort_id"] = data.ort_id.astype(str)
+    # A daily observation is usable only when both directions have all 24 hours.
+    hours = data[[str(hour) for hour in range(1, 25)]]
+    valid = (np.isfinite(hours).all(axis=1) & hours.ge(0).all(axis=1)
+             & np.isfinite(data.tagestotal) & data.tagestotal.ge(0))
+    duplicate = data.duplicated(["ort_id", "datum", "ri"], keep=False)
+    data = data.loc[valid & ~duplicate].copy()
+    data["weekday"] = data.kennzahl.str.contains(r"\bDWV\b", na=False)
+    directions = data.pivot(index=["ort_id", "datum"], columns="ri", values="tagestotal").reindex(columns=[1, 2]).dropna()
+    daily = directions.sum(axis=1).rename("total").reset_index()
+    flags = data.pivot(index=["ort_id", "datum"], columns="ri", values="weekday").reindex(columns=[1, 2]).fillna(False).all(axis=1)
+    daily["weekday"] = pd.MultiIndex.from_frame(daily[["ort_id", "datum"]]).map(flags)
+    daily = daily.loc[daily.total.gt(0)].copy()
+    workdays = daily.loc[daily.weekday & daily.datum.dt.dayofweek.lt(5)
+                         & ~daily.datum.isin(public_holidays(year))].copy()
+    workdays["month"] = workdays.datum.dt.month
+    summary = workdays.groupby("ort_id").agg(flow_w=("total", "mean"), valid_weekdays=("total", "size"),
+                                            months=("month", "nunique"))
+    summary = summary.loc[summary.valid_weekdays.ge(minimum_days) & summary.months.ge(minimum_months)]
+    summary = summary.join(daily.groupby("ort_id").total.mean().rename("flow")).reset_index()
+    locations = pd.read_parquet(root / "detailplane-und-geokoordinaten-miv-zahlstellen-stadt-stgallen.parquet")
+    locations["ort_id"] = locations.ort_id.astype(str)
+    summary = summary.merge(locations[["ort_id", "bezeichnung", "lv95_ost", "lv95_nord"]], on="ort_id", validate="one_to_one")
+    summary = summary.dropna(subset=["lv95_ost", "lv95_nord"])
+    summary["year"] = year
+    summary = summary.rename(columns={"ort_id": "objectid", "bezeichnung": "name"})
+    logger.info("St. Gallen city: %d stations have paired-direction weekday coverage in %d.", len(summary), year)
+    return gpd.GeoDataFrame(summary, geometry=gpd.points_from_xy(summary.lv95_ost, summary.lv95_nord), crs=2056)
 
-    # plot
-    fig, ax = plt.subplots(figsize=(10,10))
-    df.plot(ax=ax, color='red', markersize=5)
-    ctx.add_basemap(ax, source=ctx.providers.OpenStreetMap.Mapnik, crs=df.crs)
-    _ = plt.axis("off")
-    plt.savefig(os.path.join(context.path(),"fig.png"), dpi=300)
-    plt.close()
 
-    # save file    
-    df.to_file(output_path)
-    
-    return output_path
+def prepare_cantonal_counts(root, year):
+    data = pd.read_csv(Path(root) / f"cantonal_counts_{year}.csv", dtype={"station_id": str})
+    valid = (data.year.eq(year) & data.days_in_operation.ge(180)
+             & np.isfinite(data[["x", "y", "flow", "flow_w", "flow_w_r1", "flow_w_r2"]]).all(axis=1)
+             & data.flow.gt(0) & data.flow_w.gt(0) & data.flow_w_r1.gt(0) & data.flow_w_r2.gt(0)
+             & (data.flow_w - data.flow_w_r1 - data.flow_w_r2).abs().le(2))
+    data = data.loc[valid].copy()
+    data["objectid"] = "sg_canton:" + data.station_id
+    logger.info("St. Gallen canton: %d qualified published DWV stations in %d.", len(data), year)
+    return gpd.GeoDataFrame(data, geometry=gpd.points_from_xy(data.x, data.y), crs=2056)
+
+
+def combine_counts(city, canton):
+    city = city.copy()
+    city["source"] = "St. Gallen city daily observations"
+    canton = canton.copy()
+    canton["source"] = "St. Gallen canton published DWV"
+    overlap, _ = canton.sindex.query(city.geometry, predicate="dwithin", distance=10)
+    keep = np.ones(len(city), dtype=bool)
+    keep[overlap] = False
+    logger.info("St. Gallen: excluded %d city observations within 10 m of cantonal stations.", (~keep).sum())
+    return gpd.GeoDataFrame(pd.concat([city.iloc[keep], canton], ignore_index=True), geometry="geometry", crs=2056)
+
+
+def public_holidays(year):
+    # Statutory public holidays under St. Gallen's RLG (sGS 552.1, Art. 2).
+    dates = [pd.Timestamp(year, month, day) for month, day in [(1, 1), (8, 1), (11, 1), (12, 25), (12, 26)]]
+    sunday = pd.Timestamp(easter(year))
+    return dates + [sunday + pd.Timedelta(days=offset) for offset in [-2, 1, 39, 50]]
+
+
+def validate(context):
+    root = Path(context.config("counts_path")) / "Saint-gallen"
+    digest = hashlib.sha256()
+    files = [*sorted(root.glob("*.parquet")), root / f"cantonal_counts_{context.config('analysis.counts.saint_gallen_canton_year')}.csv"]
+    digest.update(Path(__file__).parents[1].joinpath("authorities.py").read_bytes())
+    for path in files:
+        stat = path.stat()
+        digest.update(f"{path}:{stat.st_size}:{stat.st_mtime_ns}".encode())
+    return digest.hexdigest()

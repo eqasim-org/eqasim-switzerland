@@ -7,7 +7,30 @@ from pathlib import Path
 
 import numpy as np
 
-from . import transcality
+from . import geneva_transcality
+
+
+def configure(context):
+    geneva_transcality.configure(context)
+    configure_peak_hours(context)
+
+
+def execute(context):
+
+    # Prepare Geneva profiles and sum counts over the selected peak period.
+
+    start, end = get_peak_hours(context)
+    counts = geneva_transcality.prepare_transcality_counts(
+        os.path.join(context.config("counts_path"), "Transcality"),
+        correct_transcality_counts=context.config("correct_transcality_counts"),
+    )
+    counts = select_peak_counts(counts, start, end)
+    output = os.path.join(context.path(), "processed_data.gpkg")
+    counts.to_file(output, driver="GPKG")
+    counts.drop(columns="geometry").to_csv(
+        os.path.join(context.path(), "processed_peak_counts.csv"), index=False
+    )
+    return output
 
 
 def configure_peak_hours(context):
@@ -26,11 +49,6 @@ def get_peak_hours(context):
     return int(start), int(end)
 
 
-def configure(context):
-    transcality.configure(context)
-    configure_peak_hours(context)
-
-
 def select_peak_counts(counts, start, end):
     """Keep full-day profiles for hover charts, but sum only selected hours."""
     result = counts.copy()
@@ -47,22 +65,7 @@ def select_peak_counts(counts, start, end):
     return result
 
 
-def execute(context):
-    start, end = get_peak_hours(context)
-    counts = transcality.prepare_transcality_counts(
-        os.path.join(context.config("counts_path"), "Transcality"),
-        correct_transcality_counts=context.config("correct_transcality_counts"),
-    )
-    counts = select_peak_counts(counts, start, end)
-    output = os.path.join(context.path(), "processed_data.gpkg")
-    counts.to_file(output, driver="GPKG")
-    counts.drop(columns="geometry").to_csv(
-        os.path.join(context.path(), "processed_peak_counts.csv"), index=False
-    )
-    return output
-
-
 def validate(context):
-    digest = hashlib.sha256(Path(transcality.__file__).read_bytes())
-    digest.update(transcality.validate(context).encode())
+    digest = hashlib.sha256(Path(geneva_transcality.__file__).read_bytes())
+    digest.update(geneva_transcality.validate(context).encode())
     return digest.hexdigest()

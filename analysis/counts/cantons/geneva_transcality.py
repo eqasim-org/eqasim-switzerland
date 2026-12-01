@@ -1,7 +1,4 @@
-"""
-This data is sent by Lukas to Milos. The counts are already processes by Transcality.
-Prepare matched Transcality detector profiles for count comparison.
-"""
+"""Prepare Geneva Transcality detector profiles and reviewed count corrections."""
 
 import json
 import logging
@@ -50,11 +47,16 @@ def configure(context):
 
 
 def execute(context):
+
+    # Load the Geneva delivery and apply its reviewed count corrections.
+
     input_path = os.path.join(context.config("counts_path"), "Transcality")
     output_path = os.path.join(context.path(), "processed_data.gpkg")
     counts = prepare_transcality_counts(
         input_path, correct_transcality_counts=context.config("correct_transcality_counts")
     )
+
+    # Export directional daily profiles and their uncertainty bounds.
 
     counts.to_file(output_path, driver="GPKG")
     counts.drop(columns="geometry").to_csv(
@@ -70,14 +72,15 @@ def execute(context):
     return output_path
 
 
-def prepare_transcality_counts(input_path, *, correct_transcality_counts=True, apply_sitg_overrides=True):
+def prepare_transcality_counts(input_path, *, correct_transcality_counts=True, apply_sitg_overrides=True,
+                              measurements_directory="transcality_counts", source_files=None):
     """Build directional daily counts and 24-hour profiles from source rates."""
     input_path = os.fspath(input_path)
     matched = _read_matches(os.path.join(input_path, "matched_points.csv"))
     if correct_transcality_counts:
         matched = matched[~matched.detid.isin(EXCLUDED_DETECTOR_IDS)].copy()
     measurements = _read_measurements(
-        os.path.join(input_path, "transcality_counts"), matched
+        os.path.join(input_path, measurements_directory), matched, source_files=source_files
     )
     hourly = _to_hourly_vehicle_counts(measurements)
     hourly = hourly.merge(
@@ -260,13 +263,14 @@ def _read_matches(path):
     return matched.rename(columns={"link_osm_id": "osm_id"})
 
 
-def _read_measurements(directory, matched):
+def _read_measurements(directory, matched, *, source_files=None):
+    source_files = SOURCE_FILES if source_files is None else source_files
     # Check the raw files before restricting to matched stations. An ID is
     # ambiguous even if only one of its sources has a network match.
     # Edge/lane loop sources share a file: read and count that file only once.
     raw = {
         filename: pd.read_csv(os.path.join(directory, filename), dtype={"detid": str})
-        for filename in dict.fromkeys(SOURCE_FILES.values())
+        for filename in dict.fromkeys(source_files.values())
     }
     occurrences = pd.concat([data["detid"].drop_duplicates() for data in raw.values()])
     ambiguous_ids = set(occurrences[occurrences.duplicated(keep=False)])
@@ -276,7 +280,7 @@ def _read_measurements(directory, matched):
             len(ambiguous_ids),
         )
     frames = []
-    for source, filename in SOURCE_FILES.items():
+    for source, filename in source_files.items():
         source_ids = set(matched.loc[matched["source"] == source, "detid"]) - ambiguous_ids
         data = raw[filename]
         if "type" in data.columns:

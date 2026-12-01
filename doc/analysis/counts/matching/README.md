@@ -1,5 +1,25 @@
 # Traffic-count matching
 
+## Calibration-target scatter
+
+`analysis.counts.run` additionally writes `simple_scatter_plot_target.png` beside
+the regular `simple_scatter_plot.png`, with the same layout and statistics
+recomputed for the selected stations. It retains the standard comparison filters
+and requires **every** matched directed link of a station to occur in the saved
+`network_calibration_files/target_counts.csv`. It checks the simulation directory
+first, then its parent scenario directory. Set `analysis.counts.target_path` to
+override this path. Missing automatic targets skip this additional plot with a
+warning; an invalid explicit path raises an error.
+
+This uses the target delivered with the simulation, rather than regenerating it
+from current authority data or reading the analysis's `target_flow.csv` export.
+The target identifies links, not individual detectors: stations sharing exactly
+the same links cannot be distinguished by detector provenance in this file.
+The selected rows and target path/statistics are saved in
+`simple_scatter_plot_target_points.csv` and `simple_scatter_plot_target_stats.json`.
+
+## Matching conventions
+
 `TrafficDataMatcher` is the public matching API. A count record has one of two
 meanings:
 
@@ -125,18 +145,65 @@ Rolle's 2025 observation still uses the existing nine-month fallback.
 - `network_from_prepare.py`: pre-simulation SynPP network stage used by the
   calibration target.
 
+## Regional Transcality counts
+
+Daily preprocessing stages are `analysis.counts.cantons.geneva_transcality` and
+`analysis.counts.cantons.lausanne_transcality`. Their matching and plotting stages
+are `analysis.counts.runs.geneva_transcality` and
+`analysis.counts.runs.lausanne_transcality`. Both are included in
+`analysis.counts.run`; peak-hour totals remain separate from daily totals.
+
+The Geneva source option `analysis.counts.geneva_source` defaults to
+`geneva_transcality`; use `geneva` for the alternative authority dataset.
+`analysis.counts.target` uses the same Geneva choice and also includes Lausanne
+Transcality counts. Lausanne uses the standard target weight of 1. Each directed
+link receives the sum of its matched detectors before conversion to
+vehicles/hour/lane; the usual target quality filters still apply.
+
+`analysis.counts.cantons.vaud` depends on the prepared Lausanne Transcality
+counts. It removes Vaud observations whose geometry is within 10 metres
+(inclusive) of any Lausanne Transcality observation, using EPSG:2056 distances
+and a spatial index. This deduplication applies to both comparisons and
+calibration targets; it does not depend on simulated flow availability.
+
+Geneva retains the input directory `<counts_path>/Transcality`. Lausanne reads
+`<counts_path>/Lausanne_Transcality/matched_points.csv` and the seven
+`measurements_*.csv` files in `countsLausanneLucas/`. Rates in vehicles/hour are
+integrated over their supplied intervals, then summed into daily profiles and
+Q25–Q75 envelopes. The supplied files contain median-day profiles; these are
+not recomputed means of the original survey days.
+
+Each detector is matched by OSM ID (including network provenance) and direction,
+with the existing directional spatial fallback; supplied MATSim link IDs are
+not used. Detectors matched to the same directed simulation link are summed.
+IDs shared by different sources are excluded. Lausanne does not receive Geneva's
+manual/SITG corrections or construction-site flags.
+
+Output files use the regional identifier, for example:
+`flow_comparaison_geneva_transcality.png`,
+`flow_comparaison_lausanne_transcality.png`,
+`counts_on_network_geneva_transcality.html`, and
+`counts_on_network_lausanne_transcality.html`. Each region has the same scatter,
+closest-bounds, source, road-type and bounds figures, plus the interactive map
+with observed/simulated profiles, optional detailed link statistics, metric
+controls and GEH distribution.
+
+Geneva peak-hour stages are now named
+`analysis.counts.cantons.geneva_transcality_peak_hour` and
+`analysis.counts.runs.geneva_transcality_peak_hour`.
+
 ## Transcality detailed simulation tooltips
 
 `correct_transcality_counts` defaults to `true`. Set it to `false` under the
 pipeline YAML's `config:` section to disable all manual/SITG total and range
-corrections and retain detector `316.2`. This switch applies to daily and
+corrections and retain detector `316.2`. This Geneva-only switch applies to daily and
 peak-hour preparation and therefore to comparisons and calibration targets.
 Existing matching, completeness and construction filters still apply. Changing
 the switch selects a separate stage cache; disabled corrections do not read the
 optional SITG correction file.
 
 Transcality preparation applies the reviewed daily corrections in
-`cantons/transcality.py:DAILY_FLOW_OVERRIDES` and removes detector `316.2`.
+`cantons/geneva_transcality.py:DAILY_FLOW_OVERRIDES` and removes detector `316.2`.
 The ASTRA detectors `astra_200_4`, `astra_200_5`, `astra_200_6` and `2071.2`
 share one corrected total of 28,327 vehicles/day. Their existing profiles are
 scaled by a common factor before network matching and aggregation, preserving

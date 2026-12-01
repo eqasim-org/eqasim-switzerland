@@ -1,0 +1,73 @@
+"""Average weekday motor traffic from Thurgau's validated hourly observations."""
+import logging
+from pathlib import Path
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+from ..authorities import configure_counts, export_counts, validate_counts
+
+logger = logging.getLogger("synpp")
+
+
+def configure(context):
+    configure_counts(context, "thurgau")
+
+
+def execute(context):
+
+    # Aggregate complete days, excluding weekends and cantonal public holidays.
+
+    year = context.config("analysis.counts.thurgau_year")
+    counts = prepare_thurgau_counts(Path(context.config("counts_path")) / "Thurgau", year)
+
+    # Export qualified station means without duplicating federal counters.
+
+    return export_counts(context, "thurgau", counts)
+
+
+def prepare_thurgau_counts(directory, year, *, minimum_days=120, minimum_months=6):
+    columns = ["code", "name", "richtung", "spur_code", "datum", "stunde", "anzahl", "koordinaten"]
+    data = pd.read_csv(Path(directory) / f"{year}_data.csv.gz", encoding="cp1252", usecols=columns,
+                       dtype={"code": str, "spur_code": str})
+    data["datum"] = pd.to_datetime(data.datum)
+    data = data.loc[data.datum.dt.year.eq(year)].copy()
+    data["lane"] = data.richtung.astype(str) + ":" + data.spur_code.astype(str)
+    slots = data.groupby("code").lane.nunique()
+    directions = data.groupby("code").richtung.nunique()
+    coordinates = data.groupby("code").koordinaten.nunique()
+    names = data.groupby("code")["name"].first()
+    parking = names.str.contains(r"Parkhaus|Parkplatz|Tiefgarage|Einstellhalle", case=False, na=False)
+    parallel_paths = data.groupby("code").richtung.agg(
+        lambda values: set(values.dropna().str.strip().str.lower()) == {"kreisel", "bypass"})
+    numeric = data[["stunde", "anzahl"]].apply(pd.to_numeric, errors="coerce")
+    data["stunde"], data["anzahl"] = numeric.stunde, numeric.anzahl
+    data["bad"] = (~np.isfinite(numeric).all(axis=1) | numeric.anzahl.lt(0)
+                   | ~numeric.stunde.isin(range(24))
+                   | data.duplicated(["code", "lane", "datum", "stunde"], keep=False))
+    daily = data.groupby(["code", "datum"], as_index=False).agg(
+        total=("anzahl", "sum"), records=("anzahl", "size"), bad=("bad", "any"))
+    daily = daily.loc[~daily.bad & daily.records.eq(daily.code.map(slots) * 24) & daily.total.gt(0)].copy()
+    holidays = pd.to_datetime(pd.read_csv(Path(directory) / f"holidays_{year}.csv").date)
+    workdays = daily.loc[daily.datum.dt.dayofweek.lt(5) & ~daily.datum.isin(holidays)].copy()
+    workdays["month"] = workdays.datum.dt.month
+    weekdays = workdays.groupby("code").agg(flow_w=("total", "mean"), valid_weekdays=("total", "size"),
+                                            months=("month", "nunique"))
+    all_days = daily.groupby("code").agg(flow=("total", "mean"), valid_days=("total", "size"))
+    summary = weekdays.join(all_days)
+    summary = summary.loc[summary.valid_weekdays.ge(minimum_days) & summary.months.ge(minimum_months)
+                          & directions.reindex(summary.index).eq(2) & coordinates.reindex(summary.index).eq(1)
+                          & ~parking.reindex(summary.index) & ~parallel_paths.reindex(summary.index)]
+    metadata = data.drop_duplicates("code").set_index("code")[["name", "koordinaten"]]
+    summary = summary.join(metadata).reset_index().rename(columns={"code": "station_id"})
+    xy = summary.koordinaten.str.split(",", expand=True).reindex(columns=range(2)).apply(pd.to_numeric, errors="coerce")
+    valid = xy[0].between(-90, 90) & xy[1].between(-180, 180)
+    summary = summary.loc[valid].copy()
+    summary["year"] = year
+    logger.info("Thurgau: %d/%d stations have complete two-direction weekday coverage (at least %d days / %d months).",
+                len(summary), data.code.nunique(), minimum_days, minimum_months)
+    return gpd.GeoDataFrame(summary, geometry=gpd.points_from_xy(xy.loc[valid, 1], xy.loc[valid, 0]), crs=4326).to_crs(2056)
+
+
+def validate(context):
+    year = context.config("analysis.counts.thurgau_year")
+    return validate_counts(context, "thurgau", [f"{year}_data.csv.gz", f"holidays_{year}.csv"])

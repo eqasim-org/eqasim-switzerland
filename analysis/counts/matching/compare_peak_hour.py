@@ -9,7 +9,7 @@ from xopen import xopen
 from matsim.config.tools import glob_output_files
 
 from .compare import Compare
-from ..cantons.transcality_peak_hour import configure_peak_hours, get_peak_hours
+from ..cantons.geneva_transcality_peak_hour import configure_peak_hours, get_peak_hours
 from ..paths import configure_simulation_path, get_simulation_path
 
 
