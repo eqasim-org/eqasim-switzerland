@@ -5,7 +5,9 @@ consecutive stops gets a track:
 
 - trains: the shortest path on the SBB rail lines (linie-mit-polygon: lines between "operating points", the stations
   and junctions of the railway), between the operating points near the two stations. If that path is much longer than
-  the straight line, it is not trusted and a straight line is kept;
+  the straight line, it is not trusted and a straight line is kept. In France, the lines of SNCF Réseau in service
+  (tracés_sncf.geojson, optional: _french_lines) are added to the graph, cut where they meet and at the stations, and
+  joined to the Swiss operating points they reach;
 - buses: the road links of the MATSim route with the same stops (corrected_schedule.xml.gz and corrected_network.xml.gz
   of eqasim-switzerland);
 - everything else (tram, boat...) and the pairs not found: a straight line.
@@ -29,6 +31,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import shapely
+import shapely.ops
 from pyproj import Transformer
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import dijkstra
@@ -41,10 +44,16 @@ TO_WGS84 = Transformer.from_crs(2056, 4326, always_xy = True)   # and back
 # how far a station looks for its operating points: 400 m, or 2 km if the station is within 150 m of a rail line (a
 # long station whose operating point is at one end)
 STATION_RADIUS_M = (400, 150, 2000)
-VERSION = 9                 # change it when the tracks computed change, so that the old cache files are not used
+VERSION = 10                # change it when the tracks computed change, so that the old cache files are not used
 DRAW_TOLERANCE_M = 3        # the tracks drawn on the map are simplified to 3 m (not those used for the zones)
 CANDIDATES = 6              # the operating points tried for each station (the nearest can be on another line)
 RAIL_DETOUR = (1.5, 2000)   # a rail path is kept if shorter than 1.5 × the straight line + 2 km
+# the French lines (tracés_sncf.geojson): those in service, in this box (lon, lat), cut at the stations within
+# FRENCH_STATION_M of them, and joined to the Swiss operating points within FRENCH_JOIN_M of their ends
+FRENCH_BOX, FRENCH_IN_SERVICE = (3.5, 44.0, 8.0, 48.0), "Exploitée"
+FRENCH_STATION_M, FRENCH_JOIN_M = 300, 150
+FRENCH_DETOUR = (2.0, 3000)   # the rail path between two points of the French lines: kept if shorter than 2 × the straight
+                              # line + 3 km (the lines of the Alps and their foothills wind: La Tour-du-Pin - Voiron)
 BUS_DETOUR = (3.0, 1000)    # a MATSim bus path is kept if shorter than 3 × the straight line + 1 km
 
 
@@ -104,15 +113,16 @@ class Tracks:
         return points
 
 
-def build_tracks(net, lines_path, zones, zones_path, schedule_path = None, matsim_network_path = None, cache_dir = None):
+def build_tracks(net, lines_path, zones, zones_path, schedule_path = None, matsim_network_path = None, cache_dir = None,
+                 french_lines_path = None):
     """The Tracks of a network (the whole feed).
 
     lines_path: the SBB rail lines (linie-mit-polygon.geojson). zones: the zone polygons of data.pt_pricing.zones
     (network, zone, geometry, municipalities, name; EPSG:2056), and zones_path the pt_zones.gpkg it wrote, which tells
     the cache when they change. schedule_path, matsim_network_path: the MATSim schedule and network, for the bus routes
-    (optional). cache_dir: where the result is kept, and found again as long as the network and all these files are the
-    same."""
-    inputs = [p for p in (lines_path, zones_path, schedule_path, matsim_network_path) if p]
+    (optional). french_lines_path: the lines of SNCF Réseau (tracés_sncf.geojson), for the trains in France (optional).
+    cache_dir: where the result is kept, and found again as long as the network and all these files are the same."""
+    inputs = [p for p in (lines_path, zones_path, schedule_path, matsim_network_path, french_lines_path) if p]
     if cache_dir:
         stamp = hashlib.md5(net.stop_ids.tobytes() + net.t_start.tobytes() + net.t_stop.tobytes()).hexdigest()
         stamp += f"|{VERSION}|" + "|".join(f"{os.path.abspath(p)}:{os.path.getmtime(p)}" for p in inputs)
@@ -149,9 +159,12 @@ def build_tracks(net, lines_path, zones, zones_path, schedule_path = None, matsi
     # trains: the rail lines as a graph whose nodes are the operating points and whose edges are the lines between them
     lines = gpd.read_file(lines_path).to_crs(2056)
     lines = lines[lines["bp_anfang"] != lines["bp_ende"]]
+    if french_lines_path:
+        stations = xy[np.unique(np.concatenate([a[rail], b[rail]]))]
+        lines = pd.concat([lines[["bp_anfang", "bp_ende", "geometry"]], _french_lines(french_lines_path, stations, lines)], ignore_index = True)
     points = pd.Index(pd.unique(pd.concat([lines["bp_anfang"], lines["bp_ende"]])))
     u, v = points.get_indexer(lines["bp_anfang"]), points.get_indexer(lines["bp_ende"])
-    length = lines.geometry.length.to_numpy()
+    length = np.maximum(lines.geometry.length.to_numpy(), 0.1)   # a join of two points at the same place stays an edge
     links = pd.DataFrame({"u": np.concatenate([u, v]), "v": np.concatenate([v, u]), "m": np.concatenate([length, length])}).groupby(["u", "v"])["m"].min()
     graph = coo_matrix((links.to_numpy(), (links.index.get_level_values(0), links.index.get_level_values(1))), shape = (len(points),) * 2).tocsr()
     edge = {}   # (from, to) -> the coordinates of the shortest line between them, in that direction
@@ -191,7 +204,8 @@ def build_tracks(net, lines_path, zones, zones_path, schedule_path = None, matsi
         if ca < 0:   # both stations at the same operating point
             same += 1
             continue
-        if cost > beeline[k] * RAIL_DETOUR[0] + RAIL_DETOUR[1]:
+        detour = FRENCH_DETOUR if str(points[ca]).startswith("FR:") and str(points[cb]).startswith("FR:") else RAIL_DETOUR
+        if cost > beeline[k] * detour[0] + detour[1]:
             too_long += 1
             continue
         chain, r = [cb], row[ca]   # the operating points of the path, followed back from b
@@ -219,6 +233,49 @@ def build_tracks(net, lines_path, zones, zones_path, schedule_path = None, matsi
         with open(cache, "wb") as f:
             pickle.dump(tracks, f, protocol = pickle.HIGHEST_PROTOCOL)
     return tracks
+
+
+def _french_lines(path, stations, swiss):
+    """The French rail lines as lines of the graph (bp_anfang, bp_ende, geometry in LV95): the sections of SNCF Réseau in
+    service in FRENCH_BOX, cut where they meet and at the points of the lines nearest to the stations (xy, the rail
+    stops) within FRENCH_STATION_M, their ends named "FR:<n>"; and a short line from each of these ends to the Swiss
+    operating points (the ends of the lines swiss) within FRENCH_JOIN_M (Geneva, La Plaine, Vallorbe...)."""
+    french = gpd.read_file(path, bbox = FRENCH_BOX)
+    french = french[french["libelle"] == FRENCH_IN_SERVICE].to_crs(2056)
+    noded = shapely.node(shapely.union_all(shapely.line_merge(french.geometry.to_numpy())))
+    pieces = [g for g in shapely.get_parts(noded) if g.length > 0]
+    # the cuts at the stations: the point of each piece nearest to each station within FRENCH_STATION_M
+    tree = shapely.STRtree(pieces)
+    near_piece = tree.query(shapely.points(stations), predicate = "dwithin", distance = FRENCH_STATION_M)
+    cuts = {}
+    for s, p in zip(*near_piece):
+        d = pieces[p].project(shapely.Point(stations[s]))
+        if 1.0 < d < pieces[p].length - 1.0:
+            cuts.setdefault(p, set()).add(round(d, 1))
+    parts = []
+    for p, piece in enumerate(pieces):
+        at = [0.0] + sorted(cuts.get(p, ())) + [piece.length]
+        parts += [shapely.ops.substring(piece, s, e) for s, e in zip(at, at[1:]) if e - s > 0.5]
+    # the ends of the parts: points within 1 m are the same node
+    ends = np.array([[g.coords[0][:2], g.coords[-1][:2]] for g in parts]).reshape(-1, 2)
+    key = pd.Series([f"{x:.0f}_{y:.0f}" for x, y in np.round(ends)])
+    node = "FR:" + pd.Series(pd.factorize(key)[0]).astype(str)
+    result = gpd.GeoDataFrame({"bp_anfang": node[0::2].to_numpy(), "bp_ende": node[1::2].to_numpy()}, geometry = parts, crs = 2056)
+    result = result[result["bp_anfang"] != result["bp_ende"]]
+    # the joins to the Swiss operating points
+    swiss_ends = pd.DataFrame({"op": np.concatenate([swiss["bp_anfang"], swiss["bp_ende"]]),
+                               "x": np.concatenate([[g.coords[0][0] for g in swiss.geometry], [g.coords[-1][0] for g in swiss.geometry]]),
+                               "y": np.concatenate([[g.coords[0][1] for g in swiss.geometry], [g.coords[-1][1] for g in swiss.geometry]])})
+    swiss_ends = swiss_ends.groupby("op")[["x", "y"]].mean()
+    french_ends = pd.DataFrame({"node": node, "x": ends[:, 0], "y": ends[:, 1]}).drop_duplicates("node")
+    distance, index = cKDTree(swiss_ends.to_numpy()).query(french_ends[["x", "y"]].to_numpy(), distance_upper_bound = FRENCH_JOIN_M)
+    joined = distance < np.inf
+    joins = gpd.GeoDataFrame({"bp_anfang": french_ends["node"].to_numpy()[joined], "bp_ende": swiss_ends.index.to_numpy()[index[joined]]},
+                             geometry = shapely.linestrings(np.stack([french_ends[["x", "y"]].to_numpy()[joined],
+                                                                      swiss_ends.to_numpy()[index[joined]]], axis = 1)), crs = 2056)
+    logger.info(f"  French lines: {len(french)} sections in service, {len(result)} lines between {french_ends['node'].nunique()} points "
+                f"({sum(len(c) for c in cuts.values())} cuts at stations), {joined.sum()} joined to Swiss operating points")
+    return pd.concat([result, joins], ignore_index = True)
 
 
 def _join(parts):

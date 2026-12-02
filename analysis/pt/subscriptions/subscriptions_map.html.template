@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PT subscriptions map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --bg:#fcfcfb; --panel:#f6f5f2; --ink:#0b0b0b; --ink2:#52514e; --grid:#e4e3df; --hover:#efeee9; --accent:#1f4f82;
+          --sel:#d1342b; --warn:#8a5a00; color-scheme:light; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#1b1b1a; --panel:#232322; --ink:#f2f1ee; --ink2:#aeada8;
+          --grid:#3a3a38; --hover:#2c2c2a; --accent:#8db4e2; --sel:#ff6b5e; --warn:#e0b35a; color-scheme:dark; } }
+  :root[data-theme="dark"] { --bg:#1b1b1a; --panel:#232322; --ink:#f2f1ee; --ink2:#aeada8; --grid:#3a3a38; --hover:#2c2c2a; --accent:#8db4e2;
+          --sel:#ff6b5e; --warn:#e0b35a; color-scheme:dark; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; background:var(--bg); color:var(--ink); font:13px/1.4 system-ui, sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:16px; flex-wrap:wrap; padding:8px 14px; border-bottom:1px solid var(--grid); background:var(--panel); flex:none; }
+  header h1 { font-size:15px; margin:0; }
+  header .meta { color:var(--ink2); font-size:12px; margin-left:auto; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  header input[type=range] { width:90px; vertical-align:middle; }
+  main { flex:1; min-height:0; display:flex; }
+  aside { width:34vw; min-width:340px; max-width:520px; display:flex; flex-direction:column; border-right:1px solid var(--grid); }
+  aside .top { padding:10px 14px; border-bottom:1px solid var(--grid); flex:none; }
+  aside .body { padding:6px 14px 24px; overflow:auto; flex:1; }
+  #map { flex:1; }
+  @media (max-width: 760px) {
+    main { flex-direction:column-reverse; }
+    aside { width:100%; min-width:0; max-width:none; height:58%; border-right:0; }
+    #map { min-height:42%; }
+    header .meta { margin-left:0; }
+  }
+  h2 { font-size:13px; margin:16px 0 4px; }
+  select { padding:4px 6px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--grid); border-radius:6px; width:100%; }
+  .filters { display:grid; grid-template-columns:auto 1fr; gap:5px 10px; align-items:center; }
+  .filters .lab { color:var(--ink2); font-size:12px; }
+  label { margin-right:10px; white-space:nowrap; }
+  .row { margin-top:7px; }
+  .muted { color:var(--ink2); }
+  .note { color:var(--ink2); font-size:12px; margin:2px 0 6px; }
+  .warn { color:var(--warn); }
+  .chip { display:inline-flex; gap:6px; align-items:center; background:var(--hover); border:1px solid var(--grid); border-radius:12px; padding:1px 8px; margin:6px 6px 0 0; font-size:12px; }
+  .chip button { font:inherit; color:var(--ink2); background:none; border:0; cursor:pointer; padding:0; }
+  button.link { color:var(--accent); cursor:pointer; text-decoration:underline; background:none; border:0; padding:0; font:inherit; }
+  table.t { border-collapse:collapse; font-size:12px; width:100%; font-variant-numeric:tabular-nums; }
+  table.t td, table.t th { padding:2px 6px; text-align:right; }
+  table.t td:first-child, table.t th:first-child { text-align:left; }
+  table.t th { font-weight:600; border-bottom:1px solid var(--grid); vertical-align:bottom; }
+  table.t tr.click { cursor:pointer; }
+  table.t tr.click:hover, table.t tr.sel { background:var(--hover); }
+  table.t td.name { max-width:210px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:8px; margin:10px 0 6px; }
+  .tile { background:var(--panel); border:1px solid var(--grid); border-radius:8px; padding:6px 10px; }
+  .tile .lab { color:var(--ink2); font-size:12px; }
+  .tile .val { font-size:18px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .tile .sub { color:var(--ink2); font-size:11px; }
+  i.dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; vertical-align:0; }
+  .bar { display:inline-block; height:7px; border-radius:0 3px 3px 0; background:var(--accent); opacity:0.55; vertical-align:middle; }
+  .legend { height:9px; border-radius:3px; margin-top:6px; }
+  .legend-labels { display:flex; justify-content:space-between; font-size:11px; color:var(--ink2); }
+  .key { font-size:12px; display:flex; flex-wrap:wrap; gap:2px 12px; }
+  .agent { background:var(--panel); border:1px solid var(--grid); border-radius:8px; padding:8px 10px; margin-top:10px; }
+  .agent h3 { font-size:13px; margin:0 0 4px; display:flex; justify-content:space-between; }
+  .agent dl { display:grid; grid-template-columns:auto 1fr; gap:1px 10px; margin:0; font-size:12px; }
+  .agent dt { color:var(--ink2); }
+  .agent dd { margin:0; overflow-wrap:anywhere; }
+  .leaflet-container { background:var(--bg); }
+  .leaflet-tooltip { font:12px/1.35 system-ui, sans-serif; }
+</style></head>
+<body>
+<header>
+  <h1>PT subscriptions of the agents</h1>
+  <div class="meta">
+    <span id="count"></span>
+    <label title="Opacity of the background map">Background <input type="range" id="bg" min="0" max="1" step="0.05"></label>
+  </div>
+</header>
+<main>
+  <aside>
+    <div class="top">
+      <div class="filters">
+        <span class="lab">Population</span><span id="pops"></span>
+        <span class="lab">Network</span><select id="f-group"></select>
+        <span class="lab">Method</span><select id="f-method"></select>
+        <span class="lab">Funding</span><select id="f-funding"></select>
+        <span class="lab">Commute</span><select id="f-purpose"></select>
+        <span class="lab">Fare network held</span><select id="f-held"></select>
+      </div>
+      <div id="chips"></div>
+      <div class="row">
+        <label><input type="checkbox" id="show-zones" checked> Zones</label>
+        <label><input type="checkbox" id="show-lines" checked> Lines</label>
+        <label><input type="checkbox" id="show-homes" checked> Homes</label>
+      </div>
+    </div>
+    <div class="body">
+      <div id="agent"></div>
+      <div class="tiles" id="tiles"></div>
+      <div class="key" id="group-key"></div>
+      <div class="legend" id="zone-legend"></div>
+      <div class="legend-labels" id="zone-legend-labels"></div>
+      <h2>By network</h2><table class="t" id="by-group"></table>
+      <h2>By method</h2><table class="t" id="by-method"></table>
+      <h2 id="funding-title">By funding (France)</h2><table class="t" id="by-funding"></table>
+      <h2>Zones most held</h2><p class="note">Click a zone (here or on the map) to keep its holders only.</p><table class="t" id="top-zones"></table>
+      <h2>Lines most held</h2><p class="note">Line subscriptions are drawn through their stops (or label centres), not along the track.</p><table class="t" id="top-lines"></table>
+      <p class="note" id="notes"></p>
+    </div>
+  </aside>
+  <div id="map"></div>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+"use strict";
+const DATA = __DATA__;
+const TILE_URL = "__TILE_URL__";
+const CAT = DATA.categories, ZK = DATA.zone_keys, LK = DATA.line_keys;
+// an agent: [population, group, method, funding, purpose, lat, lon, dlat, dlon, [zones], [lines], person_id, age, product, Léman Pass, weight]
+const A = DATA.agents;
+const P = 0, G = 1, M = 2, F = 3, U = 4, LAT = 5, LON = 6, DLAT = 7, DLON = 8, Z = 9, LI = 10, ID = 11, AGE = 12, PROD = 13, LP = 14, W = 15;
+const MAX_HOMES = 40000;   // the homes drawn at once: a regular subset beyond
+
+const byId = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const fmt = v => v == null || !isFinite(v) ? "–" : Math.round(v).toLocaleString("en");
+const pct = (a, b) => b > 0 ? (100 * a / b).toFixed(1) + " %" : "–";
+const store = {get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+               set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }};
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+function hex(c) { return [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)); }
+function mix(c1, c2, t) { const a = hex(c1), b = hex(c2); return "#" + a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, "0")).join(""); }
+
+const GROUP_COLOR = {urban: "#2f6db5", departmental_coach: "#d0841c", ter: "#b0242a", unireso: "#6a4fb0", combined: "#1b7f7a",
+                     other: "#8a8984", Verbundabo: "#4f9a3a", "Léman Pass": "#c2508a"};
+const groupColor = g => GROUP_COLOR[CAT.group[g]] || "#555555";
+const LABEL = {departmental_coach: "departmental coach", own_route: "own route", home_stop: "home stop", destination_stop: "destination stop",
+               same_zone: "same zone", home_zone: "home zone", group_route: "group route", "": "–"};
+const label = v => LABEL[v] ?? v;
+const networkOf = key => key.split(":")[0];
+const ZONE_LO = "#cfdcea", ZONE_HI = "#173f6b";
+
+// ================================================================ filters
+// the page opens on the French subscribers when there are some; the Swiss ones are a tick away
+const PRESENT = CAT.population.map((_, i) => i).filter(i => A.some(a => a[P] === i));
+const FIRST = PRESENT.includes(CAT.population.indexOf("France")) ? [CAT.population.indexOf("France")] : PRESENT;
+const state = {pops: new Set(FIRST), group: -1, method: -1, funding: -1, purpose: -1, held: "", zone: -1, line: -1};
+const HELD = [...new Set([...ZK, ...LK].map(networkOf))].sort();
+
+byId("pops").innerHTML = PRESENT.map(i => `<label><input type="checkbox" value="${i}"${state.pops.has(i) ? " checked" : ""}> ${esc(CAT.population[i])}</label>`).join("");
+byId("pops").addEventListener("change", e => { e.target.checked ? state.pops.add(+e.target.value) : state.pops.delete(+e.target.value); update(); });
+function fillSelect(id, values, key, labelOf = label) {
+  const present = new Set(A.map(a => a[key]));
+  byId(id).innerHTML = `<option value="-1">all</option>` + values.map((v, i) => present.has(i) ? `<option value="${i}">${esc(labelOf(v))}</option>` : "").join("");
+}
+fillSelect("f-group", CAT.group, G);
+fillSelect("f-method", CAT.method, M);
+fillSelect("f-funding", CAT.funding, F, v => v === "" ? "– (Switzerland)" : v);
+fillSelect("f-purpose", CAT.purpose, U);
+byId("f-held").innerHTML = `<option value="">any</option>` + HELD.map(n => `<option>${esc(n)}</option>`).join("");
+for (const [id, k] of [["f-group", "group"], ["f-method", "method"], ["f-funding", "funding"], ["f-purpose", "purpose"]])
+  byId(id).addEventListener("change", e => { state[k] = +e.target.value; update(); });
+byId("f-held").addEventListener("change", e => { state.held = e.target.value; update(); });
+function setFilter(k, v) { state[k] = v; const id = {group: "f-group", method: "f-method", funding: "f-funding"}[k]; if (id) byId(id).value = v; update(); }
+
+const heldNet = a => a[Z].some(i => networkOf(ZK[i]) === state.held) || a[LI].some(i => networkOf(LK[i]) === state.held);
+function selected() {
+  return A.filter(a => state.pops.has(a[P]) && (state.group < 0 || a[G] === state.group) && (state.method < 0 || a[M] === state.method)
+    && (state.funding < 0 || a[F] === state.funding) && (state.purpose < 0 || a[U] === state.purpose)
+    && (!state.held || heldNet(a)) && (state.zone < 0 || a[Z].includes(state.zone)) && (state.line < 0 || a[LI].includes(state.line)));
+}
+
+// ================================================================ map
+const map = L.map("map", {preferCanvas: true, zoomControl: true});
+let bgOpacity = +(store.get("pt-subscriptions-bg") ?? 0.6);
+const tiles = L.tileLayer(TILE_URL, {attribution: '&copy; <a href="https://www.swisstopo.admin.ch/">swisstopo</a>', maxZoom: 19, opacity: bgOpacity}).addTo(map);
+byId("bg").value = bgOpacity;
+byId("bg").addEventListener("input", e => { bgOpacity = +e.target.value; tiles.setOpacity(bgOpacity); store.set("pt-subscriptions-bg", bgOpacity); });
+// one canvas for everything: Leaflet only finds the clicks on the top canvas, so separate canvases (one per layer)
+// would hide the zones under the lines, and the homes under the selection. The order of drawing gives the layering:
+// zones, lines, homes, then the selected agent (brought to the front after each update).
+const CANVAS = L.canvas({padding: 0.3});
+
+let zoneCount = new Float64Array(ZK.length), lineCount = new Float64Array(LK.length), zoneMax = 1, lineMax = 1;
+const zoneLayers = {};
+const zoneLayer = L.geoJSON(DATA.zones, {
+  renderer: CANVAS,
+  onEachFeature: (f, layer) => {
+    zoneLayers[f.properties.i] = layer;
+    layer.bindTooltip(() => `<b>${esc(ZK[f.properties.i])}</b> ${esc(f.properties.n)}<br>${fmt(zoneCount[f.properties.i])} holders`, {sticky: true});
+    layer.on("click", () => pick("zone", f.properties.i));
+  }}).addTo(map);
+const lineLayers = {};
+const lineLayer = L.layerGroup().addTo(map);
+DATA.lines.forEach((l, i) => {
+  if (!l.c.length) return;
+  const layer = L.polyline(l.c, {renderer: CANVAS, lineCap: "round", lineJoin: "round"})
+    .bindTooltip(() => `<b>${esc(networkOf(l.k))}</b> ${esc(l.k.slice(l.k.indexOf(":") + 1).replaceAll("|", " – "))}<br>${fmt(lineCount[i])} holders${l.m ? `<br><span class="warn">${l.m} stops not placed</span>` : ""}`, {sticky: true})
+    .on("click", () => pick("line", i));
+  lineLayers[i] = layer;
+  lineLayer.addLayer(layer);
+});
+const homeLayer = L.layerGroup().addTo(map);
+const selection = L.layerGroup().addTo(map);
+
+function zoneColor(c) { return mix(ZONE_LO, ZONE_HI, Math.log1p(c) / Math.log1p(zoneMax)); }
+function styleLayers() {
+  for (const [i, layer] of Object.entries(zoneLayers)) {
+    const c = zoneCount[i], on = c > 0, hull = layer.feature.properties.hull, sel = +i === state.zone;
+    // a zone without holders in the selection: outline only, not clickable inside
+    layer.setStyle(on ? {color: sel ? css("--sel") : "#3b4a5a", weight: sel ? 3 : 0.7, opacity: 0.8, dashArray: hull ? "4 3" : null,
+                         fill: true, fillColor: zoneColor(c), fillOpacity: 0.45}
+                      : {color: "#8a8984", weight: 0.4, opacity: 0.35, dashArray: hull ? "4 3" : null, fill: false});
+  }
+  for (const [i, layer] of Object.entries(lineLayers)) {
+    const c = lineCount[i], sel = +i === state.line;
+    layer.setStyle(c > 0 ? {color: sel ? css("--sel") : "#7d1d22", weight: 1.5 + 5 * Math.sqrt(c / lineMax), opacity: 0.75}
+                         : {color: "#8a8984", weight: 1, opacity: 0.25});
+  }
+}
+function drawHomes(agents) {
+  homeLayer.clearLayers();
+  const step = Math.max(1, Math.ceil(agents.length / MAX_HOMES));
+  for (let k = 0; k < agents.length; k += step) {
+    const a = agents[k];
+    if (a[LAT] == null) continue;
+    L.circleMarker([a[LAT], a[LON]], {renderer: CANVAS, radius: 3.5, weight: 0.6, color: "#ffffff",
+                                      fillColor: groupColor(a[G]), fillOpacity: 0.9, bubblingMouseEvents: false})
+      .on("click", () => selectAgent(a)).addTo(homeLayer);
+  }
+  return step;
+}
+for (const [id, layer] of [["show-zones", zoneLayer], ["show-lines", lineLayer], ["show-homes", homeLayer]])
+  byId(id).addEventListener("change", e => { e.target.checked ? layer.addTo(map) : map.removeLayer(layer); restack(); });
+// a layer added again is drawn on top: put back the order zones, lines, homes, selected agent
+function restack() {
+  for (const group of [lineLayer, homeLayer, selection])
+    if (map.hasLayer(group)) group.eachLayer(l => l.bringToFront());
+}
+
+// ================================================================ the selected agent
+let current = null;
+// a click on a zone or a line: keep its holders only (a second click on it, or "clear", removes the filter)
+function pick(which, i) {
+  const other = which === "zone" ? "line" : "zone";
+  state[which] = state[which] === i ? -1 : i;
+  state[other] = -1;
+  current = null;
+  selection.clearLayers();
+  update();
+}
+function infoCard() {
+  if (state.zone < 0 && state.line < 0) return "";
+  const zone = state.zone >= 0, i = zone ? state.zone : state.line, key = zone ? ZK[i] : LK[i];
+  const holders = zone ? zoneCount[i] : lineCount[i];
+  const what = zone ? (zoneLayers[i] ? (zoneLayers[i].feature.properties.hull ? "Zone without a polygon: area within 400 m of its stops (dashed)" : "Fare zone")
+                                     : "Zone without outline")
+                    : `Line subscription drawn through its stops${DATA.lines[i].m ? ` (${DATA.lines[i].m} not placed)` : ""}`;
+  const name = zone ? `${esc(key)} <span class="muted">${esc(zoneName[i] || "")}</span>` : `${esc(networkOf(key))}: ${esc(key.slice(key.indexOf(":") + 1).replaceAll("|", " – "))}`;
+  return `<div class="agent"><h3><span>${name}</span><button class="link" id="close">clear</button></h3><dl>
+    <dt>Type</dt><dd>${what}</dd>
+    <dt>Holders</dt><dd>${fmt(holders)} in the selection</dd></dl>
+    <p class="note">The map and the tables now show its holders only, with the other zones and lines they hold. Click a home for one holder.</p></div>`;
+}
+function renderInfo() {
+  byId("agent").innerHTML = infoCard();
+  const close = byId("close");
+  if (close) close.onclick = () => { state.zone = state.line = -1; update(); };
+}
+function selectAgent(a) {
+  current = a;
+  selection.clearLayers();
+  const sel = css("--sel");
+  for (const i of a[Z]) if (zoneLayers[i])
+    selection.addLayer(L.geoJSON(zoneLayers[i].feature, {renderer: CANVAS, interactive: false, style: {color: sel, weight: 3, fillColor: sel, fillOpacity: 0.12}}));
+  for (const i of a[LI]) if (lineLayers[i])
+    selection.addLayer(L.polyline(DATA.lines[i].c, {renderer: CANVAS, interactive: false, color: sel, weight: 6, opacity: 0.9}));
+  if (a[DLAT] != null) {
+    selection.addLayer(L.polyline([[a[LAT], a[LON]], [a[DLAT], a[DLON]]], {renderer: CANVAS, interactive: false, color: "#111111", weight: 2, dashArray: "5 6"}));
+    selection.addLayer(L.circleMarker([a[DLAT], a[DLON]], {renderer: CANVAS, interactive: false, radius: 7, color: "#111111", weight: 3, fill: false}));
+  }
+  selection.addLayer(L.circleMarker([a[LAT], a[LON]], {renderer: CANVAS, interactive: false, radius: 7, color: "#ffffff", weight: 2, fillColor: groupColor(a[G]), fillOpacity: 1}));
+  const zones = a[Z].map(i => `${esc(ZK[i])}${zoneLayers[i] ? "" : ' <span class="warn">(no outline)</span>'}`).join(", ");
+  const lines = a[LI].map(i => esc(LK[i].replace(/\|/g, " – ").replace(":", ": "))).join("<br>");
+  const dist = a[DLAT] != null ? map.distance([a[LAT], a[LON]], [a[DLAT], a[DLON]]) / 1000 : null;
+  byId("agent").innerHTML = `<div class="agent"><h3><span><i class="dot" style="background:${groupColor(a[G])}"></i>Agent ${a[ID]}</span><button class="link" id="close">close</button></h3><dl>
+    <dt>Population</dt><dd>${esc(CAT.population[a[P]])}${a[AGE] != null ? `, age ${a[AGE]}` : ""}</dd>
+    <dt>Network</dt><dd>${esc(label(CAT.group[a[G]]))}${a[PROD] && a[PROD] !== CAT.group[a[G]] ? ` (declared network: ${esc(label(a[PROD]))})` : ""}</dd>
+    ${CAT.funding[a[F]] ? `<dt>Funding</dt><dd>${esc(CAT.funding[a[F]])}</dd>` : ""}
+    <dt>Method</dt><dd>${esc(label(CAT.method[a[M]]))}</dd>
+    <dt>Commute</dt><dd>${esc(CAT.purpose[a[U]])}${dist != null ? `, ${dist.toFixed(1)} km as the crow flies (black ring)` : ""}</dd>
+    <dt>Zones</dt><dd>${zones || "–"}</dd>
+    <dt>Lines</dt><dd>${lines || "–"}</dd>
+    ${a[LP] ? `<dt>Léman Pass</dt><dd>${esc(a[LP])}</dd>` : ""}</dl></div>`;
+  byId("close").onclick = clearAgent;
+}
+function clearAgent() { current = null; selection.clearLayers(); renderInfo(); }
+
+// ================================================================ summary
+function table(id, head, rows) {
+  byId(id).innerHTML = `<tr>${head.map(h => `<th>${h}</th>`).join("")}</tr>` + rows.map(r =>
+    `<tr${r.click != null ? ` class="click${r.sel ? " sel" : ""}" data-click="${r.click}"` : ""}>${r.cells.map((c, k) => `<td${k === 1 && r.name ? ' class="name"' : ""}>${c}</td>`).join("")}</tr>`).join("");
+}
+function countBy(agents, key) {
+  const out = new Map();
+  for (const a of agents) { const o = out.get(a[key]) || {w: 0, none: 0}; o.w += a[W]; if (!a[Z].length && !a[LI].length) o.none += a[W]; out.set(a[key], o); }
+  return [...out.entries()].sort((x, y) => y[1].w - x[1].w);
+}
+function categoryTable(id, agents, key, cat, filterKey) {
+  const total = agents.reduce((s, a) => s + a[W], 0), rows = countBy(agents, key), max = Math.max(1, ...rows.map(r => r[1].w));
+  table(id, ["", "Holders", "Share", "Nothing held"], rows.map(([v, o]) => ({
+    click: v, sel: state[filterKey] === v,
+    cells: [(key === G ? `<i class="dot" style="background:${groupColor(v)}"></i>` : "") + esc(label(cat[v]) || "–"),
+            `${fmt(o.w)} <span class="bar" style="width:${Math.round(40 * o.w / max)}px"></span>`, pct(o.w, total), pct(o.none, o.w)]})));
+  byId(id).querySelectorAll("tr.click").forEach(tr => tr.onclick = () => setFilter(filterKey, state[filterKey] === +tr.dataset.click ? -1 : +tr.dataset.click));
+}
+function topTable(id, counts, keys, namer, which) {
+  const order = [...counts.keys()].filter(i => counts[i] > 0).sort((x, y) => counts[y] - counts[x]).slice(0, 25);
+  table(id, ["Network", which === "zone" ? "Zone" : "Stretch", "Holders"], order.map(i => ({
+    click: i, sel: state[which] === i, name: true,
+    cells: [esc(networkOf(keys[i])), namer(i), fmt(counts[i])]})));
+  byId(id).querySelectorAll("tr.click").forEach(tr => tr.onclick = () => {
+    const i = +tr.dataset.click, layer = which === "zone" ? zoneLayers[i] : lineLayers[i];
+    if (layer && state[which] !== i) map.fitBounds(layer.getBounds(), {maxZoom: 13, padding: [30, 30]});
+    pick(which, i);
+  });
+}
+const zoneName = {};
+DATA.zones.features.forEach(f => zoneName[f.properties.i] = f.properties.n);
+
+function update() {
+  const agents = selected();
+  zoneCount = new Float64Array(ZK.length); lineCount = new Float64Array(LK.length);
+  let total = 0, commute = 0, none = 0, zones = 0, lines = 0;
+  for (const a of agents) {
+    const w = a[W];
+    total += w;
+    if (a[DLAT] != null) commute += w;
+    if (a[Z].length) zones += w;
+    if (a[LI].length) lines += w;
+    if (!a[Z].length && !a[LI].length) none += w;
+    for (const i of a[Z]) zoneCount[i] += w;
+    for (const i of a[LI]) lineCount[i] += w;
+  }
+  zoneMax = Math.max(1, ...zoneCount); lineMax = Math.max(1, ...lineCount);
+  styleLayers();
+  const step = drawHomes(agents);
+
+  byId("count").textContent = `${fmt(total)} holders selected${DATA.sampled ? " (weighted sample)" : ""}`;
+  byId("tiles").innerHTML = [["Holders", fmt(total), `${agents.length.toLocaleString("en")} agents on the map`],
+    ["With a commute", pct(commute, total), "education, else work"], ["Zones held", pct(zones, total), "zone subscriptions"],
+    ["Lines held", pct(lines, total), "Haute-Savoie lines, TER…"], ["Nothing held", pct(none, total), "no zone or line found"]]
+    .map(([l, v, s]) => `<div class="tile"><div class="lab">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join("");
+  byId("zone-legend").style.background = `linear-gradient(to right, ${[0, 0.25, 0.5, 0.75, 1].map(t => mix(ZONE_LO, ZONE_HI, t)).join(",")})`;
+  byId("zone-legend-labels").innerHTML = `<span>Zone holders: 1</span><span>${fmt(Math.sqrt(zoneMax))}</span><span>${fmt(zoneMax)}</span>`;
+
+  categoryTable("by-group", agents, G, CAT.group, "group");
+  categoryTable("by-method", agents, M, CAT.method, "method");
+  const french = agents.filter(a => CAT.funding[a[F]] !== "");
+  byId("funding-title").style.display = byId("by-funding").style.display = french.length ? "" : "none";
+  categoryTable("by-funding", french, F, CAT.funding, "funding");
+  topTable("top-zones", zoneCount, ZK, i => `${esc(ZK[i].slice(ZK[i].indexOf(":") + 1))} <span class="muted">${esc(zoneName[i] || "no outline")}</span>`, "zone");
+  topTable("top-lines", lineCount, LK, i => esc(LK[i].slice(LK[i].indexOf(":") + 1).replaceAll("|", " – ")), "line");
+
+  const chips = [];
+  if (state.zone >= 0) chips.push(["zone", `Holders of zone ${ZK[state.zone]}`]);
+  if (state.line >= 0) chips.push(["line", `Holders of ${LK[state.line].split("|").slice(0, 3).join(" – ")}${LK[state.line].split("|").length > 3 ? "…" : ""}`]);
+  byId("chips").innerHTML = chips.map(([k, t]) => `<span class="chip">${esc(t)} <button data-k="${k}" title="Remove">✕</button></span>`).join("");
+  byId("chips").querySelectorAll("button").forEach(b => b.onclick = () => { state[b.dataset.k] = -1; update(); });
+
+  const notes = [];
+  if (step > 1) notes.push(`<span class="warn">One home in ${step} drawn (${fmt(MAX_HOMES)} at most); the counts are of all the selected agents.</span>`);
+  if (DATA.sampled) notes.push(`The map holds a random sample of the agents, weighted back to ${Object.entries(DATA.totals).map(([p, n]) => `${fmt(n)} in ${esc(p)}`).join(" and ")}.`);
+  notes.push("Dashed outlines: zones without a polygon, drawn around their stops. Counts are agents of the synthetic population (its sample), not real holders.");
+  byId("notes").innerHTML = notes.join("<br>");
+  byId("group-key").innerHTML = CAT.group.map((g, i) => A.some(a => a[G] === i) ? `<span><i class="dot" style="background:${groupColor(i)}"></i>${esc(label(g))}</span>` : "").join("");
+  if (current && !agents.includes(current)) clearAgent();
+  if (!current) renderInfo();
+  selection.eachLayer(l => l.bringToFront());
+}
+
+// first view: the homes of the agents shown
+const homes = A.filter(a => a[LAT] != null && state.pops.has(a[P])).map(a => [a[LAT], a[LON]]);
+if (homes.length) {
+  const lats = homes.map(h => h[0]).sort((a, b) => a - b), lons = homes.map(h => h[1]).sort((a, b) => a - b);
+  const q = (s, p) => s[Math.floor(p * (s.length - 1))];
+  map.fitBounds([[q(lats, 0.02), q(lons, 0.02)], [q(lats, 0.98), q(lons, 0.98)]]);
+} else map.setView([46.5, 6.6], 9);
+update();
+</script>
+</body></html>

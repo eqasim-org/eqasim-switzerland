@@ -31,6 +31,7 @@ except ImportError:  # works without numba, but a query takes seconds instead of
 
 INF     = np.int32(2 ** 30)       # a time never reached
 NO_COST = 1e18                    # the cost of a stop or trip not reached
+WALK_TO_STOP_M = 400              # a destination given as stops can be walked to from the stops this close (feed.py: walk_radius_m)
 
 # The different kinds of records the scan keeps to rebuild the journey found: the walk from the origin to a stop, a ride in a
 # vehicle, a walk between two stops
@@ -45,6 +46,7 @@ class Cost:
 
     in_vehicle:            dict  = field(default_factory = dict)   # mode of network.routes -> weight (a missing mode: 1)
     wait:                  float = 1.0
+    first_wait:            float = None  # waiting before the first vehicle (None: wait); see from_eqasim
     walk:                  float = 1.0
     transfer_rail_h:       float = 0.0  # a change from a train to a train
     transfer_other_h:      float = 0.0  # a change between two other vehicles (bus to tram...)
@@ -66,12 +68,21 @@ class Cost:
                    
                    wait                  = -params["waitTime_u_h"] / rail, walk = -params["walkTime_u_h"] / rail,
                    transfer_rail_h       = params["raptorPenalties:transfer_rail"], transfer_other_h = params["raptorPenalties:transfer_other"],
-                   transfer_intermodal_h = params["raptorPenalties:transfer_intermodal"], per_transfer_h = -params["perTransfer_u"] / rail)
+                   transfer_intermodal_h = params["raptorPenalties:transfer_intermodal"], per_transfer_h = -params["perTransfer_u"] / rail,
+                   first_wait            = 1.0)
+
+    @property
+    def initial_wait(self):
+        """The weight of the seconds waited before the first vehicle."""
+        return self.wait if self.first_wait is None else self.first_wait
 
 
 EARLIEST_ARRIVAL = Cost()
 # The route-choice cost of eqasim-switzerland is Cost.from_eqasim(<calibration.pt_routing.pt_routing_parameters>), the
-# parameters of the MATSim router (see synthesis.population.models.subscription_zones).
+# parameters of the MATSim router (see synthesis.population.models.subscription_zones). Waiting before the first
+# vehicle counts as a train second (first_wait 1.0), not as a wait: else riding away and back on the same line (Lavin ->
+# Scuol -> Sagliains) is cheaper than waiting 15 min or more for the next vehicle at the origin, as a ride counts 1 + a
+# change penalty. With 1.0, a loop never beats waiting at the origin (a ride costs at least as much, plus the change).
 
 
 @njit(cache = True)
@@ -89,12 +100,12 @@ def _penalty(previous, rail, p_rail, p_other, p_inter):
 
 @njit(cache = True)
 def _scan(c_dep_stop, c_arr_stop, c_dep, c_arr, c_trip, change_s, f_start, f_to, f_dur, trip_w, trip_rail,
-          access, egress, first, dep0, wait_w, walk_w, p_rail, p_other, p_inter, min_w, latest, min_change):
+          access, egress, first, dep0, wait_w, first_wait_w, walk_w, p_rail, p_other, p_inter, min_w, latest, min_change):
     """The scan of the connections, from the connection first (the first one leaving at dep0 or later).
 
     The arrays of the network are passed one by one (numba works on arrays). trip_w and trip_rail: the in-vehicle weight
     of each trip and whether it is a train. access and egress: the walking seconds from the origin to each stop and from
-    each stop to the destination (-1: too far). wait_w, walk_w, p_*: the weights and change penalties of the Cost; min_w:
+    each stop to the destination (-1: too far). wait_w, first_wait_w (before the first vehicle), walk_w, p_*: the weights and change penalties of the Cost; min_w:
     the smallest weight. latest: the latest departure of the first vehicle. min_change: the least seconds between two
     vehicles, on top of the change time of the stop or of the walk between two stops (the longer one applies).
 
@@ -156,7 +167,7 @@ def _scan(c_dep_stop, c_arr_stop, c_dep, c_arr, c_trip, change_s, f_start, f_to,
             on_board = trip_cost[t] + w * (c_dep[i] - trip_time[t])
         # boarding after a walk (the first vehicle of the journey only before latest)
         if foot_time[s] <= c_dep[i] and (foot_mode[s] >= 0 or c_dep[i] <= latest):
-            board = foot_cost[s] + wait_w * (c_dep[i] - foot_time[s]) + _penalty(foot_mode[s], trip_rail[t], p_rail, p_other, p_inter)
+            board = foot_cost[s] + (wait_w if foot_mode[s] >= 0 else first_wait_w) * (c_dep[i] - foot_time[s]) + _penalty(foot_mode[s], trip_rail[t], p_rail, p_other, p_inter)
             if board < on_board:
                 on_board, trip_enter[t], trip_parent[t] = board, i, foot_rec[s]
         # boarding after another vehicle, once the change time has passed
@@ -183,7 +194,9 @@ def _scan(c_dep_stop, c_arr_stop, c_dep, c_arr, c_trip, change_s, f_start, f_to,
         veh_cost[a], veh_time[a], veh_mode[a], veh_rec[a] = cost, c_arr[i], mode, ride
         if egress[a] >= 0 and cost + walk_w * egress[a] < best:   # getting off here and walking to the destination
             best, best_rec, best_stop = cost + walk_w * egress[a], ride, a
-        # walking from a to the stops nearby: new labels on foot there if they are cheaper
+        # walking from a to the stops nearby: new labels on foot there if they are cheaper. These walks (the change times
+        # of transfers.txt, or the distance) only lead to another vehicle, boarded at b: the walk to the destination is
+        # the egress from the stop the vehicle is left at (by the distance), never a change walk followed by an egress
         for k in range(f_start[a], f_start[a + 1]):
             b = f_to[k]
             walked = cost + walk_w * f_dur[k]
@@ -192,8 +205,6 @@ def _scan(c_dep_stop, c_arr_stop, c_dep, c_arr, c_trip, change_s, f_start, f_to,
                 r_kind[n_rec], r_a[n_rec], r_b[n_rec], r_parent[n_rec], r_time[n_rec] = WALK, a, b, ride, c_arr[i] + f_dur[k]
                 foot_cost[b], foot_time[b], foot_mode[b], foot_rec[b] = walked + wait_w * extra, c_arr[i] + f_dur[k] + extra, mode, n_rec
                 n_rec += 1
-                if egress[b] >= 0 and walked + walk_w * egress[b] < best:
-                    best, best_rec, best_stop = walked + walk_w * egress[b], n_rec - 1, b
     return best, best_rec, best_stop, r_kind[:n_rec], r_a[:n_rec], r_b[:n_rec], r_parent[:n_rec], r_time[:n_rec]
 
 
@@ -320,7 +331,15 @@ class Router:
             near, dist = net.stops_near(*origin, self.access_radius)
             access[near] = self._walk_s(dist)
         if _is_stops(destination):
-            egress[net.stop_index(destination) if isinstance(destination, str) else np.asarray(destination, np.int64)] = 0
+            end = net.stop_index(destination) if isinstance(destination, str) else np.asarray(destination, np.int64)
+            # the stops near the destination stops (another platform of the station...): by the walking distance, not
+            # the change times of transfers.txt, which only hold before another vehicle
+            for s in end:
+                near, dist = net.stops_near(float(net.stop_lat[s]), float(net.stop_lon[s]), WALK_TO_STOP_M)
+                walk = self._walk_s(dist).astype(np.int64)
+                better = (egress[near] < 0) | (walk < egress[near])
+                egress[near[better]] = walk[better]
+            egress[end] = 0
         else:
             near, dist = net.stops_near(*destination, self.access_radius)
             egress[near] = self._walk_s(dist)
@@ -330,11 +349,11 @@ class Router:
             direct = int(self._walk_s(meters))
 
         h = 3600.0   # the change penalties are in hours, the costs in seconds
-        min_w = min([cost.wait, cost.walk, 1.0] + list(cost.in_vehicle.values()))
+        min_w = min([cost.wait, cost.initial_wait, cost.walk, 1.0] + list(cost.in_vehicle.values()))
         first = int(np.searchsorted(net.c_dep, dep))
         best, best_rec, best_stop, kind, ra, rb, parent, rtime = _scan(
             net.c_dep_stop, net.c_arr_stop, net.c_dep, net.c_arr, net.c_trip, net.change_s, net.f_start, net.f_to, net.f_dur,
-            trip_w, self._trip_rail, access, egress, first, dep, cost.wait, cost.walk,
+            trip_w, self._trip_rail, access, egress, first, dep, cost.wait, cost.initial_wait, cost.walk,
             (cost.transfer_rail_h + cost.per_transfer_h) * h, (cost.transfer_other_h + cost.per_transfer_h) * h,
             (cost.transfer_intermodal_h + cost.per_transfer_h) * h, min_w, INF if latest is None else _seconds(latest), int(min_change_s))
 

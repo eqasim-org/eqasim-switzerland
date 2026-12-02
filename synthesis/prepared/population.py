@@ -70,6 +70,11 @@ def configure(context):
         context.stage("data.external_population.constants")
         context.stage("synthesis.population.destinations")
 
+        # The zones of the subscriptions of the French population (from their network and commute); false: none
+        context.config("use_external_subscription_zones", default=True)
+        if context.config("use_subscription_zones") and context.config("use_external_subscription_zones"):
+            context.stage("data.external_population.subscription_zones")
+
 
 def execute(context):
 
@@ -245,6 +250,14 @@ def _append_external(context, cst, df_persons, df_activities, df_vehicles):
     external_persons = external_persons[external_persons["home_x"].notna()]
     external_persons = external_persons[external_persons["home_y"].notna()]
 
+    # The zone subscriptions of the French subscribers (data.external_population.subscription_zones)
+    if context.config("use_subscription_zones") and context.config("use_external_subscription_zones"):
+        zones = context.stage("data.external_population.subscription_zones")
+        external_persons = external_persons.merge(
+            zones[["person_id", "subscription_zones"]], on="person_id", how="left"
+        )
+        external_persons["subscription_zones"] = external_persons["subscription_zones"].fillna("")
+
     external_activities["destination_id"] = external_activities[
         "destination_id"
     ].astype(object)
@@ -345,7 +358,7 @@ def _normalise_tables(df_persons, df_activities, df_vehicles):
     """Resolve booleans/dtypes and keep sorted, complete person/plan/fleet rows."""
     df_persons["is_car_passenger"] = df_persons["is_car_passenger"].fillna(False)
 
-    # Only the Swiss synthetic persons have subscription zones: the external and cross-border agents get none
+    # The Swiss and French subscribers have subscription zones: the cross-border agents get none
     df_persons["subscription_zones"] = df_persons.get(
         "subscription_zones", pd.Series("", index=df_persons.index)
     ).fillna("")

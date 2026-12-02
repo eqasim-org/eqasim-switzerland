@@ -21,7 +21,12 @@ PERSON_FIELDS = ["person_id", "age", "car_availability", "employed", "driving_li
                  "statpop_person_id", "statpop_household_id", "mz_person_id", "mz_head_id", 
                  "has_walk_loop_trip", "has_car_loop_trip", "has_car_passenger_loop_trip", "has_pt_loop_trip", "has_bike_loop_trip",
                  "income_class", "income_per_capita",
-                 "number_of_cars_class", "number_of_bikes_class"]
+                 "number_of_cars_class", "number_of_bikes_class",
+                 "pt_subscription_network", "pt_subscription_funding"]
+
+# The network and funding of the PT subscriptions (eqasim-france, EDGT 74 model): "none" without a subscription, and
+# for the older exports that do not have them
+SUBSCRIPTION_DETAIL_COLUMNS = ["pt_subscription_network", "pt_subscription_funding"]
 
 
 def normalize_for_comparison(df):
@@ -112,6 +117,16 @@ def execute(context):
         person_columns.append("person_car_availability")
     else:
         logger.warning("No person-level car_availability found in %s, falling back to the household-level value.", persons_file)
+
+    # The network and funding of the subscriptions: what data.external_population.subscription_zones assigns zones
+    # and lines from. Older exports without them: "none".
+    for column in SUBSCRIPTION_DETAIL_COLUMNS:
+        if column not in persons.columns:
+            logger.warning("No %s in %s: the French subscriptions get no zones.", column, persons_file)
+            persons[column] = "none"
+        persons[column] = persons[column].fillna("none").astype(str)
+        persons.loc[~persons["has_pt_subscription"].astype(bool), column] = "none"
+    person_columns += SUBSCRIPTION_DETAIL_COLUMNS
 
     persons = persons[person_columns]
 

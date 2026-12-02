@@ -118,6 +118,8 @@ def configure_routing(context):
     context.config("pt_zones_foreign_communes_file", default = "pt_pricing/communes_france.gpkg")
     context.config("pt_zones_foreign_zones_file", default = "pt_pricing/unireso_france_zones.csv")
     context.config("pt_zones_lines_file", default = "pt_pricing/linie-mit-polygon.geojson")
+    # The lines of SNCF Réseau, for the trains in France (optional: without the file, straight lines between their stops)
+    context.config("pt_zones_french_lines_file", default = "pt_pricing/tracés_sncf.geojson")
 
     # The date of the routed commutes (YYYYMMDD); empty: gtfs_date if it is a date, else the first Tuesday of the feed
     context.config("subscription_zones_date", default = "")
@@ -149,7 +151,12 @@ def routing_tools(context):
 
     zones = context.stage("data.pt_pricing.zones")
     zones_path = "%s/pt_zones.gpkg" % context.path("data.pt_pricing.zones")
-    tracks = build_tracks(net, data_file("pt_zones_lines_file"), zones, zones_path, schedule_path, network_path, cache_dir = context.path())
+    french_lines = data_file("pt_zones_french_lines_file")
+    if not os.path.exists(french_lines):
+        logger.warning(f"No French rail lines {french_lines}: the trains in France follow straight lines between their stops")
+        french_lines = None
+    tracks = build_tracks(net, data_file("pt_zones_lines_file"), zones, zones_path, schedule_path, network_path, cache_dir = context.path(),
+                          french_lines_path = french_lines)
     foreign = [data_file("pt_zones_foreign_communes_file"), data_file("pt_zones_foreign_zones_file")]
     pricing = Pricing(context.path("data.pt_pricing.pt_pricing"), tracks = tracks)
     rows = foreign_stop_zones(net, tracks.zones, *foreign)

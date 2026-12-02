@@ -59,6 +59,8 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [RDA secondary destination calibration](synthesis/population/spatial/secondary/README.md)
 - [Secondary-location neural models](synthesis/population/spatial/secondary_nn/README.md)
 - [Zones of the regional PT subscriptions](synthesis/population/models/subscription_zones.md)
+- [Subscriptions of the French population](data/external_population/subscription_zones.md)
+- [Map of the PT subscriptions](analysis/pt/subscriptions_map.md)
 - [Traffic-count matching](analysis/counts/matching/README.md)
 - [Municipality arrival mode shares in Geneva and Vaud](analysis/mode_shares/municipality_arrivals.md)
 - [Shared cross-border event analysis](analysis/counts/cross_border_events.md)

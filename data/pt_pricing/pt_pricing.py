@@ -13,9 +13,20 @@ communes_france.gpkg) gets the zone of its commune, unless gtfs_zones.csv alread
 commune listed in several zones (Pougny: 240 and 250) gives each of its stops the zone of the nearest stop that has one
 of them, else the first listed.
 
-The French local networks (data.pt_pricing.french_networks: STAR'T, EVA'D and TAC) are then added as zone networks: the
-stops served by their operators get their zones in gtfs_zones.csv, with a higher priority than the other networks (the
-network priority column), and their fares are written to pricingDescription.xml.
+The French local networks (data.pt_pricing.french_networks: STAR'T and EVA'D, TAC, Arvi, ProximiTi, SIBRA, Cars Région
+Ain, Mobi'Vals, Pays de Gex) are then added as zone networks: the stops served by their operators get their zones in
+gtfs_zones.csv, with a higher priority than the other networks (the network priority column), and their fares are
+written to pricingDescription.xml.
+
+The cars Région Haute-Savoie lines and line 271 are priced by origin and destination (data.pt_pricing.haute_savoie):
+their fare classes go to pricingDescription.xml (<odFares>), and the class of each pair of stops of the feed to
+od_fares.csv and od_stops.csv, from the fare grids of cars_region_74/ in the inputs folder. The TER trains and the cars
+Région Express in France are priced by distance (<distanceFare> of pricingDescription.xml, fitted in the Swiss PT
+explorer), kept as they are. Both are read by utils.gtfs_router.pricing only: eqasim-java ignores these elements.
+
+The inputs are read from pt_pricing_inputs_path. A folder that the Swiss PT explorer has completed (add_french_networks.py)
+keeps its original gtfs_zones.csv as gtfs_zones.csv.orig: that one is used, since the rows of the French networks and the
+located stops are those of the explorer's feed, and the stage writes them again for data.gtfs.cleaned.
 
 The single tickets of the Léman Pass (the tickets across the border around Geneva) are read from the fare table of tpg
 (tpg_<date>_Fare-system_Geneva.xlsx in pt_pricing_lemanpass_path) and written as two CSV files for eqasim-java,
@@ -36,7 +47,8 @@ from types import SimpleNamespace
 import geopandas as gpd
 import pandas as pd
 
-from data.pt_pricing import french_networks
+from data.pt_pricing import french_networks, haute_savoie
+from utils.gtfs_router.distance_fares import DistanceFares
 from utils.gtfs_router.lemanpass import NETWORK as LEMANPASS_NETWORK, LemanPass, fare_table_path, write_java_tables
 from utils.gtfs_router.pricing import LOCATION_COLUMN, Pricing, java_station_id, station_id
 from utils.gtfs_router.zones import FOREIGN_NETWORK, foreign_communes
@@ -57,11 +69,16 @@ def configure(context):
     # The share of the feed stops of priced stations that must be found in gtfs_zones.csv for auto to keep it as it is
     context.config("pt_pricing_min_stop_coverage", default = 0.9)
 
+    # The folder of the pricing inputs (SBB_all_distances.csv, gtfs_zones.csv, pricingDescription.xml and, optionally,
+    # the fare grids cars_region_74/), relative to data_path
+    context.config("pt_pricing_inputs_path", default = "pt_pricing/output")
+
     # The communes abroad and their zones, relative to data_path (the same as data.pt_pricing.zones)
     context.config("pt_zones_foreign_communes_file", default = "pt_pricing/communes_france.gpkg")
     context.config("pt_zones_foreign_zones_file", default = "pt_pricing/unireso_france_zones.csv")
-    # The folder of the fare table of tpg (tpg_<date>_Fare-system_Geneva.xlsx), relative to data_path; without it, no Léman Pass
-    context.config("pt_pricing_lemanpass_path", default = "pt_pricing/output")
+    # The folder of the fare table of tpg (tpg_<date>_Fare-system_Geneva.xlsx), relative to data_path (default: the
+    # inputs folder); without it, no Léman Pass
+    context.config("pt_pricing_lemanpass_path", default = None)
 
     context.stage("data.gtfs.cleaned")
     context.stage("data.spatial.swiss_border")
@@ -77,25 +94,20 @@ def execute(context):
 
     data_path         = context.config("data_path")
     pt_pricing_option = context.config("generate_pt_pricing_inputs")
+    inputs_path       = os.path.join(data_path, context.config("pt_pricing_inputs_path"))
 
     if not pt_pricing_option:
-        sbb_input_file     = f"{data_path}/pt_pricing/output/SBB_all_distances.csv"
-        zones_input_file   = f"{data_path}/pt_pricing/output/gtfs_zones.csv"
-        pricing_input_file = f"{data_path}/pt_pricing/output/pricingDescription.xml"
-
-        shutil.copy(sbb_input_file, context.path())
-        shutil.copy(zones_input_file, context.path())
-        shutil.copy(pricing_input_file, context.path())
-
-        logger.info("Files copied")
+        for name in ("SBB_all_distances.csv", "gtfs_zones.csv", "pricingDescription.xml"):
+            source = input_file(inputs_path, name)
+            shutil.copy(source, os.path.join(context.path(), name))
+            logger.info(f"Pricing input copied: {source}")
 
     else:
         sbb_distances = context.stage("data.pt_pricing.t603.create_sbb_distances")
         authorities   = context.stage("data.pt_pricing.t651.process_all_authorities")
 
         # TODO create the stages that create the pricing description xml file
-        pricing_input_file = f"{data_path}/pt_pricing/output/pricingDescription.xml"
-        shutil.copy(pricing_input_file, context.path())
+        shutil.copy(f"{inputs_path}/pricingDescription.xml", context.path())
 
         sbb_distances.to_csv(f"{context.path()}/SBB_all_distances.csv", index=False)
         authorities.to_csv(f"{context.path()}/gtfs_zones.csv", index=False)
@@ -146,15 +158,31 @@ def execute(context):
     # Add the French local networks (data.pt_pricing.french_networks): the zones of the stops of their operators, with
     # their priority, and their fares.
 
+    feed_path = "%s/output" % context.path("data.gtfs.cleaned")
     if os.path.exists(communes_path):
+        networks = french_networks.FRENCH_NETWORKS
+        removed = french_networks.remove_rows(zones_path, {n.name for n in networks})
+        if removed:
+            logger.info(f"French networks: {removed} rows of the inputs replaced")
         french_networks.add_column(zones_path, french_networks.PRIORITY_COLUMN)
         columns = list(pd.read_csv(zones_path, nrows = 0).columns)
-        rows = french_networks.zone_rows(french_networks.FRENCH_NETWORKS, stops, "%s/output" % context.path("data.gtfs.cleaned"),
-                                         communes_path, listed_path, columns)
+        rows = french_networks.zone_rows(networks, stops, feed_path, communes_path, listed_path, columns)
         _append_rows(zones_path, columns, rows)
-        french_networks.add_authorities(pricing_path, french_networks.FRENCH_NETWORKS)
+        french_networks.add_authorities(pricing_path, networks)
     else:
         logger.warning(f"French networks: not priced without {communes_path}")
+
+    # Price the cars Région Haute-Savoie lines and line 271 by origin and destination (data.pt_pricing.haute_savoie): their
+    # fare classes in pricingDescription.xml, and the classes of the pairs of stops of the feed in od_fares.csv and od_stops.csv.
+
+    if os.path.exists(os.path.join(inputs_path, haute_savoie.GRID_FILE)) and os.path.exists(communes_path):
+        od_stops, od_pairs = haute_savoie.write_inputs(context.path(), inputs_path, feed_path, communes_path)
+        logger.info(f"Lines priced by origin and destination: {od_stops} stops and {od_pairs} pairs of labels")
+    else:
+        logger.warning(f"Lines priced by origin and destination: none without {os.path.join(inputs_path, haute_savoie.GRID_FILE)} "
+                       f"and {communes_path}")
+    distance_fares = DistanceFares.read(pricing_path)
+    logger.info("Fares by distance: " + (", ".join(f.name for f in distance_fares.fares) if distance_fares else "none"))
 
     # Locate the feed stops: whether each one is in the area of the Swiss fares, where the GA and the half-fare card hold
     # (the Swiss border, with Liechtenstein and the enclaves of Büsingen and Campione, and the stops abroad in a zone of a
@@ -172,7 +200,7 @@ def execute(context):
 
     # Write the Léman Pass fares as flat tables for eqasim-java.
 
-    lemanpass_paths = write_lemanpass(os.path.join(data_path, context.config("pt_pricing_lemanpass_path")), stops, context.path())
+    lemanpass_paths = write_lemanpass(lemanpass_folder(context), stops, context.path())
 
     # Return the paths of the pricing inputs.
 
@@ -182,14 +210,30 @@ def execute(context):
 def validate(context):
     """Reruns the stage when an input file of data_path changes (e.g. new fares in pricingDescription.xml)."""
     data_path = context.config("data_path")
-    files = [f"{data_path}/pt_pricing/output/pricingDescription.xml"]
+    inputs_path = os.path.join(data_path, context.config("pt_pricing_inputs_path"))
+    files = [f"{inputs_path}/pricingDescription.xml"]
     if not context.config("generate_pt_pricing_inputs"):
-        files += [f"{data_path}/pt_pricing/output/SBB_all_distances.csv", f"{data_path}/pt_pricing/output/gtfs_zones.csv"]
+        files += [input_file(inputs_path, name) for name in ("SBB_all_distances.csv", "gtfs_zones.csv")]
+    files += [os.path.join(inputs_path, name) for name in (haute_savoie.GRID_FILE, haute_savoie.PRICES_271_FILE)]
     files += [os.path.join(data_path, context.config(option)) for option in ("pt_zones_foreign_communes_file", "pt_zones_foreign_zones_file")]
-    excel = fare_table_path(os.path.join(data_path, context.config("pt_pricing_lemanpass_path")))
+    excel = fare_table_path(lemanpass_folder(context))
     if excel:
         files.append(excel)
     return [(path, os.path.getsize(path), os.path.getmtime(path)) for path in files if os.path.exists(path)]
+
+
+def input_file(folder, name):
+    """The path of a pricing input in folder: its original copy (<name>.orig, kept by add_french_networks.py of the Swiss
+    PT explorer) for gtfs_zones.csv, whose completed version is made for another feed, else the file itself."""
+    original = os.path.join(folder, name + ".orig")
+    if name == "gtfs_zones.csv" and os.path.exists(original):
+        return original
+    return os.path.join(folder, name)
+
+
+def lemanpass_folder(context):
+    """The folder of the fare table of tpg: pt_pricing_lemanpass_path, else the pricing inputs folder."""
+    return os.path.join(context.config("data_path"), context.config("pt_pricing_lemanpass_path") or context.config("pt_pricing_inputs_path"))
 
 
 def write_lemanpass(folder, stops, output):

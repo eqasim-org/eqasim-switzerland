@@ -9,6 +9,8 @@ Most of the files are published by PT operators on the [Alliance Swiss Pass webs
 ### output
 This subfolder contains the results of the processing stages. They are ready to be used within eqasim-java.
 
+`data.pt_pricing.pt_pricing` reads its inputs from `pt_pricing_inputs_path` (relative to `data_path`, by default `pt_pricing/output`). Set it to `pt_pricing_new` for the inputs that the Swiss PT explorer completed with the French networks, the Haute-Savoie fare grids (`cars_region_74/`) and the fares by distance. When the folder has `gtfs_zones.csv.orig`, the stage copies that original file: the completed `gtfs_zones.csv` has the French rows and located stops of the explorer's feed, and the stage writes them again for `data.gtfs.cleaned`. `pricingDescription.xml` is copied as it is: the stage writes its French networks and `<odFares>` again, and keeps its `<distanceFare>` elements. The Léman Pass table is read from `pt_pricing_lemanpass_path`, by default the same folder.
+
 ### T601
 The T601_f.pdf file is the French version of the T601 tarif document from [[Alliance Swiss Pass](https://www.allianceswisspass.ch/de/tarife-vorschriften/uebersicht)]. This document provides the main pricing algorithm used, among others, by SBB.
 
@@ -55,7 +57,7 @@ The stage `data.pt_pricing.pt_pricing` returns `(SBB_all_distances.csv, gtfs_zon
 | `lemanPassProductsPath` | `lemanpass_products.csv` |
 | `lemanPassStationsPath` | `lemanpass_stations.csv` |
 
-The Léman Pass tables hold the single tickets only; subscriptions are not passed to MATSim. They come from the tpg fare table (`tpg_<date>_Fare-system_Geneva.xlsx` in `pt_pricing_lemanpass_path`, by default `pt_pricing/output`). Without that table they are written with their header only, which means no Léman Pass. They are UTF-8, comma-separated CSV files with a header.
+The Léman Pass tables hold the single tickets only; subscriptions are not passed to MATSim. They come from the tpg fare table (`tpg_<date>_Fare-system_Geneva.xlsx` in `pt_pricing_lemanpass_path`, by default `pt_pricing_inputs_path`). Without that table they are written with their header only, which means no Léman Pass. They are UTF-8, comma-separated CSV files with a header.
 
 - `lemanpass_products.csv`: one row per product (trip type of the fare table), 1,102 in the 2025 table.
   - `product_id`, and `label`, the trip type, for reading only.
@@ -104,10 +106,13 @@ A list with `age_range` is used for the travellers of those ages, instead of the
 | `Arvi` | Arvi Mobilités (`TMBB`, with its Les Carroz - Flaine lines) | Arvi | 1.11 | | | |
 | `ProximiTi` | ProximiTi (`1_m10`) | ProximiTi | 1.60 | | | |
 | `SIBRA` | SIBRA (`SIBRA`) | SIBRA | 1.88 | | | |
+| `CarsRegionAin` | Cars Région Ain (`CARSxREGIONxAIN:Network:1:LOC`) | Ain | 2.16 | | | |
+| `MobiVals` | Mobi'Vals (`MOBIVALS:Network:1:LOC`) | MobiVals | 1.03 | | 0.00 (6 to 11) | |
+| `PaysDeGex` | tpg (`881`) and TPN (`738`) at their stops in zones 240 and 250 | 240, 250 (the Unireso zone of the commune) | 1.50 | | 1.22 (6 to 15) | |
 
 `StartEvad`: the reduced fares are for ages 6 to 15 in both networks, and for 65 or more in STAR'T only (zones A and B). STAR'T zone A: Allinges, Anthy-sur-Léman, Armoy, Cervens, Draillant, Lyaud, Margencel, Orcier, Perrignier, Sciez and Thonon-les-Bains, and the STAR'T stop in Évian-les-Bains. Zone B: Ballaison, Brenthonne, Bons-en-Chablais, Chens-sur-Léman, Douvaine, Excenevex, Fessy, Loisin, Lully, Massongy, Messery, Nernier, Veigy-Foncenex and Yvoire, Annemasse, Machilly, Saint-Cergues and Ville-la-Grand, and the STAR'T stop in Cranves-Sales. Prices converted from 1.20 EUR, 2.20 EUR, 1.10 EUR and 2.00 EUR.
 
-`TAC`: the same prices for all ages from 6, converted from 1.70 EUR and 2.50 EUR. `Arvi`, `ProximiTi` and `SIBRA`: one price for all ages from 6 and all their trips, converted from 1.20 EUR, 1.70 EUR and 2.00 EUR. The Les Carroz - Flaine lines of Arvi are assumed to cost the same (no price published). Zone 210 + 10 (Geneva) is a Léman Pass ticket: the TAC stops are all in France.
+`TAC`: the same prices for all ages from 6, converted from 1.70 EUR and 2.50 EUR. `Arvi`, `ProximiTi` and `SIBRA`: one price for all ages from 6 and all their trips, converted from 1.20 EUR, 1.70 EUR and 2.00 EUR. The Les Carroz - Flaine lines of Arvi are assumed to cost the same (no price published). `CarsRegionAin`: one flat fare on the A lines (2.30 EUR from March 2026); its express X lines have the TER fares (below). `MobiVals`: 1.10 EUR, free under 12. `PaysDeGex`: a trip within France 1.60 EUR, youth 1.30 EUR; a trip into Geneva is a Léman Pass ticket, since its rides have stops outside this network. Zone 210 + 10 (Geneva) is a Léman Pass ticket: the TAC stops are all in France.
 
 The stops of two operators of a network at the same place (the same name within 50 m: EVA'D and STAR'T in Thonon) get the zones of both, for the transfers. A ride of a French network is priced with the fewest zones that hold one zone of each of its stops (`smallest_zone_cover` in Python, `smallestZoneCover` in Java), so an EVA'D bus from Évian to Thonon is one zone, EVAD. A journey with an EVA'D ride and a STAR'T ride is one ticket of two zones, A and EVAD.
 
@@ -116,6 +121,14 @@ A journey whose tickets are all of the French networks is priced by them, never 
 `pt_zones_foreign_zones_file` (`unireso_france_zones.csv`) also lists the communes of Annemasse Agglo and around in zone 210: Bonne, Bossey, Contamine-sur-Arve, Cranves-Sales, Étrembières, Juvigny, Saint-Cergues, Vétraz-Monthoux and Ville-la-Grand (added in November 2026).
 
 The Swiss feed also has copies of these networks and of Mobi'Vals (`87_BUT`, `87_EVA`, `87_TAC`, `87_SIB`, `87_RDT`). `data.gtfs.cleaned` removes them when the French feeds have the networks (`gtfs_replaced_agencies`), with the stops that only they serve. It then removes the other rides published twice on the scenario day (`gtfs.drop_duplicate_trips`): two trips of two agencies with first and last stops within 300 m, their times within 3 minutes and at most 3 stops more or fewer. It keeps the train if only one is typed as a train; of two trains, the Swiss feed's (as `drop_duplicate_sncf_trips`); otherwise the French feed's. The times are compared as written: Europe/Paris, Europe/Zurich and Europe/Berlin have the same time all year.
+
+# Fares by origin and destination, and by distance
+These fares are read by `utils.gtfs_router.pricing` only. eqasim-java reads only the elements of `pricingDescription.xml` that it knows, so MATSim prices these rides with its usual rules.
+
+- **Cars Région Haute-Savoie and line 271** (`data/pt_pricing/haute_savoie.py`, `utils/gtfs_router/od_fares.py`). The lines Y02, Y21, Y22, Y51, Y62, Y63, 272, 274 and 271 have a fare grid of their towns. The lines Y03, Y04, Y13, Y81 to Y86 and Y91 to Y94 have one price. The stage writes their fare classes to `pricingDescription.xml` (`<odFares>`, one per line). It writes the class of each pair of town labels to `od_fares.csv` and the label of each feed stop to `od_stops.csv`. These come from `cars_region_74/od_grid.csv` and `od_prices_271.csv` in the inputs folder, which `scripts/extract_cars_region_74.py` of the Swiss PT explorer reads from the fare sheets. Each ride is its own ticket, with no half fare and no 1st class. Consecutive rides on the same line make one ticket. Without the grids, these lines are priced as usual.
+- **TER and cars Région Express** (`utils/gtfs_router/distance_fares.py`). Two `<distanceFare>` elements of `pricingDescription.xml` price the TER trains and the X coaches with all their stops in France by distance: a + b km (+ c km²). They are fitted by `scripts/fit_ter_prices.py` of the Swiss PT explorer and copied as they are.
+
+Some zones are valid for subscriptions only (`pricing.SUBSCRIPTION_ONLY`): the Berner Oberland in Libero (zones 800 and above) and the Franches-Montagnes in Onde Verte (zone 42). A single ticket for a ride there is priced by distance, but subscriptions still cover them. Python caps a journey at 120 CHF, or 60 CHF with the half fare (`pricing.PRICE_CAP`). Java still caps at 60 and 35 CHF.
 
 # Stops in the area of the Swiss fares
 The half-fare card only holds on tickets with a stop in the area of the Swiss fares, and the GA only on the part of a ride in it. `data.pt_pricing.pt_pricing` locates every feed stop with `data.spatial.swiss_border`, plus Liechtenstein and the enclaves of Büsingen and Campione from the same boundaries file, and writes `true` or `false` in the `in switzerland` column of `gtfs_zones.csv`. A stop abroad in a zone of a Swiss network is in the area too (TNW 14: Basel EuroAirport; Ostwind around Schaffhausen and Konstanz; A-Welle in Waldshut; Arcobaleno in Luino and Ponte Tresa), unless it also has a zone of a French network or a Unireso zone in France (`unireso_france_zones.csv`): Saint-Julien, douane (Unireso 10 and 230) stays abroad. The lines on which the GA holds abroad without a Swiss zone (towards Landeck, Mals, Tirano, Chiavenna, Domodossola or Aosta) are not handled yet. A feed stop without zones gets a row of its own. Python (`Pricing.is_swiss_stop`) and Java (`ZonalRegistry.isInSwitzerland`) read it. Only for inputs without the column do they still guess from the stop id.

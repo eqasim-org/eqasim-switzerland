@@ -208,7 +208,7 @@ def zones_along(journey, net, pricing, operator, stop_at_exit, detail = None, fr
         return new
 
     for k, ride in enumerate(rides):
-        ride_zones = pricing.ride(net, ride).zones
+        ride_zones = pricing.ride(net, ride, single = False).zones
         if operator in ride_zones:
             add(ride_zones[operator])
             note("in_network", ride_zones[operator])

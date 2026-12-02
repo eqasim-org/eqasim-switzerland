@@ -1,5 +1,6 @@
 """The fare networks of the French local operators, added to the PT pricing inputs (data.pt_pricing.pt_pricing) so that
-they are priced exactly as the Swiss zone networks, in Python and in eqasim-java.
+they are priced exactly as the Swiss zone networks, in Python and in eqasim-java. The same as gtfs_router/french_networks.py
+of the Swiss PT explorer (keep the two in step).
 
 Each network (FRENCH_NETWORKS) is defined by the agencies of the feed that operate it, the fare zone of the stops of
 each agency (one zone, or a zone for each commune it serves, by INSEE code with the outlines of communes_france.gpkg)
@@ -17,11 +18,12 @@ prices of some ages (priceListByZone with age_range, and zones when they are onl
 of STAR'T). There is no half-fare list, so the half-fare card never applies. The children under 6 travel free, as
 everywhere.
 """
+import csv
 import logging
 import os
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import geopandas as gpd
 import pandas as pd
@@ -57,8 +59,11 @@ class AgePrices:
 @dataclass(frozen = True)
 class ZonesOf:
     """The zones of the stops of an agency: the zone of their commune in another network (the zones abroad of
-    pt_zones_foreign_zones_file: Unireso)."""
+    pt_zones_foreign_zones_file: Unireso). only: the zones kept (None: all); the stops of the agency in the other zones, or
+    in no commune of the file (Switzerland), are not in the network, without a warning (an agency that also runs lines
+    elsewhere: tpg)."""
     network: str
+    only: tuple = None
 
 
 @dataclass(frozen = True)
@@ -135,7 +140,42 @@ SIBRA = FrenchNetwork(
     prices = (1.88,),
 )
 
-FRENCH_NETWORKS = (START_EVAD, TAC, ARVI, PROXIMITI, SIBRA)
+# Cars Région Ain (the coach lines A01 to A93 of the Auvergne-Rhône-Alpes region in the Ain: Gex, Valserhône, Bourg-en-
+# Bresse, Belley...): one flat fare on all its lines, whatever the distance or the operator, 2.30 EUR (2.16 CHF) from
+# 1 March 2026, with transfers within 2 hours, for all ages from 4 (free under 4: here under 6, as everywhere). Its
+# express lines (X..., agency CARSxREGIONxEXPRESS) have the TER fares and are not priced here. Fares:
+# cars_region_ain_tarifs_mars-2026.pdf (laregionvoustransporte.fr)
+CARS_REGION_AIN = FrenchNetwork(
+    name = "CarsRegionAin",
+    zones = {"CARSxREGIONxAIN:Network:1:LOC": "Ain"},
+    prices = (2.16,),
+)
+
+# Mobi'Vals (Valserhône: Bellegarde-sur-Valserine and around; lines A, B, S2 to S5 and on-demand TAD 1 to 4): one zone,
+# 1.10 EUR (1.03 CHF), free under 12
+MOBIVALS = FrenchNetwork(
+    name = "MobiVals",
+    # Mobi'Vals as the French feed has it (its copy in the Swiss feed, 87_RDT, is removed by data.gtfs.cleaned:
+    # gtfs_replaced_agencies)
+    zones = {"MOBIVALS:Network:1:LOC": "MobiVals"},
+    prices = (1.03,),
+    age_prices = (AgePrices(6, 11, (0.0,)),),
+)
+
+# The Pays de Gex (Pays de Gex Agglo, its buses run by tpg and TPN): the Unireso zones 250 (the Pays de Gex) and 240
+# (Challex and Pougny). A trip within France 1.60 EUR (1.50 CHF), youth 1.30 EUR (1.22 CHF; under 16 assumed, as the
+# single tickets of the Léman Pass), valid 60 minutes. A trip into Geneva (zones 250 + 10 or 240 + 10, 4.80 EUR) is a
+# Léman Pass ticket: its rides have stops in Switzerland, outside this network, so they stay with Unireso and the Léman
+# Pass. Fares: paysdegexagglo.fr/9688-tarifs-et-points-de-vente.htm
+PAYS_DE_GEX = FrenchNetwork(
+    name = "PaysDeGex",
+    # tpg (lines 40, 52, 60 to 69) and TPN (814, 818) at their stops in zones 240 and 250 only
+    zones = {"881": ZonesOf("Unireso", only = ("240", "250")), "738": ZonesOf("Unireso", only = ("240", "250"))},
+    prices = (1.50,),
+    age_prices = (AgePrices(6, 15, (1.22,)),),
+)
+
+FRENCH_NETWORKS = (START_EVAD, TAC, ARVI, PROXIMITI, SIBRA, CARS_REGION_AIN, MOBIVALS, PAYS_DE_GEX)
 
 
 def zone_rows(networks, stops, feed_path, communes_path, foreign_zones_path, columns):
@@ -143,12 +183,12 @@ def zone_rows(networks, stops, feed_path, communes_path, foreign_zones_path, col
     with the zones its agencies give it (the zone of the agency, of the commune of the stop, or the zone of its commune
     in another network: ZonesOf). The stops of two operators of a network at the same place (the same name within
     SHARED_STOP_M) get the zones of both, for the transfers; a ride is then priced with the fewest of them
-    (utils.gtfs_router.pricing.smallest_zone_cover). A list of dicts with the columns of gtfs_zones.csv (columns), which
-    must include PRIORITY_COLUMN.
+    (utils.gtfs_router.pricing.smallest_zone_cover). A list of dicts with the columns of gtfs_zones.csv (columns), which must include
+    PRIORITY_COLUMN.
 
     stops: the feed stops (stop_id, stop_name, stop_lat, stop_lon); feed_path: the folder of the feed (routes.txt,
-    trips.txt, stop_times.txt); communes_path: the outlines of the communes (insee, geometry); foreign_zones_path: the
-    zones of the communes abroad in the other networks (insee, zone, optionally network, else Unireso)."""
+    trips.txt, stop_times.txt); communes_path: the outlines of the communes (insee, geometry); foreign_zones_path: the zones of the
+    communes abroad in the other networks (insee, zone, optionally network, else Unireso)."""
     agencies = {a for n in networks for a in n.agencies}
     served = served_stops(feed_path, agencies)
     missing = sorted(agencies - set(served))
@@ -176,6 +216,8 @@ def zone_rows(networks, stops, feed_path, communes_path, foreign_zones_path, col
                     zone = zone_of
                 elif isinstance(zone_of, ZonesOf):
                     zone = foreign.get(zone_of.network, {}).get(insee)
+                    if zone_of.only is not None and zone not in zone_of.only:
+                        continue
                 else:
                     zone = zone_of.get(insee)
                 if zone is None:
@@ -249,13 +291,19 @@ def served_stops(feed_path, agencies):
     if trips.empty:
         return {}
 
-    # stop_times.txt has several GB: only its trip and stop ids, read with pyarrow, the rows of the trips kept
+    stop_times = trip_stops(feed_path, trips["trip_id"]).merge(trips[["trip_id", "agency_id"]], on = "trip_id")
+    return {agency: set(group["stop_id"]) for agency, group in stop_times.groupby("agency_id")}
+
+
+def trip_stops(feed_path, trip_ids):
+    """The stops of some trips of the feed: DataFrame trip_id, stop_id (each pair once). stop_times.txt has several GB:
+    only its trip and stop ids are read, with pyarrow, and the rows of the trips kept."""
     table = pacsv.read_csv(f"{feed_path}/stop_times.txt", convert_options = pacsv.ConvertOptions(
         include_columns = ["trip_id", "stop_id"], column_types = {"trip_id": pa.string(), "stop_id": pa.string()}))
-    table = table.filter(pc.is_in(table["trip_id"], value_set = pa.array(trips["trip_id"].unique())))
-    stop_times = table.to_pandas().drop_duplicates().merge(trips[["trip_id", "agency_id"]], on = "trip_id")
+    table = table.filter(pc.is_in(table["trip_id"], value_set = pa.array(pd.unique(pd.Series(trip_ids, dtype = str)))))
+    stop_times = table.to_pandas().drop_duplicates()
     stop_times["stop_id"] = stop_times["stop_id"].str.strip()
-    return {agency: set(group["stop_id"]) for agency, group in stop_times.groupby("agency_id")}
+    return stop_times
 
 
 def add_authorities(pricing_path, networks):
@@ -265,7 +313,7 @@ def add_authorities(pricing_path, networks):
     for network in networks:
         for old in root.findall("authority"):
             if old.find("name") is not None and old.find("name").get("value") == network.name:
-                logger.warning(f"  pricingDescription.xml: {network.name} replaced by the French networks of the pipeline")
+                logger.info(f"  pricingDescription.xml: {network.name} replaced by the French networks of the pipeline")
                 root.remove(old)
         authority = etree.SubElement(root, "authority")
         etree.SubElement(authority, "name", value = network.name)
@@ -289,6 +337,23 @@ def add_column(path, name):
     lines = [lines[0] + "," + name] + [line + "," if line else line for line in lines[1:]]
     with open(path, "w", encoding = "utf-8", newline = "") as f:
         f.write("\n".join(lines) + "\n")
+
+
+def remove_rows(path, names):
+    """Removes from gtfs_zones.csv the rows of the networks names (their 'tarif network' is one of them only), as an
+    earlier run wrote them. Returns the number of rows removed."""
+    keys = {f"['{n}']" for n in names}
+    with open(path, encoding = "utf-8", newline = "") as f:
+        rows = list(csv.reader(f))
+    header, rows = rows[0], rows[1:]
+    network = header.index("tarif network")
+    kept = [r for r in rows if not (len(r) > network and r[network].strip() in keys)]
+    if len(kept) < len(rows):
+        with open(path, "w", encoding = "utf-8", newline = "") as f:
+            writer = csv.writer(f, lineterminator = "\n")
+            writer.writerow(header)
+            writer.writerows(kept)
+    return len(rows) - len(kept)
 
 
 def _prices(values):

@@ -21,6 +21,7 @@ import hashlib
 import logging
 import os
 import pickle
+import re
 import zipfile
 from dataclasses import dataclass
 from typing import Optional
@@ -32,7 +33,7 @@ from scipy.spatial import cKDTree
 logger = logging.getLogger("synpp")
 
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-VERSION = 2   # change it when the network built changes, so that the old cache files are not used
+VERSION = 3   # change it when the network built changes, so that the old cache files are not used
 
 
 def mode_of(route_type):
@@ -60,7 +61,12 @@ def to_seconds(values):
 def station_code(stop_id):
     """The station code of a stop id, the same for all the platforms of a station: 8501120:0:1 -> 8501120,
     Parent8501120 -> 8501120."""
-    return str(stop_id).replace("Parent", "").split(":")[0]
+    stop_id = str(stop_id)
+    match = re.match(r"^(?:Parent)?ch:1:sloid:(\d+)", stop_id)   # a SLOID (since 2026): its DiDok number, as utils.gtfs_router.pricing.station_id
+    if match:
+        number = match.group(1)
+        return number if len(number) > 5 else "85" + number.zfill(5)
+    return stop_id.replace("Parent", "").split(":")[0]
 
 
 def day_of(date):
