@@ -1,4 +1,6 @@
 import pandas as pd
+import geopandas as gpd
+import shapely
 from data.microcensus.shares import load_clean_trips
 import os
 import numpy as np
@@ -15,6 +17,15 @@ logger = logging.getLogger("synpp")
 INCOME_CLASSIFICATION = {0: 1, 1: 1, 2: 1, 3: 2, 4: 2, 5: 2, 6: 3, 7: 3, 8: 3}
 
 
+FRENCH_MODES = ["car", "pt", "walk", "bike", "car_passenger"]
+FRENCH_COHORTS = {
+    "all_fr_resident_trips": "French residents: all trips",
+    "switzerland_involved": "French residents: origin or destination in Switzerland",
+}
+MODE_LABELS = {"car": "Car driver", "car_passenger": "Car passenger", "pt": "Public transport",
+               "walk": "Walking", "bike": "Cycling"}
+
+
 class ModeShareAnalyzer:
     distance_bins = [0,451,995,1513,2400,3853,5026,6674,9261,13788,22976,1000000] # in meters  
     age_bins      = [0, 17, 25, 35, 50, 65, 100]
@@ -28,16 +39,22 @@ class ModeShareAnalyzer:
         ModeShareAnalyzer.age_bins = bins
 
 
-    def __init__(self, context, from_matsim=False, *, group_income_classes=False):
+    def __init__(self, context, from_matsim=False, *, group_income_classes=False, source=None):
         """Load trips, optionally grouping incomes into low/medium/high (1-3).
 
-        Grouping applies to either data source; enable it on both analyzers when
-        comparing survey and simulation data. By default, retain classes 0-8.
+        ``source`` selects microcensus, matsim or eqasim. The legacy from_matsim
+        argument remains supported. Grouping applies to all sources; enable it
+        on both analyzers when comparing results. By default, retain classes 0-8.
         """
-        self.from_matsim = from_matsim
+        self.source = source or ('matsim' if from_matsim else 'microcensus')
+        if self.source not in ('matsim', 'microcensus', 'eqasim'):
+            raise ValueError('Mode-share source must be matsim, microcensus or eqasim')
+        self.from_matsim = self.source != 'microcensus'  # population data use unit weights
         self.ex_cst      = context.stage("data.external_population.constants")
 
-        if from_matsim:
+        if self.source == 'eqasim':
+            self.load_eqasim_data(context)
+        elif self.source == 'matsim':
             self.load_matsim_data(context)
 
         else:
@@ -47,8 +64,22 @@ class ModeShareAnalyzer:
             self.trips["income_class"] = self.trips["income_class"].map(INCOME_CLASSIFICATION)
 
 
+    def load_eqasim_data(self, context):
+        from .inputs import prepared_trips
+        self.trips = prepared_trips(context.stage('analysis_population'),
+                                    context.stage('synthesis.prepared.households'))
+        self.trips['distance_bin'] = self.get_distance_bins(self.trips)
+        self.trips['age_class'] = self.get_age_bins(self.trips)
+
+
     def load_microcensus_data(self, context):
         trips = load_clean_trips(context)
+
+        # Preserve residence for the interactive resident-based spatial selector.
+
+        homes = context.stage("data.microcensus.persons")[["person_id", "home_x", "home_y"]].copy()
+        if not {"home_x", "home_y"}.issubset(trips):
+            trips = trips.merge(homes, on="person_id", how="left", validate="many_to_one")
 
         # Ensure correct data types
         trips["canton_id"]             = trips["canton_id"].astype(int)
@@ -178,16 +209,44 @@ class ModeShareAnalyzer:
         trips_file, persons_file, households_file = self.get_paths_matsim(context)
         
         # Load trips and persons data
-        persons = pd.read_csv(persons_file, dtype = {0: str}, sep = ";", engine = "python",
-                              usecols = ["person", "subpopulation", "age", "sex", "cantonId", "cantonName"])
+        person_columns = ["person", "subpopulation", "age", "sex", "cantonId", "cantonName",
+                          "home_coordinate_x", "home_coordinate_y", "home_x", "home_y",
+                          "first_act_x", "first_act_y", "first_act_type"]
+        # Resolve optional columns explicitly. Pandas' chunked C parser can fail
+        # with callable usecols when MATSim attributes mix strings and numbers.
+        available = pd.read_csv(persons_file, sep=";", nrows=0).columns
+        persons = pd.read_csv(persons_file, dtype={"person": str}, sep=";", low_memory=False,
+                              usecols=[column for column in person_columns if column in available])
         persons = persons.astype({"person": str})
+
+        # Prefer explicit residential coordinates; only home first activities are a fallback.
+
+        for axis in ("x", "y"):
+            home = pd.Series(np.nan, index=persons.index)
+            for column in ("home_coordinate_" + axis, "home_" + axis):
+                if column in persons:
+                    value = pd.to_numeric(persons[column], errors="coerce")
+                    home = home.fillna(value.where(np.isfinite(value)))
+            if "first_act_" + axis in persons and "first_act_type" in persons:
+                value = pd.to_numeric(persons["first_act_" + axis], errors="coerce")
+                home = home.fillna(value.where(persons.first_act_type.eq("home") & np.isfinite(value)))
+            persons["home_" + axis] = home
 
         external_persons = persons.subpopulation.isin(["crossborder", "freight"])
         logger.info("Excluding %d external persons over %d persons from MATSIM data." %(external_persons.sum(), len(persons)))
         persons = persons[~external_persons]
 
-        trips = pd.read_csv(trips_file, sep = ";", dtype = {0: str, 1: str}, usecols = ["trip_id", "person", "main_mode", "euclidean_distance","end_activity_type"])
+        trips = pd.read_csv(trips_file, sep=";", dtype={"person": str, "trip_id": str},
+                            usecols=["trip_id", "person", "main_mode", "euclidean_distance",
+                                     "start_activity_type", "end_activity_type", "start_x", "start_y", "end_x", "end_y"])
         trips = trips.astype({"person": str})
+
+        # Airport activities are outside this comparison, at either trip endpoint.
+
+        airport = (trips.start_activity_type.astype("string").str.strip().str.lower().eq("airport")
+                   | trips.end_activity_type.astype("string").str.strip().str.lower().eq("airport")).fillna(False)
+        logger.info("Excluding %d MATSim trips with an airport origin or destination", int(airport.sum()))
+        trips = trips.loc[~airport].copy()
         trips = trips[trips.person.isin(persons.person)]
         trips = trips[trips.main_mode.isin(["car","car_passenger","pt","bike","walk"])]
 
@@ -213,7 +272,8 @@ class ModeShareAnalyzer:
 
         # Define age bins for mode shares distributions        
         persons["age_class"] = self.get_age_bins(persons)                
-        trips = trips.merge(persons[["person", "age_class", "sex", "cantonId", "cantonName"]], on = "person", how = "left")
+        trips = trips.merge(persons[["person", "age_class", "sex", "cantonId", "cantonName", "home_x", "home_y"]],
+                            on="person", how="left", validate="many_to_one")
         
         # purposes
         trips            = trips.rename(columns = {"end_activity_type": "purpose"})
@@ -230,13 +290,35 @@ class ModeShareAnalyzer:
         trips = trips.rename(columns={"main_mode":  "mode",
                                       "cantonId":   "canton_id",
                                       "cantonName": "canton_name"})
+        trips = trips.rename(columns={"start_x": "origin_x", "start_y": "origin_y",
+                                      "end_x": "destination_x", "end_y": "destination_y"})
         sex_dict = {"m": 0, "f": 1}
         trips["sex"] = trips["sex"].str.lower().apply(lambda x: sex_dict.get(x, x))
         trips = trips[["trip_id", "person", "mode", "euclidean_distance_km",
                        "distance_bin", "canton_id", "canton_name", "purpose",
-                       "income_class", "age_class", "sex", "person_weight"]]
+                       "income_class", "age_class", "sex", "person_weight",
+                       "origin_x", "origin_y", "destination_x", "destination_y", "home_x", "home_y"]]
 
         self.trips = trips
+
+
+    def spatial_trips(self, consider_external_population=False):
+        """Return the same filtered, weighted cohort used for global mode shares.
+
+        One row is one retained trip. Residence is only a spatial selector: the
+        denominator remains trips, with a respondent's person_weight repeated
+        for each of their survey trips. Cached inputs are never modified.
+        """
+        frame = self.trips
+        if not consider_external_population:
+            frame = frame.loc[frame.canton_id != self.ex_cst.canton_id]
+        person_column = "person" if self.from_matsim else "person_id"
+        columns = [person_column, "trip_id", "mode", "person_weight", "origin_x", "origin_y",
+                   "destination_x", "destination_y", "home_x", "home_y", "euclidean_distance_km"]
+        result = frame[columns].rename(columns={person_column: "person_id", "person_weight": "weight",
+                                                "euclidean_distance_km": "distance_km"}).copy()
+        result["person_id"] = result["person_id"].astype(str)
+        return result.reset_index(drop=True)
 
 
     def compute_mode_shares(self, consider_external_population: bool = True):
@@ -271,6 +353,7 @@ class ModeShareAnalyzer:
                         .reset_index()                
                         .pivot(index = by, columns = "mode", values = "mode_share")
                         .fillna(0)
+                        .reindex(columns=FRENCH_MODES, fill_value=0)
                         .sort_values(by = by))
                    
         return mode_share
@@ -291,6 +374,7 @@ class ModeShareAnalyzer:
                         .reset_index()                
                         .pivot(index = by, columns = "mode", values = "distribution")
                         .fillna(0)
+                        .reindex(columns=FRENCH_MODES, fill_value=0)
                         .sort_values(by = by))
                             
         return mode_share
@@ -302,10 +386,9 @@ class ModeShareAnalyzer:
         if not consider_external_population:
             df = df[df.canton_id != self.ex_cst.canton_id].reset_index(drop = True)
 
-        modes = df["mode"].unique()
         distance_distribution = dict()
 
-        for mode in modes:
+        for mode in FRENCH_MODES:
             mode_trips = df[df["mode"] == mode]
             if self.from_matsim:
                 distance_distribution[mode] =  mode_trips["euclidean_distance_km"].values
@@ -330,3 +413,121 @@ class ModeShareAnalyzer:
             distance_distribution[purpose] = self.compute_distance_by_mode(df[df["purpose"] == purpose], consider_external_population = consider_external_population)
 
         return distance_distribution
+
+
+def load_french_target(context):
+    """Reuse the survey underlying data.microcensus.shares without modifying its cache."""
+    raw = context.stage("data.external_population.hts_trips.trips")
+    target = raw.rename(columns={"person_id": "person", "mode": "main_mode"}).copy()
+    valid = (target.main_mode.isin(FRENCH_MODES) & target.DOIB.gt(1)
+             & np.isfinite(target.trip_weight) & target.trip_weight.gt(0))
+    target = target.loc[valid].copy()
+    target["distance_km"] = target.DOIB / 1000
+
+    # External zones explicitly distinguish Switzerland from France. Internal survey sectors are French.
+
+    folder = Path(context.config("data_path")) / "hts_annemasse_2017_tpg" / "TPG" / "Doc" / "SIG"
+    fine = gpd.read_file(folder / "EDGTFVG2016_ZF.TAB", ignore_geometry=True)
+    external = gpd.read_file(folder / "EDGTFVG2016_ZonesExternes.TAB", ignore_geometry=True)
+    external = external.loc[external.Num_ZF.astype("string").str.strip().ne("").fillna(False)]
+    country = external.set_index("Num_ZF").NOM_D10.eq("Suisse").map({True: "CH", False: "FR"})
+    if country.groupby(level=0).nunique().gt(1).any():
+        raise ValueError("Conflicting countries for a survey external zone.")
+    country = country.groupby(level=0).first()
+    sectors = set(fine.ZoneFine.astype(str).str[:3])
+    countries = []
+    for column in ["LIEU_DEPART_FR", "LIEU_ARRIVEE_FR"]:
+        zone = target[column].astype(str)
+        mapped = zone.map(country)
+        mapped = mapped.mask(zone.str[:3].isin(sectors) & mapped.isna(), "FR")
+        countries.append(mapped)
+    target["switzerland_involved"] = countries[0].eq("CH") | countries[1].eq("CH")
+    metadata = {
+        "stage": "data.external_population.hts_trips.trips",
+        "file": str(folder.parent.parent / "deplacements_emd_full_OCT.csv"),
+        "distance": "DOIB, crow-fly distance in metres; DIST is not used.",
+        "weight": "trip_weight, derived from survey POND_PERS",
+        "coverage": "Annemasse/French Geneva-region survey, as used by data.microcensus.shares; not the whole French simulated region.",
+        "switzerland_selection": "Origin OR destination labelled Suisse in survey external zones; includes trips entirely within Switzerland. An unknown endpoint does not exclude a trip if its other endpoint is known to be Swiss.",
+        "excluded_invalid_mode_distance_or_weight": int((~valid).sum()),
+        "unknown_endpoint_country_sample_trips": int((countries[0].isna() | countries[1].isna()).sum()),
+        "sample_trips": len(target),
+        "switzerland_involved_sample_trips": int(target.switzerland_involved.sum()),
+        "both_endpoints_in_switzerland_sample_trips": int((countries[0].eq("CH") & countries[1].eq("CH")).sum()),
+    }
+    return target, metadata
+
+
+def summarize_shares(trips, source, edges, labels):
+    trips = trips.copy()
+    trips["distance_bin"] = pd.cut(trips.distance_km, edges, labels=labels, include_lowest=True)
+    if trips.distance_bin.isna().any():
+        raise ValueError("Distance bins do not cover all retained trips.")
+    overall, binned = [], []
+    for cohort in FRENCH_COHORTS:
+        selected = trips if cohort == "all_fr_resident_trips" else trips.loc[trips.switzerland_involved]
+        total_weight = selected.trip_weight.sum()
+        counts = selected.main_mode.value_counts().reindex(FRENCH_MODES, fill_value=0)
+        weights = selected.groupby("main_mode").trip_weight.sum().reindex(FRENCH_MODES, fill_value=0)
+        for mode in FRENCH_MODES:
+            overall.append({"source": source, "cohort": cohort, "mode": mode,
+                            "sample_trips": int(counts[mode]), "cohort_sample_trips": len(selected),
+                            "sample_persons_with_trips": selected.person.nunique(),
+                            "weighted_trips": weights[mode], "cohort_weighted_trips": total_weight,
+                            "share": weights[mode] / total_weight if total_weight else np.nan})
+        for label in labels:
+            group = selected.loc[selected.distance_bin.eq(label)]
+            denominator = group.trip_weight.sum()
+            counts = group.main_mode.value_counts().reindex(FRENCH_MODES, fill_value=0)
+            weights = group.groupby("main_mode").trip_weight.sum().reindex(FRENCH_MODES, fill_value=0)
+            for mode in FRENCH_MODES:
+                binned.append({"source": source, "cohort": cohort, "distance_bin_km": label, "mode": mode,
+                               "sample_trips": int(counts[mode]), "bin_sample_trips": len(group),
+                               "weighted_trips": weights[mode], "bin_weighted_trips": denominator,
+                               "share": weights[mode] / denominator if denominator else np.nan})
+    return pd.DataFrame(overall), pd.DataFrame(binned)
+
+
+def endpoint_in_switzerland(x, y, swiss):
+    """Test each endpoint independently so a missing opposite endpoint does not hide a trip."""
+    return np.isfinite(x) & np.isfinite(y) & shapely.intersects_xy(swiss, x, y)
+
+
+def french_mode_shares(trips, source, metadata):
+    """Summarize the two French-resident cohorts without retaining raw trip tables."""
+    edges = np.asarray(ModeShareAnalyzer.distance_bins, dtype=float) / 1000
+    edges[-1] = np.inf
+    labels = [f"{left:g}–{right:g}" if np.isfinite(right) else f"≥{left:g}"
+              for left, right in zip(edges[:-1], edges[1:])]
+    overall, distance = summarize_shares(trips, source, edges, labels)
+    return {"overall": overall, "distance": distance, "distance_labels": labels,
+            "metadata": metadata}
+
+
+def simulated_french_mode_shares(analyzer, context):
+    """Reuse the simulation analyzer's filtered trips, selecting residence rather than nationality."""
+    trips = analyzer.trips.loc[analyzer.trips.canton_id.eq(analyzer.ex_cst.canton_id)].copy()
+    trips = trips.rename(columns={"mode": "main_mode", "euclidean_distance_km": "distance_km",
+                                  "person_weight": "trip_weight"})
+    swiss = context.stage("data.spatial.swiss_border").to_crs(2056).geometry.union_all()
+    shapely.prepare(swiss)
+    origin = endpoint_in_switzerland(trips.origin_x, trips.origin_y, swiss)
+    destination = endpoint_in_switzerland(trips.destination_x, trips.destination_y, swiss)
+    trips["switzerland_involved"] = origin | destination
+    metadata = {
+        "simulation": "mode_choice.run" if getattr(analyzer, "source", None) == "eqasim" else str(get_simulation_path(context)),
+        "population": "French residents (canton FR), excluding freight and crossborder subpopulations.",
+        "sample_trips": len(trips),
+        "switzerland_involved_sample_trips": int((origin | destination).sum()),
+        "both_endpoints_in_switzerland_sample_trips": int((origin & destination).sum()),
+        "distance": "Population Euclidean distance in kilometres; trips greater than one metre.",
+        "weight": "One per simulated trip.",
+    }
+    return french_mode_shares(trips, "simulation", metadata)
+
+
+def figures_directory(context):
+    """Keep pre-simulation choice diagnostics separate from simulation figures."""
+    if context.config('analysis.mode_shares.from_eqasim'):
+        return Path(context.config('output_path')) / context.config('output_id') / 'mode_shares_eqasim'
+    return Path(get_simulation_path(context)) / 'mode_shares'

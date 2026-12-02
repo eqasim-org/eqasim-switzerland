@@ -16,11 +16,17 @@ import numpy as np
 import pandas as pd
 
 from data.utils import coerce_boolean_series
+from dmc.pt_quality import encode_pt_quality
 from synthesis.population.models.non_private import home_only_mask
-from . import opening_hours
+from . import opening_hours, spatial_feature
 from .commute import population_commutes, write_diagnostics
 
 logger = logging.getLogger("synpp")
+
+
+def matching_pt_quality(values):
+    """Group accessibility for V1/V3: A/B = 0, C/D = 1, no service = 2."""
+    return encode_pt_quality(values) // 2
 
 
 @dataclass
@@ -79,6 +85,9 @@ def preprocess(context, algorithm, const=None, *, include_regions=True):
     if algorithm not in adapters:
         raise ValueError(f"Unknown matching algorithm: {algorithm}")
     source, population, trips = adapters[algorithm](context, const, roster)
+    if const.census != "statpop" and context.config(spatial_feature.OPTION) == "activity_chain_cluster":
+        raise ValueError("Daily-trip zones currently require STATPOP matching")
+    source, population = spatial_feature.add_regions(context, source, population)
     _validate_ids(population, "person_id", "Prepared population")
     _validate_ids(source, "mz_id", "Survey donors")
 
@@ -313,13 +322,13 @@ def prepare_v1(context, const, roster):
         df_population["urban"]             = (df_population["municipality_type"].isin(["urbancore"])).astype(int)
         df_population["sp_region"]         = df_population["sp_region"].astype(int)
         df_population["canton_id"]         = df_population["canton_id"].astype(int)
-        df_population["ovgk"]              = (df_population["ovgk"] != "None").astype(int)
+        df_population["ovgk"] = matching_pt_quality(df_population["ovgk"])
 
         df_source["municipality_type"] = df_source["municipality_type"].astype(str)
         df_source["urban"]             = (df_source["municipality_type"].isin(["urbancore"])).astype(int)
         df_source["sp_region"]         = df_source["sp_region"].astype(int)
         df_source["canton_id"]         = df_source["canton_id"].astype(int)
-        df_source["ovgk"]              = (df_source["ovgk"] != "None").astype(int)
+        df_source["ovgk"] = matching_pt_quality(df_source["ovgk"])
 
     return df_source, df_population, None
 
@@ -327,6 +336,7 @@ def prepare_v1(context, const, roster):
 def prepare_v2(context, const, roster):
     """Preserve continuous/count inputs and the full households used by V2."""
     from .V2.features import prepare_features
+    from .V2.density import add_company_densities
 
     # Reuse V1 cleaning and commute imputation BEFORE day/border filtering.
     # Work on a consumer-owned copy of the shared helper result.
@@ -353,7 +363,8 @@ def prepare_v2(context, const, roster):
     driver_ids = set(trips.loc[trips["mode"].isin(["car", "car_loop"]), "person_id"])
     source["uses_car_driver"] = source["person_id"].isin(driver_ids)
     source = source.rename(columns={"person_id": "mz_id"}).sort_values("mz_id").reset_index(drop=True)
-    work_locations = context.stage("work_locations")[["person_id", "work_location_type", "commute_distance"]].copy()
+    work_anchors = context.stage("work_locations")
+    work_locations = work_anchors[["person_id", "work_location_type", "commute_distance"]].copy()
     # Match on the longer available work/education commute, as in V1.
     education = context.stage("education_locations") if const.census == "statpop" else None
     # V1 holds out the explicit home-only scenario before anchor preparation.
@@ -370,6 +381,7 @@ def prepare_v2(context, const, roster):
         raise ValueError("Employed synthetic persons are missing work locations")
     # Keep the full household roster for feature reconstruction; the stage
     # excludes explicitly home-only residents from prediction, as in V1.
+    source, population = add_company_densities(context, source, population, work_anchors, const)
     source, population = prepare_features(source, population, const)
     relevant_trips = trips.loc[trips["person_id"].isin(source["mz_id"])].sort_values(["person_id", "trip_id"])
     return source, population, relevant_trips
@@ -415,7 +427,7 @@ def prepare_v3(context, const, roster):
             frame["age_class"] = np.digitize(frame.age, [6, 15, 18, 24, 40, 51, 65, 80])
             frame["income_class"] = frame.income_class.astype(int).map({0: 1, 1: 1, 2: 1, 3: 2, 4: 2, 5: 2, 6: 3, 7: 3, 8: 3})
             frame["urban"] = frame.municipality_type.astype(str).eq("urbancore").astype(int)
-            frame["ovgk"] = frame.ovgk.ne("None").astype(int)
+            frame["ovgk"] = matching_pt_quality(frame["ovgk"])
             for column in ("sp_region", "canton_id"):
                 frame[column] = frame[column].astype(int)
     return donors.sort_values("mz_id").reset_index(drop=True), population, None

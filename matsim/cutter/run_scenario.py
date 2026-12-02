@@ -60,6 +60,8 @@ def execute(context):
     if not context.config("use_vdf"):
         eqasim.run(context, "org.eqasim.switzerland.ch_cmdp.RunSimulation", [
             "--config-path", config_file,
+            "--use-dsim", "false",
+            "--config:controller.mobsim", "qsim",
             "--config:controler.lastIteration", str(last_iteration),
             "--config:controler.outputDirectory", simulation_path,
             ], cwd = regional_scenario)

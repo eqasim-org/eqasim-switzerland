@@ -27,6 +27,9 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [Airport demand explorer: canton flows, municipality flows and individual trips](analysis/airports/trips_html.md)
 - [Airport population integration and microcensus evidence](data/airports/population_integration.md)
 - [Combined 2015/2021 microcensus airport activity chains](data/microcensus/airports.md)
+- [Spatial daily-trip groups and analysis](data/microcensus/activity_chains_clusters.md)
+- [Daily-trip zones versus density in V1/V2/V3 matching](analysis/matching/activity_chain_zones.md)
+- [Spatial smoothing chosen for matching fit](analysis/matching/activity_smoothing.md)
 
 - [MOBIS walking-speed and terrain-slope calibration](calibration/walking_speed.md)
 
@@ -50,6 +53,8 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [Interactive network-cleaning inspector](analysis/network/cleaning_process.md)
 - [Interactive selected-link Spyder viewer](analysis/spyder/README.md)
 - [Population mode choice](mode_choice/README.md)
+- [GTFS-based public-transport accessibility](data/spatial/ovgk.md)
+- [PT-based departure-time selection](synthesis/population/departure_times.md)
 - [Experimental FLASH-TB routing and benchmarks](mode_choice/routing/flash/README.md)
 - [Java / FLASH population PT router comparison](analysis/pt_routers/README.md)
 - [Microcensus diary matching: learned V2 inputs and masks](synthesis/population/matching/README.md)
@@ -58,11 +63,13 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [Matching predictive validation and embedding analysis](analysis/matching/README.md)
 - [RDA secondary destination calibration](synthesis/population/spatial/secondary/README.md)
 - [Secondary-location neural models](synthesis/population/spatial/secondary_nn/README.md)
+- [GA ownership by postcode and Junior travelcards](synthesis/population/models/ga_ownership.md)
 - [Zones of the regional PT subscriptions](synthesis/population/models/subscription_zones.md)
 - [Subscriptions of the French population](data/external_population/subscription_zones.md)
 - [Map of the PT subscriptions](analysis/pt/subscriptions_map.md)
 - [Traffic-count matching](analysis/counts/matching/README.md)
-- [Municipality arrival mode shares in Geneva and Vaud](analysis/mode_shares/municipality_arrivals.md)
+- [Interactive spatial mode-share comparisons](analysis/mode_shares/README.md)
+- [PT and car demand versus NPVM zones and municipalities](analysis/compare_pt_to_npvm.md)
 - [Shared cross-border event analysis](analysis/counts/cross_border_events.md)
 - [TL and TPG public-transport comparisons](analysis/pt/comparisons.md)
 - [GTFS transfer time map](analysis/pt/transfer_times.md)
@@ -83,6 +90,8 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [Secondary-location behavior comparison](<analysis/secondary locations/README.md>)
 
 - [SUMO performance and stage caches](sumo/performance.md)
+- [SUMO monitoring and simulation quality](sumo/monitoring.md)
+- [Shared stage performance monitoring](scripts/monitoring.md)
 
 ## Changelogs
 
@@ -119,4 +128,5 @@ Tests remain in the local `tests/` directory and are intentionally excluded from
 - [Secondary](synthesis/population/spatial/primary/education/secondary.md)
 - [Secondary distances](synthesis/population/spatial/primary/education/secondary_distances.md)
 
-- [PT transfer-distance experiment](analysis/dmc/transfer_distance.md)
+- [Current JAX/Biogeme mode-choice model and parameter exports](dmc/models.md)
+- [Fitted mode-choice model: MZ replay, VOT distributions and elasticities](analysis/dmc/README.md)

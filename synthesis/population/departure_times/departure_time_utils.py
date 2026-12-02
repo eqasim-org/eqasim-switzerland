@@ -2,7 +2,8 @@ import pandas as pd
 import numpy as np
 from data.utils import binary_code_series
 from .routing_cache import route_trips
-from dmc.parameters import Parameters
+from dmc.parameters import Parameters, NAMES_CONVERSION
+from dmc.models.utility import pt_routing_utility
 import logging
 logger = logging.getLogger("synpp")
 
@@ -132,20 +133,36 @@ def prepare_trips_for_router(context, df_trips):
             .sort_values("identifier", kind="stable").reset_index(drop=True))
 
 def run_pt_router(context, df):
-    return route_trips(context, df)
+    result = route_trips(context, df)
+    # Fixed OD distance is needed by the current transfer penalty, not by routing.
+    # Attach it after loading routes so existing routing caches remain reusable.
+    distances = np.hypot(df["destination_x"] - df["origin_x"],
+                         df["destination_y"] - df["origin_y"]) / 1000
+    distance_by_id = pd.Series(distances.to_numpy(), index=df["identifier"])
+    result["euclidean_distance_km"] = result["identifier"].map(distance_by_id)
+    return result
 
 def compute_utilities(context, df):
     # get and parse the params file
     parameters = Parameters.from_context(context)
 
-    # compute the utility for each trip
-    utility = (
-        parameters.pt.betaAccessEgressTime_u_min * np.power((df["access_egress_time_min"]/parameters.cost.timeScale_min), parameters.pt.accessEgressTimeExponent) +
-        parameters.pt.betaInVehicleTime_u_min * np.power((df["in_vehicle_time_min"]/parameters.cost.timeScale_min), parameters.pt.inVehicleTimeExponent) +
-        parameters.pt.betaWaitingTime_u_min * np.power((df["waiting_time_min"]/parameters.cost.timeScale_min), parameters.pt.waitingTimeExponent) +
-        parameters.pt.betaWaitingTime_u_min * np.power((df["initial_waiting_time_min"]/parameters.cost.timeScale_min), parameters.pt.waitingTimeExponent) +
-        parameters.pt.betaLineSwitch_u * np.power((df["transfers"]), parameters.pt.lineSwitchExponent)
-    )
+    # Evaluate only routing-dependent terms of the current PT model. Initial
+    # waiting still matters for departure selection and uses the linear wait cost.
+    arrays = {
+        "pt_access_egress_time_min": df["access_egress_time_min"].to_numpy(),
+        "pt_in_vehicle_time_min": df["in_vehicle_time_min"].to_numpy(),
+        "pt_transfer_time_min": (df["waiting_time_min"] + df["initial_waiting_time_min"]).to_numpy(),
+        "pt_transfers": df["transfers"].to_numpy(),
+        "euclidean_distance_km": df["euclidean_distance_km"].to_numpy(),
+    }
+    names = ["beta_pt_access_egress_time_min", "lambda_pt_access_egress_time",
+             "beta_pt_in_vehicle_time_min", "lambda_pt_in_vehicle_time",
+             "beta_pt_transfer_time_min", "beta_pt_transfers", "transfer_count_power",
+             "transfer_peak_km", "transfer_amplitude", "transfer_shape"]
+    beta = {name: parameters[NAMES_CONVERSION[name]] for name in names}
+    utility = pt_routing_utility(arrays, beta, power=positive_power,
+                                 maximum=np.maximum, exp=np.exp,
+                                 time_scale=parameters.cost.timeScale_min)
     # add very low gumbel randomness
     rng = np.random.default_rng(context.config('random_seed')*2)
     noise = rng.gumbel(0.0, scale=abs(parameters.pt.betaWaitingTime_u_min), size=len(utility))
@@ -155,6 +172,11 @@ def compute_utilities(context, df):
     aligned_noise = np.empty(len(noise))
     aligned_noise[order] = noise
     return utility + aligned_noise
+
+
+def positive_power(base, exponent):
+    """Match the current DMC convention: non-positive bases contribute zero."""
+    return np.where(base > 0, np.where(base > 0, base, 1.) ** exponent, 0.)
 
 def find_best_departure_times(context, df, original_departures):
     # we first filter out the trips with not a valid route or for which the best departuer times wouldn't help much
