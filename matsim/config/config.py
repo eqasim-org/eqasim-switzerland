@@ -3,11 +3,11 @@ from pathlib import Path
 import hashlib
 
 import matsim.runtime.eqasim as eqasim
-from dmc.constants import constants as dmc_constants
 from matsim.config import tools
 
 
 def configure(context):
+    context.stage("dmc.static_parameters")
     context.stage("matsim.runtime.java")
     context.stage("matsim.runtime.eqasim")
     context.stage("calibration.car_routing_vot.optimal_value")
@@ -19,7 +19,6 @@ def configure(context):
     context.config("threads", volatile=True)
     context.config("use_freight", True)
     context.config("use_airports", default=True)
-    context.config("car_cost_model", dmc_constants.CAR_COST_MODEL)
     context.config("route_bike", True)
     context.config("useScheduleBasedTransport", False)
 
@@ -41,7 +40,7 @@ def execute(context):
                 "--replanningRate", "0.05",
                 "--hasFreight", tools.java_boolean(context.config("use_freight")),
                 "--prefix", context.config("output_prefix"),
-                "--carCostModel", context.config("car_cost_model").lower(),
+                "--carCostModel", context.stage("dmc.static_parameters").car_cost_model.lower(),
                 "--routingDistanceUtility", context.stage("calibration.car_routing_vot.optimal_value"),
                 "--routeBikeInNetwork", tools.java_boolean(context.config("route_bike")),
                 ]

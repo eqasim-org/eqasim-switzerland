@@ -5,11 +5,11 @@ from functools import lru_cache
 import math
 import logging
 import os
+import shutil
 from numbers import Integral, Real
 from pathlib import Path
 
 import yaml
-from dmc.constants import constants
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,10 @@ class Parameters(MutableMapping):
     @classmethod
     def from_context(cls, context):
         return cls.from_yaml(*context.stage("dmc.parameter_files"))
+
+    @classmethod
+    def from_static_context(cls, context):
+        return context.stage("dmc.static_parameters").parameters
 
     @classmethod
     def from_yaml(cls, *paths):
@@ -167,22 +171,8 @@ class writer:
         return (self.mode_output_path, self.cost_output_path)
     
     def write_cost_parameters(self):
-        params_dict = dict()
-        
-        # parking cost parameters
-        params_dict["urbanParkingCost_CHF_h"] = self.context.config("parking_cost_per_hour_CHF_urban")
-        params_dict["urbancoreParkingCost_CHF_h"] = self.context.config("parking_cost_per_hour_CHF_urbancore")
-        params_dict["suburbanParkingCost_CHF_h"] = self.context.config("parking_cost_per_hour_CHF_suburban")
-        params_dict["parkingPriceReductionForWork"] = self.context.config("parking_price_reduction_for_work")
-        
-        # car cost parameters
-        params_dict["carCost_CHF_km"] = self.context.config("car_cost_per_km") #CHF per km        
-        
-        # public transport cost parameters
-        params_dict["ptRegionalRadius_km"] = self.context.config("pt_regional_radius_km") # km
-
-        # Round numeric values at the YAML boundary, leaving fitted results intact.
-        Parameters(_round_export_parameters(params_dict)).to_yaml(self.cost_output_path)
+        source = self.context.stage("dmc.static_parameters").cost_path
+        shutil.copyfile(source, self.cost_output_path)
 
         logger.info(f"Cost parameters written to {self.cost_output_path}")
 
@@ -203,39 +193,13 @@ class writer:
 
         # Strengthen only the passenger penalty beyond the fixed long-distance threshold.
         if 'cp.betaLongDistance_u_km' in params_dict:
-            params_dict['cp.betaLongDistance_u_km'] *= 3.0
+            params_dict['cp.betaLongDistance_u_km'] *= self.context.stage(
+                'dmc.static_parameters').passenger_long_distance_export_multiplier
 
         params_dict['utilityModelVersion'] = 2
 
-        # interactions reference values
-        params_dict["referenceIncome"] = self.context.config("reference_income_chf")
-        params_dict["referenceEuclideanDistance_km"] = self.context.config("reference_euclidean_distance_km")
-        
-        # scale parameters
-        params_dict["timeScale_min"] = constants.TIME_SCALE_MIN
-        params_dict["distanceScale_km"] = constants.DISTANCE_SCALE_KM
-        params_dict["ageScale_year"] = constants.AGE_SCALE_YEAR
-
-        # densities_parameters
-        params_dict["populationDensityScale"] = constants.POPULATION_DENSITY_SCALE
-        params_dict["populationDensityExponent"] = constants.POPULATION_DENSITY_EXPONENT
-        params_dict["employeesDensityScale"] = constants.EMPLOYEES_DENSITY_SCALE
-        params_dict["employeesDensityExponent"] = constants.EMPLOYEES_DENSITY_EXPONENT
-        params_dict["companiesDensityScale"] = constants.COMPANIES_DENSITY_SCALE
-        params_dict["companiesDensityExponent"] = constants.COMPANIES_DENSITY_EXPONENT
-        c = self.context.stage("data.constants")
-        params_dict["lowIncomeThreshold"] = c.LOW_INCOME_THRESHOLD
-        params_dict["highIncomeThreshold"] = c.HIGH_INCOME_THRESHOLD
-
-        # distances
-        params_dict["shortDistance_km"] = constants.SHORT_DISTANCE_KM
-        params_dict["longDistance_km"] = constants.LONG_DISTANCE_KM
-        params_dict["veryLongDistance_km"] = constants.VERY_LONG_DISTANCE_KM
-
-        # parking informations
-        params_dict["parking.urbancoreParkingSearchDuration_min"] = self.context.config("urbancore_parking_search_min")
-        params_dict["parking.urbanParkingSearchDuration_min"] = self.context.config("urban_parking_search_min")        
-        params_dict["parking.suburbanParkingSearchDuration_min"] = self.context.config("suburban_parking_search_min")
+        # Include the same fixed settings used by routing and feature preparation.
+        params_dict.update(self.context.stage("dmc.static_parameters").mode_parameters)
 
         # Apply the same four-decimal precision to estimated, fixed and auxiliary values.
         params_dict = _round_export_parameters(params_dict)

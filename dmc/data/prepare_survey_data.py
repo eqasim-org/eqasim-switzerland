@@ -6,7 +6,7 @@ import shapely.geometry as geo
 from shapely import contains_xy
 from matsim.scenario.network.utils.elevation_estimator import ElevationEstimator
 import logging
-from dmc.constants import constants
+from dmc.parameters import Parameters
 from data.statent.density import impute as impute_statent
 from data.statpop.density import impute as impute_statpop
 from data.spatial.ovgk import impute_parallel as impute_ovgk
@@ -17,10 +17,10 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-MS_REGIONS = constants.MS_REGIONS
 
 def configure(context):
     context.config("data_path")
+    context.stage("dmc.static_parameters")
 
     context.stage("data.microcensus.trips")
     context.stage("data.microcensus.persons")    
@@ -35,6 +35,12 @@ def configure(context):
     context.stage("data.spatial.ovgk")
 
 def execute(context):
+
+    # Resolve shared static settings before preparing survey features.
+
+    static = context.stage("dmc.static_parameters")
+    p = static.parameters
+
     df_persons = context.stage("data.microcensus.persons")    
     df_trips,filterout_person_ids, _, _ = context.stage("data.microcensus.trips")
     filterout_person_ids = set(filterout_person_ids)
@@ -61,11 +67,11 @@ def execute(context):
     num_adults = np.maximum(1, df_persons['household_size'] - num_children)
     equvalent_size =  1 + 0.5 * (num_adults - 1) + 0.3 * num_children    
     df_persons["income"] = df_persons["income"] / equvalent_size
-    df_persons["low_income"] = df_persons["income"] <= c.LOW_INCOME_THRESHOLD
-    df_persons["high_income"] = df_persons["income"] >= c.HIGH_INCOME_THRESHOLD
+    df_persons["low_income"] = df_persons["income"] <= p["lowIncomeThreshold"]
+    df_persons["high_income"] = df_persons["income"] >= p["highIncomeThreshold"]
 
     # 3. sp_region and ms_region
-    df_persons["ms_region"] = df_persons.canton_id.map(lambda x: MS_REGIONS.loc[x,"cluster"])
+    df_persons["ms_region"] = df_persons.canton_id.map(static.ms_regions)
     # 4. car ration
     df_persons["car_ownership_ratio"] = np.clip(1 - df_persons["number_of_cars_class"]/df_persons["N_adults"],0,1)
     df_persons["has_car"] = (df_persons["number_of_cars_class"]>0).astype(int)
@@ -101,22 +107,22 @@ def execute(context):
     df_trips["is_last"]  = df_trips["person_id"].shift(-1) != df_trips["person_id"]
 
     # distances
-    df_trips["short_distance"] = (df_trips["euclidean_distance_km"]<constants.SHORT_DISTANCE_KM).astype(int)
-    df_trips["long_distance"]  = (df_trips["euclidean_distance_km"]>constants.LONG_DISTANCE_KM).astype(int)
-    df_trips["very_long_distance"]  = (df_trips["euclidean_distance_km"]>constants.VERY_LONG_DISTANCE_KM).astype(int)
+    df_trips["short_distance"] = (df_trips["euclidean_distance_km"]<p["shortDistance_km"]).astype(int)
+    df_trips["long_distance"]  = (df_trips["euclidean_distance_km"]>p["longDistance_km"]).astype(int)
+    df_trips["very_long_distance"]  = (df_trips["euclidean_distance_km"]>p["veryLongDistance_km"]).astype(int)
     
     # impute population density and employees density at destination
     df_trips = impute_statent(context, df_trips, x="destination_x", y="destination_y", 
-                                radius=constants.EMPLOYEES_DENSITY_RADIUS, point_type="trip destination", 
+                                radius=p["employeesDensityRadius_m"], point_type="trip destination",
                                 measure="employees", output_column="destination_employee_density")
         
     df_trips = impute_statent(context, df_trips, x="destination_x", y="destination_y", 
-                                radius=constants.EMPLOYEES_DENSITY_RADIUS, point_type="trip destination", 
+                                radius=p["employeesDensityRadius_m"], point_type="trip destination",
                                 measure="companies", output_column="destination_companies_density")
 
     df_trips = impute_statpop(context, context.stage("data.statpop.density"), df_trips, 
                                 x="destination_x", y="destination_y", 
-                                radius=constants.POPULATION_DENSITY_RADIUS, point_type="trip destination")
+                                radius=p["populationDensityRadius_m"], point_type="trip destination")
     df_trips = df_trips.rename(columns={"population_density":"destination_population_density"})
 
     # estimate parking duration without travel time

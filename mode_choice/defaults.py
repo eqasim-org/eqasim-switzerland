@@ -1,9 +1,8 @@
 """Single source for population mode-choice defaults and policy constants.
 
 Fitted coefficients/scales stay in the DMC parameter files; shared estimation
-constants stay in dmc.constants. Override runtime defaults in config_dib_10.yml.
+settings come from dmc.static_parameters. Override runtime defaults in config_dib_10.yml.
 """
-from dmc.constants import constants as DMC
 from scripts.monitoring import monitored
 
 MODES = ("car", "pt", "bike", "walk", "car_passenger")
@@ -19,7 +18,6 @@ CACHE_MAX_EDGES = 200_000
 RANDOM_CACHE_MAX_VALUES = 2_000_000
 
 RUN_DEFAULTS = {
-    "car_cost_model": DMC.CAR_COST_MODEL,
     "walk_speed_m_per_s": 1.3,
     "walk_distance_factor": 1.3,
     "bike_speed_m_per_s": 4.0,

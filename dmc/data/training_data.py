@@ -7,7 +7,7 @@ import dmc.penalties.parking as parking_penalty
 
 from dmc.data.utils import merge_same_trips, adjust_weights
 from dmc.data.validation import drop_missing_required_trip_fields
-from dmc.constants import constants
+from dmc.parameters import Parameters
 from data.utils import coerce_boolean_series
 
 import logging
@@ -21,6 +21,7 @@ def configure(context):
     context.stage("data.microcensus.persons")
     context.stage("data.microcensus.trips")
     context.stage("data.constants")
+    context.stage("dmc.static_parameters")
     context.stage("matsim.config.pt")
     context.stage("matsim.runtime.eqasim")
     context.stage("matsim.runtime.java")
@@ -28,21 +29,13 @@ def configure(context):
     context.stage("data.external_population.constants")
     context.config("java_memory", "50G", volatile=True)
 
-    context.config("car_cost_per_km", constants.CAR_COST_PER_KM) #CHF per km
-    context.config("parking_cost_per_hour_CHF_urban", constants.PARKING_COST_PER_HOUR_CHF_URBAN)
-    context.config("parking_cost_per_hour_CHF_urbancore", constants.PARKING_COST_PER_HOUR_CHF_URBANCORE)
-    context.config("parking_cost_per_hour_CHF_suburban", constants.PARKING_COST_PER_HOUR_CHF_SUBURBAN)
-    context.config("parking_price_reduction_for_work", constants.PARKING_PRICE_REDUCTION_FOR_WORK) 
-    
-    context.config("urbancore_parking_search_min", constants.URBANCORE_PARKING_SEARCH_MIN)
-    context.config("urban_parking_search_min", constants.URBAN_PARKING_SEARCH_MIN) 
-    context.config("suburban_parking_search_min", constants.SUBURBAN_PARKING_SEARCH_MIN)
-
-    context.config("car_cost_model", constants.CAR_COST_MODEL)
-    context.config("pt_regional_radius_km", constants.PT_REGIONAL_RADIUS_KM)
     context.config("only_from_home_trips", False)
 
 def execute(context):
+
+    # Load the fixed costs and prepared survey inputs.
+
+    static = Parameters.from_static_context(context)
     df_routed = context.stage("dmc.data.prepare_routed_data")
     df_survey = context.stage("dmc.data.prepare_survey_data")    
     c         = context.stage("data.constants")
@@ -125,7 +118,7 @@ def execute(context):
     logger.warning("Thisis because this subscription is not considered by the subscriptions model, and thus are not considered in the simulation.")
     logger.warning("This should be modified here and and dmc.cost.pt if this subscription is considered in the future.")
     df["hasGleis7Subscription"] = False
-    df["pt_cost_CHF"] = pt_cost.get_cost(df, context, pt_regional_radius_km = context.config("pt_regional_radius_km"))
+    df["pt_cost_CHF"] = pt_cost.get_cost(df, context, pt_regional_radius_km = static["ptRegionalRadius_km"])
 
     # Set parking searching time
     df['parking_searching_duration_min'] = parking_penalty.get_parking_search_min(df, context)

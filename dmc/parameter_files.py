@@ -17,6 +17,7 @@ def configure(context):
     cost_path = context.config('dmc_cost_parameters_path')
     if bool(mode_path) != bool(cost_path):
         raise ValueError('Provide both dmc_mode_parameters_path and dmc_cost_parameters_path')
+    context.stage('dmc.static_parameters')
     if mode_path:
         return
     context.stage('calibration.dmc.default')
@@ -45,7 +46,15 @@ def execute(context):
     parameters = Parameters.from_yaml(*paths)
     if parameters.get('utilityModelVersion') != 2:
         raise ValueError('DMC parameter files must use the current baseline; re-estimate or provide current fitted artifacts')
-    return paths
+
+    # Overlay the resolved static settings in local copies for every source.
+
+    static = context.stage('dmc.static_parameters')
+    mode = Parameters.from_yaml(paths[0])
+    mode.update(static.mode_parameters)
+    destination = str(Path(context.path()) / 'mode_parameters.yml')
+    Parameters(_round_export_parameters(mode.to_dict())).to_yaml(destination)
+    return destination, static.cost_path
 
 
 def _apply_calibration(context, estimated_path, default_path):

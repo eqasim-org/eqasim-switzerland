@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
 
-from dmc.constants import constants
+from dmc.parameters import Parameters
 from dmc.parameters import NAMES_CONVERSION
 
 logger = logging.getLogger(__name__)
@@ -48,17 +48,17 @@ def create_vot_function(context, df, parameters, modes, free_parameters):
         weights[mode] = jnp.asarray(weight / weight.sum())
         features = {}
         for enabled, column, reference in (
-            (distance_interaction, "euclidean_distance_km", "reference_euclidean_distance_km"),
-            (income_interaction, "income", "reference_income_chf"),
+            (distance_interaction, "euclidean_distance_km", "referenceEuclideanDistance_km"),
+            (income_interaction, "income", "referenceIncome"),
         ):
             if enabled:
-                values = sample[column].to_numpy(float) / context.config(reference)
+                values = sample[column].to_numpy(float) / Parameters.from_static_context(context)[reference]
                 if not np.isfinite(values).all() or (values <= 0).any():
                     raise ValueError(f"VOT constraints require positive finite {column} for {mode}")
                 features[column] = jnp.asarray(values)
         cost_features[mode] = features
     free_index = {parameter.name: i for i, parameter in enumerate(free_parameters)}
-    scale = constants.TIME_SCALE_MIN
+    scale = Parameters.from_static_context(context)["timeScale_min"]
     car_time = jnp.asarray(car_time / scale)
     durations = jnp.asarray(durations)
 

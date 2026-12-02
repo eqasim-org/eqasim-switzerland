@@ -45,7 +45,6 @@ class Dataset:
     modes: list[str]
     coefficients: dict
     declarations: dict
-    export_references: dict
     audit: dict
 
 
@@ -70,7 +69,8 @@ def load(context):
     declarations = model_jax.define_parameters(
         ignore, context.config('use_exponents'), context.config('use_income_in_dmc'),
         income_reference=float(np.average(frame.income, weights=frame.person_weight)),
-        transfer_peak_km=context.config('dmc_transfer_peak_km'),
+        transfer_peak_km=context.stage('dmc.static_parameters').parameters['pt.transferPeak_km'],
+        passenger_long_distance_threshold_km=context.stage('dmc.static_parameters').parameters['cp.longDistanceThreshold_km'],
         distance_interaction=context.config('distance_cost_interaction'),
         income_interaction=context.config('income_cost_interaction'))
     values = result.get_beta_values()
@@ -119,8 +119,7 @@ def load(context):
         'trip_keys_sha256': hashlib.sha256(pd.util.hash_pandas_object(keys, index=False).to_numpy().tobytes()).hexdigest(),
     }
     return Dataset(frame, keys, weights, modes, {'estimated': estimated, 'exported': applied}, declarations,
-                   {'reference_income_chf': parameters['referenceIncome'],
-                    'reference_euclidean_distance_km': parameters['referenceEuclideanDistance_km']}, audit)
+                   audit)
 
 
 def fingerprint(path):
@@ -157,7 +156,8 @@ def cached_context(settings):
     training_key = dependency(model_key, 'dmc.data.training_data')
     diary_key = dependency(training_key, 'data.microcensus.trips')
     stages = {}; paths = {}
-    for name, key in [('dmc_model', model_key), ('dmc.data.training_data', training_key), ('data.microcensus.trips', diary_key)]:
+    for name, key in [('dmc_model', model_key), ('dmc.data.training_data', training_key), ('data.microcensus.trips', diary_key),
+                      ('dmc.static_parameters', dependency(model_key, 'dmc.static_parameters'))]:
         with (root / (key + '.p')).open('rb') as stream:
             stages[name] = pickle.load(stream)
         paths[name] = root / (key + '.cache')

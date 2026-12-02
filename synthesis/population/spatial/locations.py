@@ -4,11 +4,12 @@ from data.statent.density import impute_parallel as impute_statent
 from data.statpop.density import impute_parallel as impute_statpop
 from data.spatial.ovgk import impute_parallel as impute_ovgk
 from data.cross_border.destinations import make_entry_border_facility_id, make_exit_border_facility_id
-from dmc.constants import constants
+from dmc.parameters import Parameters
 from synthesis.prepared.schema import HOME_DESTINATION_ID
 
 
 def configure(context):
+    context.stage("dmc.static_parameters")
     context.stage("synthesis.population.spatial.home.locations")
     context.stage("synthesis.population.spatial.primary.locations")
     context.stage("synthesis.population.spatial.secondary.locations")
@@ -137,16 +138,16 @@ def execute(context):
     threads = max(1, min(context.config("threads"), 8)) # avoid too many threads for this step as it can cause memory issues
     
     df_locations_unique = impute_statent(context, df_locations_unique, x="x", y="y", chunk_size=10_000,
-                                radius=constants.EMPLOYEES_DENSITY_RADIUS, point_type="trip destination", 
+                                radius=Parameters.from_static_context(context)["employeesDensityRadius_m"], point_type="trip destination",
                                 measure="employees", output_column="employee_density", n_jobs = threads)
         
     df_locations_unique = impute_statent(context, df_locations_unique, x="x", y="y", chunk_size=10_000,
-                                radius=constants.EMPLOYEES_DENSITY_RADIUS, point_type="trip destination", 
+                                radius=Parameters.from_static_context(context)["employeesDensityRadius_m"], point_type="trip destination",
                                 measure="companies", output_column="companies_density", n_jobs = threads)
 
     df_locations_unique = impute_statpop(context, context.stage("data.statpop.density"), df_locations_unique, 
                                 x="x", y="y", chunk_size = 5000, n_jobs = threads,
-                                radius=constants.POPULATION_DENSITY_RADIUS, point_type="trip destination")
+                                radius=Parameters.from_static_context(context)["populationDensityRadius_m"], point_type="trip destination")
     
     df_locations_unique = df_locations_unique.rename(columns={"population_density":"population_density"}) 
     

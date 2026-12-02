@@ -69,7 +69,8 @@ from pathlib import Path
 
 
 @pytest.mark.parametrize('agencies', [['881'], []])
-def test_corrected_stage_reads_cleaned_gtfs_output_directory(tmp_path, monkeypatch, agencies):
+@pytest.mark.parametrize('use_shapes', [False,True])
+def test_corrected_stage_reads_cleaned_gtfs_output_directory(tmp_path, monkeypatch, agencies, use_shapes):
     from matsim.scenario.network import corrected
     cleaned = tmp_path / 'cleaned'
     (cleaned / 'output').mkdir(parents=True)
@@ -79,7 +80,8 @@ def test_corrected_stage_reads_cleaned_gtfs_output_directory(tmp_path, monkeypat
     mapped = {key: f'mapped_{key}' for key in ('network','schedule','vehicles','road_network','geometry')}
     class Context:
         def __init__(self):
-            self.values={'pt_route_agencies': agencies, 'data_path': str(tmp_path)}
+            self.values={'pt_route_agencies': agencies, 'pt_route_gtfs_shapes':use_shapes,
+                         'pt_line_routes_path':None, 'data_path': str(tmp_path)}
             self.dependencies=set()
         def config(self,key,default=None):
             return self.values.setdefault(key,default)
@@ -102,4 +104,4 @@ def test_corrected_stage_reads_cleaned_gtfs_output_directory(tmp_path, monkeypat
     result=corrected.execute(context)
     assert result['network']==mapped['network']
     assert result['geometry']==mapped['geometry']
-    assert ('data.gtfs.cleaned' in context.dependencies)==bool(agencies)
+    assert ('data.gtfs.cleaned' in context.dependencies)==(bool(agencies) or use_shapes)

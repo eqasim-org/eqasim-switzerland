@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from data.statent.density import impute
-from dmc.constants import constants
+from dmc.parameters import Parameters
 from .features import numeric
 
 
@@ -64,7 +64,7 @@ def add_company_densities(context, source, population, work_locations, const):
     if len(coordinates):
         unique, inverse = np.unique(coordinates, axis=0, return_inverse=True)
         points = pd.DataFrame(unique, columns=["x", "y"])
-        density = impute(context, points, radius=constants.EMPLOYEES_DENSITY_RADIUS,
+        density = impute(context, points, radius=Parameters.from_static_context(context)["employeesDensityRadius_m"],
                          measure="companies", point_type="V2 home/work anchor")
         queried = density.companies_density.to_numpy()[inverse]
     else:

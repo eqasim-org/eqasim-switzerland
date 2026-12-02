@@ -30,14 +30,12 @@ def expressions(p, *, distance_interaction=DISTANCE_COST_INTERACTION, income_int
         def config(self, name):
             return {'distance_cost_interaction': distance_interaction,
                     'income_cost_interaction': income_interaction,
-                    'use_income_in_dmc': income_interaction,
-                    'reference_euclidean_distance_km': p['referenceEuclideanDistance_km'],
-                    'reference_income_chf': p['referenceIncome']}[name]
+                    'use_income_in_dmc': income_interaction}[name]
 
     # History terms are evaluated on candidate sequences by the tour sampler.
     columns = Columns(passenger_history=pl.lit(0.), passenger_history_any=pl.lit(0.))
     utility = build(Context(), columns, coefficients, MODES, power=power,
-                    maximum=lambda a, b: pl.max_horizontal(a, b), exp=lambda x: x.exp())
+                    maximum=lambda a, b: pl.max_horizontal(a, b), exp=lambda x: x.exp(), static=p)
     result = []
     for mode in MODES:
         value = utility[mode]

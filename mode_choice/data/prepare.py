@@ -6,20 +6,18 @@ unique destinations, using the same density and PT-quality helpers as estimation
 import geopandas as gpd
 import polars as pl
 from data.utils import binary_code_series
-from dmc.constants import constants
 from mode_choice import defaults as D
 from dmc.parameters import Parameters
 from dmc.pt_quality import pt_quality_expression
 from mode_choice.routing.eqasim.server import ensure_server_started
 from mode_choice.routing.eqasim.client import RoutingServer
-from mode_choice.model.utilities import validate_for_population
 from scripts.monitoring import monitored
 
 def configure(context):
     context.stage("mode_choice.routing.eqasim.server")
     context.stage("mode_choice.defaults")
     for stage in ("mode_choice.data.trips", "mode_choice.tours.build", "synthesis.population.spatial.locations",
-                  "synthesis.population.models.subscriptions", "data.constants", "dmc.parameter_files",
+                  "synthesis.population.models.subscriptions", "data.constants", "dmc.static_parameters",
                   "data.spatial.municipalities", "data.spatial.municipality_types",
                   "data.spatial.cantons", "data.statent.density", "data.statpop.density", "data.spatial.ovgk"):
         context.stage(stage)
@@ -38,8 +36,7 @@ def execute(context):
 # The execute function, this was makes sure the server is stopped if an error happen at this stage
 def prepare_data(context):
     # load the parameters
-    p = Parameters.from_context(context)
-    validate_for_population(p)
+    p = Parameters.from_static_context(context)
 
     # load the trips and tours, and drop trips not eligible for mode choice
     trips = context.stage("mode_choice.data.trips")
@@ -69,7 +66,7 @@ def prepare_data(context):
 
     # enrich the trips with person attributes
     persons = prepare_persons(context.stage("synthesis.population.models.subscriptions"), context.stage("data.constants"), p,
-                              context.stage("data.spatial.cantons"))
+                              context.stage("data.spatial.cantons"), context.stage("dmc.static_parameters").ms_regions)
     trips = trips.join(persons, on="person_id", how="left", validate="m:1")
 
     # enrich the trips with spatial features of the destination
@@ -110,7 +107,7 @@ def origin_quality(context, trips):
                          'originPtQuality': encode_pt_quality(frame.ovgk).to_numpy()})
 
 
-def prepare_persons(persons, c, p, cantons):
+def prepare_persons(persons, c, p, cantons, ms_regions):
     # select the columns we need and cast them to the right type
     columns = ["person_id", "age", "sex", "income_class", "household_size", "N_children_under_12",
                "N_children_under_18", "number_of_cars_class", "driving_license", "car_availability",
@@ -129,7 +126,7 @@ def prepare_persons(persons, c, p, cantons):
     equivalent_size = 1 + D.OECD_ADDITIONAL_ADULT_WEIGHT * (adults - 1) + D.OECD_CHILD_WEIGHT * pl.col("N_children_under_12")
     df = df.with_columns(
         (pl.col("income_class").replace_strict(c.INCOME_CLASS_MAP, return_dtype=pl.Float64) / equivalent_size).alias("income"),
-        pl.col("canton_id").replace_strict(constants.MS_REGIONS["cluster"].to_dict()).alias("ms_region"),
+        pl.col("canton_id").replace_strict(ms_regions).alias("ms_region"),
         ((pl.col("car_availability") == 1) & (pl.col("number_of_cars_class") > 0)
          & pl.col("driving_license") & (pl.col("age") >= D.DRIVING_AGE)).alias("car_availability"),
         (pl.col("bike_availability") == 1).alias("bike_availability"),
@@ -155,10 +152,10 @@ def spatial_features(context, coordinates):
     df = coordinates.to_pandas()
     for measure in ("employees", "companies"):
         df = statent(context, df, x="destination_x", y="destination_y",
-                     radius=constants.EMPLOYEES_DENSITY_RADIUS, measure=measure,
+                     radius=Parameters.from_static_context(context)["employeesDensityRadius_m"], measure=measure,
                      output_column=f"destination_{'employee' if measure == 'employees' else measure}_density")
     df = statpop(context, context.stage("data.statpop.density"), df,
-                 x="destination_x", y="destination_y", radius=constants.POPULATION_DENSITY_RADIUS)
+                 x="destination_x", y="destination_y", radius=Parameters.from_static_context(context)["populationDensityRadius_m"])
     df = df.rename(columns={"population_density": "destination_population_density"})
     df = gpd.GeoDataFrame(df, geometry=gpd.points_from_xy(df.destination_x, df.destination_y), crs="EPSG:2056")
 

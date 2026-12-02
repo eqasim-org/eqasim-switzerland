@@ -1,7 +1,9 @@
 import numpy as np
+from dmc.parameters import Parameters
 
 
 def get_cost(df, context):
+    p = Parameters.from_static_context(context)
     ### REMARK: 
     # there is no cost between 8am and 7pm, this is considered when estimating parking_duration_wo_travelTime_min in dmc.data.prepare_survey_data
 
@@ -28,10 +30,10 @@ def get_cost(df, context):
     pay_parking_urban    = destination_urban & (~destination_home) & (parking_duration_min>60)
     pay_parking_suburban = destination_suburban & (~destination_home) & (parking_duration_min>60)
 
-    parking_cost[pay_parking_urban]    = (parking_duration_min[pay_parking_urban]/60.0 - 1.0) * context.config("parking_cost_per_hour_CHF_urban")
-    parking_cost[pay_parking_urbancore] = (parking_duration_min[pay_parking_urbancore]/60.0 - 1.0) * context.config("parking_cost_per_hour_CHF_urbancore")
-    parking_cost[pay_parking_suburban] = (parking_duration_min[pay_parking_suburban]/60.0 - 1.0) * context.config("parking_cost_per_hour_CHF_suburban")
-    parking_cost[destination_work] *= context.config("parking_price_reduction_for_work")
+    parking_cost[pay_parking_urban]    = (parking_duration_min[pay_parking_urban]/60.0 - 1.0) * p["urbanParkingCost_CHF_h"]
+    parking_cost[pay_parking_urbancore] = (parking_duration_min[pay_parking_urbancore]/60.0 - 1.0) * p["urbancoreParkingCost_CHF_h"]
+    parking_cost[pay_parking_suburban] = (parking_duration_min[pay_parking_suburban]/60.0 - 1.0) * p["suburbanParkingCost_CHF_h"]
+    parking_cost[destination_work] *= p["parkingPriceReductionForWork"]
 
     parking_cost = np.clip(parking_cost, 0, 40)
     

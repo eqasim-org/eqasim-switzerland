@@ -23,6 +23,7 @@ def configure(context):
     ):
         context.stage(stage)
     context.stage("data.statent.density")
+    context.stage("dmc.static_parameters")
     context.stage(
         "synthesis.population.spatial.primary.work.work_locations",
         alias="work_locations",

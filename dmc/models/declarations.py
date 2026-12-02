@@ -164,7 +164,7 @@ PARAMETERS = [
 
 
 def define_parameters(ignore_car_passenger, use_exponents, use_income, *,
-                      income_reference=5000., transfer_peak_km=7.,
+                      income_reference=5000., transfer_peak_km=7., passenger_long_distance_threshold_km=25.,
                       distance_interaction=True, income_interaction=True):
     if not math.isfinite(income_reference) or not math.isfinite(transfer_peak_km) or income_reference <= 0 or transfer_peak_km <= 0:
         raise ValueError('Income reference and transfer peak must be positive')
@@ -177,6 +177,8 @@ def define_parameters(ignore_car_passenger, use_exponents, use_income, *,
             p = replace(p, init_value=float(income_reference))
         elif p.name == 'transfer_peak_km':
             p = replace(p, init_value=float(transfer_peak_km))
+        elif p.name == 'passenger_long_distance_threshold_km':
+            p = replace(p, init_value=float(passenger_long_distance_threshold_km))
         elif not use_exponents and p.name.startswith('lambda_') and not p.name.startswith('lambda_cost_'):
             p = replace(p, init_value=1., fixed=True)
         elif not use_income and p.name.startswith(('income_linear_', 'income_curvature_')):

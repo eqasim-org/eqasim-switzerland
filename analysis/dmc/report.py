@@ -23,13 +23,6 @@ MODE_LABELS = {'car': 'Car driver', 'pt': 'Public transport', 'bike': 'Bicycle',
                'walk': 'Walking', 'car_passenger': 'Car passenger'}
 
 
-class VariantContext:
-    def __init__(self, parent, references):
-        self.parent, self.references = parent, references
-
-    def config(self, name, *args, **kwargs):
-        return self.references[name] if name in self.references else self.parent.config(name, *args, **kwargs)
-
 
 def generate(context, dataset, output):
     output = Path(output); output.mkdir(parents=True, exist_ok=True)
@@ -51,7 +44,7 @@ def generate(context, dataset, output):
     exported['survey_weight'] = weights
     exported['fit_weight'] = frame.person_weight.to_numpy()
     for variant, beta in dataset.coefficients.items():
-        current = VariantContext(context, dataset.export_references if variant == 'exported' else {})
+        current = context
         evaluate = replay.predictor(current, beta, modes)
         prediction = replay.predict(arrays, evaluate, beta, modes, rows)
         predictions[variant] = prediction

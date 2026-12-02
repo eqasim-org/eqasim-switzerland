@@ -9,8 +9,9 @@ alternatives with the routing-dependent terms of the current DMC PT utility:
 
 Coefficients and exponents come from `calibration.dmc.default`, loaded through
 the canonical `dmc.parameters.Parameters` class. Departure selection does not
-depend on `dmc.parameter_files`, DMC estimation or explicitly supplied mode-choice
-parameter paths. Updating the bundled calibration refreshes departure scoring
+depend on `dmc.parameter_files`, DMC estimation or supplied fitted parameters.
+The default calibration includes its own fixed settings. Updating the bundled
+calibration refreshes departure scoring
 while completed PT routes remain reusable.
 
 These terms are evaluated by `dmc.models.utility.pt_routing_utility`, also used

@@ -1,10 +1,12 @@
 import numpy as np
+from dmc.parameters import Parameters
 
 
 def get_parking_search_min(df, context):
-    urbancore_search_min = context.config("urbancore_parking_search_min")
-    urban_search_min = context.config("urban_parking_search_min")
-    suburban_search_min = context.config("suburban_parking_search_min")
+    p = Parameters.from_static_context(context)
+    urbancore_search_min = p["parking.urbancoreParkingSearchDuration_min"]
+    urban_search_min = p["parking.urbanParkingSearchDuration_min"]
+    suburban_search_min = p["parking.suburbanParkingSearchDuration_min"]
     
     parking_searching_duration_min = np.zeros_like(df["destination_municipality"], dtype=float)
 

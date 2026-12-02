@@ -3,7 +3,6 @@ from mode_choice.routing.eqasim.router import configure_mode, car_backend, route
 from mode_choice.routing.options import input_path
 from mode_choice.costs.car import calculate_driving_costs
 from dmc.parameters import Parameters
-from mode_choice.defaults import RUN_DEFAULTS
 from mode_choice.routing.results import complete_routes
 from scripts.monitoring import monitored
 
@@ -12,8 +11,7 @@ def configure(context):
     configure_mode(context, "car")
     if car_backend(context) == "pandana":
         context.stage("matsim.scenario.network.pt")
-        context.stage("dmc.parameter_files")
-        context.config("car_cost_model", RUN_DEFAULTS["car_cost_model"])
+        context.stage("dmc.static_parameters")
 
 
 @monitored
@@ -37,7 +35,7 @@ def execute(context):
 
     # Compute costs locally with DMC, keeping the same artifact contract as Java.
 
-    routes = calculate_driving_costs(routes, Parameters.from_context(context), context.config("car_cost_model"))
+    routes = calculate_driving_costs(routes, Parameters.from_static_context(context), context.stage("dmc.static_parameters").car_cost_model)
     return save_costs(context, routes, "car")
 
 

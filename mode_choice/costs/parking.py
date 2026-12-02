@@ -10,7 +10,7 @@ def configure(context):
     context.stage("mode_choice.data.prepare")
     context.stage("mode_choice.routing_variables.car")
     context.stage("mode_choice.defaults")
-    context.stage("dmc.parameter_files")
+    context.stage("dmc.static_parameters")
 
 
 @monitored
@@ -21,7 +21,7 @@ def execute(context):
             pl.lit(None, dtype=pl.Float64).alias("parking_cost_CHF"),
             pl.lit(None, dtype=pl.Float64).alias("parking_searching_duration_min"))
     trips = join_variables(trips, context.stage("mode_choice.routing_variables.car"))
-    return calculate(trips.sort("person_id", "trip_index"), Parameters.from_context(context))
+    return calculate(trips.sort("person_id", "trip_index"), Parameters.from_static_context(context))
 
 
 def calculate(trips, p):

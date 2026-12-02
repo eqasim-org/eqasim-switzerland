@@ -3,12 +3,10 @@ import numpy as np
 import pandas as pd
 import logging
 from analysis.mode_shares.utils import ModeShareAnalyzer
-from dmc.constants import constants
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("dmc.data.training_data")
 
-MS_REGIONS = constants.MS_REGIONS
 
 def merge_same_trips(context, df):
     df_trips = context.stage("data.microcensus.trips")[0][["person_id","trip_id","departure_time","arrival_time","mode"]]
@@ -82,7 +80,7 @@ def adjust_weights(context, df):
     ModeShareAnalyzer.set_age_bins([0, 18, 30, 45, 65, 100])
     analyzer = ModeShareAnalyzer(context)
     df_target = analyzer.trips.copy()
-    df_target["ms_region"] = df_target["canton_id"].map(lambda x: MS_REGIONS.loc[x,"cluster"])
+    df_target["ms_region"] = df_target["canton_id"].map(context.stage("dmc.static_parameters").ms_regions)
 
     # --- apply same behavioral filters as training data
     remove = ((df_target.euclidean_distance_km < 0.01) | (df_target.euclidean_distance_km > 100))

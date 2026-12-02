@@ -5,7 +5,7 @@ from numbers import Real
 import shutil
 
 from matsim.runtime.java import get_memories
-from mode_choice.defaults import ROUTING_DEFAULTS, SERVER_DEFAULTS, ROUTER_SERVER_CLASS, RUN_DEFAULTS
+from mode_choice.defaults import ROUTING_DEFAULTS, SERVER_DEFAULTS, ROUTER_SERVER_CLASS
 from mode_choice.routing.eqasim.client import RoutingServer
 from mode_choice.routing.options import input_path
 from mode_choice.routing import options
@@ -16,13 +16,13 @@ from scripts.monitoring import monitored
 def configure(context):
     options.configure(context)
     context.stage("mode_choice.defaults")
+    context.stage("dmc.static_parameters")
     context.stage("matsim.runtime.eqasim")
     context.stage("matsim.runtime.java")
     context.stage("matsim.scenario.network.pt")
     context.stage("mode_choice.routing.eqasim.config")
     context.stage("calibration.car_routing_vot.optimal_value")
     context.config("threads", volatile=True)
-    context.config("car_cost_model", RUN_DEFAULTS["car_cost_model"])
     for name, default in {**ROUTING_DEFAULTS, **SERVER_DEFAULTS}.items():
         context.config(name, default)
     context.config("random_seed")
@@ -76,7 +76,7 @@ def execute(context):
     # This coefficient is distinct from tolls-value-of-time/tolls-sigma, which
     # remain inherited from the supplied MATSim config.
 
-    cost_model = context.config("car_cost_model").lower()
+    cost_model = context.stage("dmc.static_parameters").car_cost_model.lower()
     if cost_model not in ("simple", "weiss"):
         raise ValueError(f"Unknown car_cost_model: {cost_model}")
 
