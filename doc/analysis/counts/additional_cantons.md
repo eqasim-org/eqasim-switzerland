@@ -93,7 +93,7 @@ Maps reuse the metric filters, GEH curve and optional detailed vehicle statistic
 The stage cache also includes `matching_audit.csv`, `matched_links.csv` and the
 standard regional result pickle. No network PNGs are generated.
 
-## Validation snapshot, 30 November 2026
+## Validation snapshot, updated 2 December 2026
 
 On the cached prepared network associated with `config_dib_10.yml`:
 
@@ -101,8 +101,8 @@ On the cached prepared network associated with `config_dib_10.yml`:
 | --- | ---: | ---: | ---: |
 | Ticino | 69 | 63 | 6 |
 | Thurgau | 100 | 100 | 0 |
-| St. Gallen (city + canton) | 108 | 108 | 0 |
-| City of Fribourg | 10 | 10 | 0 |
+| St. Gallen (city + canton) | 94 | 94 | 0 |
+| City of Fribourg | 8 | 8 | 0 |
 
 Ticino additionally excluded 23 known ASTRA stations. Counts are per station,
 with two directed links per matched station. These are matching totals before
@@ -113,12 +113,14 @@ and existing authority deliveries were not changed.
 
 The existing city parquet delivery already contains daily directional counts and
 `DWV` flags. The old pipeline ignored these flags and skipped St. Gallen in
-weekday comparisons and targets. The corrected stage pairs the two directions
-on each complete date before averaging. Each direction must contain all 24
-hourly values; duplicate, incomplete or invalid days are excluded. Weekday means
+weekday comparisons and targets. The stage now uses diagram-verified
+`CITY_CHANNEL_GROUPS`: every tuple represents one direction of a single road
+cross-section. All active lane channels in the two groups are summed on each
+complete date before averaging. Every active channel must contain all 24 hourly
+values; duplicate, incomplete or invalid days are excluded. Weekday means
 require the publisher's DWV flag, Monday–Friday, excluding statutory St. Gallen
 holidays, with at least 120 complete weekdays across six months. The 2024 city
-delivery yields 32 stations.
+delivery now yields 18 verified stations after the direction review below.
 
 The [cantonal traffic-count reports](https://www.sg.ch/bauen/tiefbau/verkehrszahlen.html)
 provide published DTV and DWV cross-section totals and LV95 coordinates. The new
@@ -135,7 +137,7 @@ uv run --with pypdf -m scripts.download_saint_gallen_counts --counts-directory /
 `Saint-gallen/cantonal_counts_2025.csv` is the offline transcription; original
 PDFs and provenance are retained in `cantonal_reports_2025/`. City observations
 within 10 metres of a cantonal station are removed, preferring the published
-cantonal value. There were no such overlaps in this snapshot: 32 + 76 = 108
+cantonal value. There were no such overlaps in this snapshot: 18 + 76 = 94
 stations, all matched within 15 metres. Existing city parquet files are unchanged.
 
 ## Fribourg: city hourly counters
@@ -144,7 +146,7 @@ The [City of Fribourg mobility observatory](https://www.ville-fribourg.ch/observ
 links to the public [counting portal](https://comptages-villefr.ch/map). Its hourly
 observations provide a usable weekday source independently of the cantonal camera
 feed. The snapshot includes 15 permanent ACET motor-vehicle counters, of which
-10 meet the coverage requirements in 2025. Temporary counters, bicycle counters
+8 meet the coverage and direction-definition requirements in 2025. Temporary counters, bicycle counters
 and sensors with unverified vehicle-class mappings are not admitted.
 
 ```bash
@@ -157,7 +159,7 @@ total category and pairs directions A/B on complete local dates. Every direction
 must have 24 unique hourly observations. Missing or duplicate intervals invalidate
 the day; missing observations are never replaced with zero. Weekday means exclude
 weekends and Catholic public/customary holiday closures in Fribourg. At least 120
-complete paired-direction weekdays across six months are required. All 10
+complete paired-direction weekdays across six months are required. All 8
 qualified stations match the network within 30 metres.
 
 The separate cantonal SMo camera feed was also inspected. Under these complete
@@ -173,3 +175,35 @@ and intranet distribution. A current public export with dated weekday values
 and suitable counting locations has not been verified. Public all-days and
 peak-hour layers are not substituted for weekday observations. Neuchâtel has
 therefore not been added to the weekday target from this source.
+
+## Direction-definition corrections, 2 December 2026
+
+St. Gallen city channel numbers 1/2 are not universally opposing directions.
+The city's official diagram URLs are retained in the delivered location parquet,
+and descriptions are published in
+[the city's repository](https://github.com/CityofStGallen/Motorisierter-Individualverkehr-MIV).
+The registry in `cantons/saint_gallen.py` contains reviewed single-road
+cross-sections. Stations 10903 (Singenberg), 10904 (Heiligkreuz) and 10931
+(St. Jakob-Strasse) are corrected by including all active lane channels across
+both diagram-defined directions. Their active 2024 channels are 1/2/3, 1/2/4,
+and 1/2/3 respectively. Diagram channel 4 at 10903 is inactive in this delivery;
+if it becomes active, its complete observations are required as well.
+
+The remaining unreviewed junction/multi-approach stations are excluded, rather
+than summing unrelated roads or choosing channels 1/2 arbitrarily. Any active
+channel outside a reviewed station's channel groups also excludes that station
+until reviewed. Fourteen of the previously retained 32 city stations are removed;
+18 remain, including the three corrected multilane totals. There is no assumption
+that a sum of all junction approaches is comparable to two opposite network links.
+`city_channel_audit.csv` in the producer cache records inclusion and rejection.
+The 76 published cantonal DWV stations are unchanged.
+
+Fribourg requires two distinct, usable direction descriptions and positive
+observations for both A/B on complete paired dates. Labels such as `x`, `-`,
+missing labels or `2 sens` do not define two single-direction channels. This
+removes 33240099 (Bonnesfontaines: unused B channel) and 41287481 (Louis-Braille:
+both channels described as bidirectional) from the original ten retained stations.
+The producer writes `excluded_direction_stations.csv` with reasons.
+
+Filtering occurs in the canton producers, so comparisons and calibration targets
+receive the same corrected dataset. Raw shared source deliveries remain intact.

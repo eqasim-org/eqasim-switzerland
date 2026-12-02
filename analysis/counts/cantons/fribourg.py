@@ -2,6 +2,7 @@
 import gzip
 import json
 import logging
+import re
 from pathlib import Path
 
 from dateutil.easter import easter
@@ -25,19 +26,26 @@ def execute(context):
     # Use complete paired-direction observations from the downloaded city delivery.
 
     year = context.config("analysis.counts.fribourg_year")
-    counts = prepare_counts(Path(context.config("counts_path")) / "Fribourg", year)
+    counts = prepare_counts(Path(context.config("counts_path")) / "Fribourg", year,
+                            audit_path=Path(context.path()) / "excluded_direction_stations.csv")
 
     # Export weekday means without imputation or federal duplicate observations.
 
     return export_counts(context, counts)
 
 
-def prepare_counts(root, year, *, minimum_days=120, minimum_months=6):
+def prepare_counts(root, year, *, minimum_days=120, minimum_months=6, audit_path=None):
     root = Path(root)
     stations = json.loads((root / "stations.json").read_text())
-    rows = []
+    rows, excluded = [], []
     for station in stations:
         if station.get("station_type") != "permanent" or station.get("counter_type") != "acet":
+            continue
+        labels = [str(station.get(key) or "").strip().casefold() for key in ("direction_a", "direction_b")]
+        if (any(label in {"", "x", "-", "none", "nan"} or re.search(r"\b(?:2|deux)\s*sens\b", label)
+                for label in labels) or labels[0] == labels[1]):
+            excluded.append(dict(station_id=station["id"], name=station["name"],
+                                 reason="Metadata do not describe two distinct single-direction channels"))
             continue
         path = root / f"observations_{year}" / f"{station['id']}.json.gz"
         with gzip.open(path, "rt") as stream:
@@ -58,6 +66,10 @@ def prepare_counts(root, year, *, minimum_days=120, minimum_months=6):
                        | data.duplicated(["time", "direction"], keep=False))
         daily = data.groupby(["date", "direction"]).agg(total=("value", "sum"), hours=("time", "size"), bad=("bad", "any"))
         daily = daily.loc[daily.hours.eq(24) & ~daily.bad].total.unstack("direction").reindex(columns=["A", "B"]).dropna()
+        if daily.empty or not daily[["A", "B"]].sum().gt(0).all():
+            excluded.append(dict(station_id=station["id"], name=station["name"],
+                                 reason="No positive observations in both directions on complete paired days"))
+            continue
         daily = daily.sum(axis=1).rename("total").reset_index()
         daily = daily.loc[daily.total.gt(0)]
         workdays = daily.loc[daily.date.dt.dayofweek.lt(5) & ~daily.date.isin(public_holidays(year))]
@@ -72,6 +84,9 @@ def prepare_counts(root, year, *, minimum_days=120, minimum_months=6):
     columns = ["station_id", "name", "year", "flow", "flow_w", "valid_weekdays", "months", "valid_days",
                "first_date", "last_date", "latitude", "longitude"]
     result = pd.DataFrame(rows, columns=columns)
+    if audit_path is not None:
+        pd.DataFrame(excluded, columns=["station_id", "name", "reason"]).to_csv(audit_path, index=False)
+    logger.info("Fribourg: excluded %d counters with unverified or unusable direction definitions.", len(excluded))
     logger.info("Fribourg city: %d qualified weekday counters of %d permanent ACET sites.", len(result), len(stations))
     return gpd.GeoDataFrame(result, geometry=gpd.points_from_xy(result.longitude, result.latitude), crs=4326).to_crs(2056)
 

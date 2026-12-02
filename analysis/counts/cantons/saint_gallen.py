@@ -13,6 +13,18 @@ import contextily as ctx
 logger = logging.getLogger("synpp")
 MATCH_RADIUS_M = 15
 
+# Verified against the city's official station diagrams. Each tuple is one
+# direction of ONE road cross-section, not the total of a junction's approaches.
+CITY_CHANNEL_GROUPS = {
+    **{station: ((1,), (2,)) for station in (
+        "10905", "10907", "10908", "10920", "10929", "10930", "10934", "10936",
+        "10937", "10942", "10944", "10999", "11050", "11077", "11148", "11252", "11253",
+    )},
+    "10903": ((1, 2), (3, 4)),  # Singenberg: channel 4 is inactive in the 2024 delivery.
+    "10904": ((1, 2), (4,)),    # Heiligkreuz: two inbound lanes, one outbound lane.
+    "10931": ((1, 2), (3,)),    # St. Jakob-Strasse: two lanes opposed to one lane.
+}
+
 
 def configure(context):
     context.config("data_path")
@@ -28,7 +40,7 @@ def execute(context):
 
     root = Path(context.config("counts_path")) / "Saint-gallen"
     year = context.config("analysis.counts.saint_gallen_year")
-    city = prepare_city_counts(root, year)
+    city = prepare_city_counts(root, year, audit_path=Path(context.path()) / "city_channel_audit.csv")
     canton = prepare_cantonal_counts(root, context.config("analysis.counts.saint_gallen_canton_year"))
     counts = combine_counts(city, canton)
 
@@ -47,24 +59,45 @@ def execute(context):
     return str(output)
 
 
-def prepare_city_counts(root, year, *, minimum_days=120, minimum_months=6):
+def prepare_city_counts(root, year, *, minimum_days=120, minimum_months=6, audit_path=None):
     root = Path(root)
     data = pd.read_parquet(root / "verkehrszahlung-miv-stadt-stgallen.parquet")
     data["datum"] = pd.to_datetime(data.datum)
     data["ri"] = pd.to_numeric(data.ri, errors="coerce")
-    data = data.loc[data.datum.dt.year.eq(year) & data.ri.isin([1, 2])].copy()
+    data = data.loc[data.datum.dt.year.eq(year)].copy()
     data["ort_id"] = data.ort_id.astype(str)
-    # A daily observation is usable only when both directions have all 24 hours.
+
+    # Use only diagram-verified cross-sections, with both directions represented.
+
+    positive = data.loc[data.tagestotal.gt(0)]
+    active = positive.groupby("ort_id").ri.agg(lambda values: set(values.dropna().astype(int)))
+    expected = {}
+    audit = []
+    for station, channels in active.items():
+        directions = CITY_CHANNEL_GROUPS.get(station)
+        allowed = set().union(*map(set, directions)) if directions else set()
+        eligible = (directions is not None and channels.issubset(allowed)
+                    and all(channels.intersection(direction) for direction in directions))
+        if eligible:
+            expected[station] = channels
+        audit.append(dict(station_id=station, active_channels=",".join(map(str, sorted(channels))),
+                          included=eligible,
+                          reason="Verified cross-section" if eligible else
+                          "Unreviewed/junction channels or channel layout differs from official diagram"))
+    data = data.loc[data.ort_id.isin(expected)].copy()
+    data = data.loc[[row.ri in expected[row.ort_id] for row in data.itertuples()]]
+
+    # Sum only dates with a complete record for EVERY active lane channel.
+
     hours = data[[str(hour) for hour in range(1, 25)]]
     valid = (np.isfinite(hours).all(axis=1) & hours.ge(0).all(axis=1)
              & np.isfinite(data.tagestotal) & data.tagestotal.ge(0))
     duplicate = data.duplicated(["ort_id", "datum", "ri"], keep=False)
     data = data.loc[valid & ~duplicate].copy()
     data["weekday"] = data.kennzahl.str.contains(r"\bDWV\b", na=False)
-    directions = data.pivot(index=["ort_id", "datum"], columns="ri", values="tagestotal").reindex(columns=[1, 2]).dropna()
-    daily = directions.sum(axis=1).rename("total").reset_index()
-    flags = data.pivot(index=["ort_id", "datum"], columns="ri", values="weekday").reindex(columns=[1, 2]).fillna(False).all(axis=1)
-    daily["weekday"] = pd.MultiIndex.from_frame(daily[["ort_id", "datum"]]).map(flags)
+    daily = data.groupby(["ort_id", "datum"], as_index=False).agg(
+        total=("tagestotal", "sum"), channels=("ri", "nunique"), weekday=("weekday", "all"))
+    daily = daily.loc[daily.channels.eq(daily.ort_id.map({station: len(channels) for station, channels in expected.items()}))]
     daily = daily.loc[daily.total.gt(0)].copy()
     workdays = daily.loc[daily.weekday & daily.datum.dt.dayofweek.lt(5)
                          & ~daily.datum.isin(public_holidays(year))].copy()
@@ -79,6 +112,13 @@ def prepare_city_counts(root, year, *, minimum_days=120, minimum_months=6):
     summary = summary.dropna(subset=["lv95_ost", "lv95_nord"])
     summary["year"] = year
     summary = summary.rename(columns={"ort_id": "objectid", "bezeichnung": "name"})
+    summary["channel_ids"] = summary.objectid.map(lambda station: ",".join(map(str, sorted(expected[station]))))
+    retained = set(summary.objectid)
+    for entry in audit:
+        if entry["included"] and entry["station_id"] not in retained:
+            entry.update(included=False, reason="Insufficient complete weekday coverage or missing location")
+    if audit_path is not None:
+        pd.DataFrame(audit).to_csv(audit_path, index=False)
     logger.info("St. Gallen city: %d stations have paired-direction weekday coverage in %d.", len(summary), year)
     return gpd.GeoDataFrame(summary, geometry=gpd.points_from_xy(summary.lv95_ost, summary.lv95_nord), crs=2056)
 
