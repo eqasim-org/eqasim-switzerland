@@ -1,3 +1,6 @@
+from hashlib import sha256
+from pathlib import Path
+
 from .departure_time_utils import (load_trips, get_variation_window_min, prepare_trips_for_router, run_pt_router,
                                    compute_utilities, find_best_departure_times, 
                                    filter_trips, get_mz_departures)
@@ -10,7 +13,7 @@ def configure(context):
     context.stage("matsim.runtime.eqasim")
     context.stage("matsim.runtime.java")
     context.stage("matsim.config.pt")
-    context.stage("dmc.parameter_files")
+    context.stage("calibration.dmc.default")
 
     context.config("threads", volatile=True)
     context.config("java_memory", "50G", volatile=True)
@@ -18,24 +21,30 @@ def configure(context):
 
 
 def execute(context):
-    # load all the trips from the pipeline
+
+    # Load the trips and preserve their original departure times.
+
     df_trips = load_trips(context)
     original_departures = df_trips[["person_id", "trip_index", "departure_time"]].copy()
-    # get the variation window for each trip (if 0, don't route, keep current departure time)
+
+    # Prepare the departure alternatives for trips eligible for correction.
+
     df_trips["variation_window_min"] = get_variation_window_min(context, df_trips)
-    # for those trips that will be routed, we try to use mz departure time instead
     df_trips["departure_time"] = get_mz_departures(context, df_trips)
-    # filter the trips
     df_trips = filter_trips(context, df_trips)
-    # prepare the trips for the router
     router_trips = prepare_trips_for_router(context, df_trips)
+
     # Reuse completed PT routing from working_directory/departure_time_routing.
-    # Utilities remain separate so DMC changes do not repeat routing.
+    # Utilities remain separate so calibration changes do not repeat routing.
+
     routed_trips = run_pt_router(context, router_trips)
-    # compute utilities
+
+    # Score alternatives with the bundled defaults and choose departures.
+
     routed_trips["utility"] = compute_utilities(context, routed_trips)
-    # find best departure times
     best_departure_times = find_best_departure_times(context, routed_trips, original_departures)
+
+    # Return departures keyed by person and trip.
 
     return best_departure_times[["person_id", "trip_index", "best_departure_time"]]
   
@@ -47,3 +56,8 @@ def get_best_departue_time(context, df_trips):
     best_departures = context.stage("synthesis.population.departure_times.trips_departures")[["person_id","trip_index","best_departure_time"]]
     df = df.merge(best_departures, on=["person_id","trip_index"], how="left")
     return df["best_departure_time"].values
+
+
+def validate(context):
+    """Refresh scoring when utility helpers change; keep PT routing reusable."""
+    return sha256(Path(__file__).with_name("departure_time_utils.py").read_bytes()).hexdigest()

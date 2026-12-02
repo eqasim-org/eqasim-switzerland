@@ -7,6 +7,12 @@ alternatives with the routing-dependent terms of the current DMC PT utility:
 - Linear transfer waiting/walking time, plus initial waiting time for departure selection.
 - The current nonlinear transfer-count penalty, including its Euclidean-distance modulation.
 
+Coefficients and exponents come from `calibration.dmc.default`, loaded through
+the canonical `dmc.parameters.Parameters` class. Departure selection does not
+depend on `dmc.parameter_files`, DMC estimation or explicitly supplied mode-choice
+parameter paths. Updating the bundled calibration refreshes departure scoring
+while completed PT routes remain reusable.
+
 These terms are evaluated by `dmc.models.utility.pt_routing_utility`, also used
 by the full mode-choice model. ASCs, person attributes, origin/destination
 quality and other fixed location terms are omitted from departure selection.

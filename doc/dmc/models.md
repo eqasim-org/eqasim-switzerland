@@ -100,10 +100,28 @@ retain the original estimate. The short-distance curve vanishes at 5 km.
 There are no categorical long-distance or very-long-distance dummies.
 There is no compatibility export branch or implicit coefficient default.
 
-Fitted ASCs are preserved. `dmc.parameter_files` returns the estimator's exports
-or explicitly supplied current fitted artifacts, without substituting old
-calibrated ASCs or selecting old default parameter files. With
-`estimate_dmc: false`, both fitted paths must be supplied. Older parameter files
+`dmc.parameter_files` selects production parameters as follows:
+
+- Explicit `dmc_mode_parameters_path` and `dmc_cost_parameters_path` take
+  precedence and are used unchanged. Both paths must be supplied together.
+- With no explicit paths and `estimate_dmc: false`, `calibration.dmc.default`
+  provides the bundled mode and cost parameters.
+- With no explicit paths and `estimate_dmc: true`, the selected JAX or Biogeme
+  estimator runs. Its mode parameters receive the bundled `swissCanton` maps
+  for all five modes and the bundled `alpha_u` values for car, car passenger,
+  bike and walk. The fitted PT ASC and all other fitted coefficients and cost
+  parameters are retained. The adjusted mode file is written in the consuming
+  stage's cache; upstream estimation files remain unchanged. The passenger
+  long-distance coefficient is already adjusted by the estimator's writer and
+  is not multiplied again here.
+
+The bundled snapshots are `calibration/dmc/default_params.yml` and
+`calibration/dmc/default_cost_params.yml`. They originate from the standard RDA
+simulation's `output_mode_parameters.yml` and accompanying `cost_parameters.yml`
+of 2026-11-30. Numeric values, including canton maps, are rounded to four decimal
+places. Changes to either snapshot invalidate the default stage's cache.
+
+All branches require the current utility model version. Older parameter files
 are rejected by the production entry points rather than interpreted through
 another utility specification.
 

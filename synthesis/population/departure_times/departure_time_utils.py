@@ -143,8 +143,8 @@ def run_pt_router(context, df):
     return result
 
 def compute_utilities(context, df):
-    # get and parse the params file
-    parameters = Parameters.from_context(context)
+    # Departure selection uses the bundled calibration independently of estimation.
+    parameters = Parameters.from_yaml(*context.stage("calibration.dmc.default"))
 
     # Evaluate only routing-dependent terms of the current PT model. Initial
     # waiting still matters for departure selection and uses the linear wait cost.
