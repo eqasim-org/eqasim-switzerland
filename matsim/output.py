@@ -1,7 +1,7 @@
 import os
 import shutil
 import glob
-from matsim.config.tools import change_params, get_regions_path, resolve_output_file, scenario_input_parameters
+from matsim.config.tools import change_params, get_regions_path, resolve_output_file, scenario_input_parameters, regional_alpha_calibration_parameters
 
 def configure(context):
     context.stage("matsim.simulation.run")    
@@ -19,6 +19,10 @@ def configure(context):
     context.config("calibrate_betas_in_matsim", default=False)
     context.config("simulation_directory", 'simulation_output')
     context.config("extent_prefix", default="")
+    context.config("extent_path", default="")
+    if context.config("extent_path") and context.config("extent_prefix"):
+        context.stage("data.spatial.cantons")
+    context.config("include_external_population", True)
 
 
 
@@ -145,13 +149,13 @@ def execute(context):
         assert os.path.exists(output_config_file), "Output config file does not exist: %s" % output_config_file
         if os.path.exists(config_file): os.remove(config_file)
         shutil.copyfile(output_config_file, config_file)
-        # make sure all calibrations are deactivated
+        # Preserve input canton shares while keeping network parameters fixed.
         change_params(config_path = config_file, 
                       output_path = config_file,
                       params = [*scenario_input_parameters(target_regional_model_path, context.config("extent_prefix")).items(),
                             ("eqasim:calibration.activate", "false"),
                             ("eqasim:calibration.runCalibration","false"),
-                            ("eqasim:alphaCalibration.activate","false"),
+                            *regional_alpha_calibration_parameters(context).items(),
                             ("eqasim:networkParameters.activate","true"),  # this will not calibrate, but just activate the module to use penalties and speed factors
                             ("eqasim:networkParameters.calibrate",""),
                             ("eqasim:networkParameters.objective","penalty,freespeed"),

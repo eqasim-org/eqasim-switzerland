@@ -19,6 +19,8 @@ def configure(context):
         return
     
     context.stage("matsim.cutter.runCutter")
+    context.stage("data.spatial.cantons")
+    context.config("include_external_population", True)
     if not context.config("cutter.scenario_path"):
         context.stage("matsim.simulation.prepare")
         context.stage("matsim.simulation.run")
@@ -147,7 +149,7 @@ def execute(context):
                         ("eqasim:networkParameters.activate","true"),  # this will not calibrate, but just activate the module to use penalties and speed factors
                         ("eqasim:networkParameters.objective", config_tools.get_network_calibration_objectives(context)),
                         ("eqasim:networkParameters.calibrate", config_tools.get_network_calibration_calibrate(context, ignore=("penalty","freespeed"))), # we do not calibrate penalty and freespeed here
-                        ("eqasim:alphaCalibration.filePath","cantonal_target_mode_shares.csv"),
+                        *config_tools.regional_alpha_calibration_parameters(context).items(),
                         ("eqasim.modeParametersPath",dmc_params),
                         ("eqasim.costParametersPath","cost_parameters.yml"),
                         ("eqasim:networkParameters.countsFile",regional_counts_file),

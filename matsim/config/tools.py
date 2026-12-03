@@ -511,6 +511,20 @@ def delay_parameters(context):
     return params
 
 
+def regional_alpha_calibration_parameters(context):
+    """Preserve the cut input plans' home-canton shares during regional runs."""
+    from matsim.cutter.cantons import regional_calibration_cantons
+
+    cantons = regional_calibration_cantons(context)
+    return {
+        "eqasim:alphaCalibration.activate": True,
+        "eqasim:alphaCalibration.level": "keep_canton:" + ";".join(cantons),
+        "eqasim:alphaCalibration.calibratedModes": "car,pt,walk,bike,car_passenger",
+        "eqasim:alphaCalibration.beta": 0.2,
+        "eqasim:alphaCalibration.filePath": "",
+    }
+
+
 def get_network_cal_config_as_bool(context):
     calibrate_network = parse_boolean(
             context.config("network_calibration.activate"), "network_calibration.activate")

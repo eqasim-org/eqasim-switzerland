@@ -33,6 +33,7 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 
 - [MOBIS walking-speed and terrain-slope calibration](calibration/walking_speed.md)
 - [Shared network parameter regions](calibration/network_regions.md)
+- [Preserve regional input canton mode shares](calibration/regional_mode_shares.md)
 
 - [Simulation-region OSM businesses and weekday opening hours](data/osm/businesses.md)
 - [Municipality opening-hours regions and donor masks](data/osm/opening_hours_regions.md)
