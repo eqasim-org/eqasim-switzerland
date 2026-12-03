@@ -82,6 +82,12 @@ def execute(context):
     path_to_results =  "%s/simulation_output" % context.path("matsim.simulation.run")
     new_path_to_results = "%s/%s" % (target_path, context.config("simulation_directory"))
     shutil.copytree(path_to_results, new_path_to_results)
+
+    # Export calibrated region values rather than replaying the initial defaults.
+    for kind, stem in (("penalty", "penalties"), ("freespeed", "freespeed")):
+        final = os.path.join(path_to_results, f"final_{kind}_regions.gpkg")
+        if os.path.isfile(final):
+            shutil.copyfile(final, os.path.join(target_path, "network_calibration_files", f"{stem}_regions.gpkg"))
     
     # if calibration is activated, copy the calibrated parameters
     dmc_params = "dmc_parameters.yml"
@@ -104,12 +110,12 @@ def execute(context):
                             ("eqasim:alphaCalibration.filePath","%scantonal_mode_shares.csv" % context.config("output_prefix")),
                             ("eqasim.modeParametersPath",dmc_params),
                             ("eqasim.costParametersPath","cost_parameters.yml"),
-                            ("eqasim:networkCalibration.countsFile", "network_calibration_files/target_counts.csv"
+                            ("eqasim:networkParameters.countsFile", "network_calibration_files/target_counts.csv"
                              if os.path.isfile(os.path.join(target_path, "network_calibration_files/target_counts.csv")) else ""),
-                            ("eqasim:networkCalibration.freespeedCalibration.observedTripsFile", "network_calibration_files/target_travel_times.csv"
+                            ("eqasim:networkParameters.freespeedCalibration.observedTripsFile", "network_calibration_files/target_travel_times.csv"
                              if os.path.isfile(os.path.join(target_path, "network_calibration_files/target_travel_times.csv")) else ""),
-                            ("eqasim:networkCalibration.costCalibration.specialRegionPath",get_regions_path(target_path, kind="penalty")),
-                            ("eqasim:networkCalibration.freespeedCalibration.specialRegionPath",get_regions_path(target_path, kind="freespeed")),
+                            ("eqasim:networkParameters.costCalibration.regionsFile",get_regions_path(target_path, kind="penalty")),
+                            ("eqasim:networkParameters.freespeedCalibration.regionsFile",get_regions_path(target_path, kind="freespeed")),
                             ("ptZones.ptZonesFilePath", "gtfs_zones.csv"),
                             ("ptZones.sbbDistancesPath", "SBB_all_distances.csv"),
                             ("ptZones.pricingDescriptionPath", "pricingDescription.xml")
@@ -146,14 +152,9 @@ def execute(context):
                             ("eqasim:calibration.activate", "false"),
                             ("eqasim:calibration.runCalibration","false"),
                             ("eqasim:alphaCalibration.activate","false"),
-                            ("eqasim:networkCalibration.activate","true"),  # this will not calibrate, but just activate the module to use penalties and speed factors
-                            ("eqasim:networkCalibration.calibrate","false"),
-                            ("eqasim:networkCalibration.objective",""),
-                            ("eqasim:networkCalibration.costCalibration.activate","false"),
-                            ("eqasim:networkCalibration.freespeedCalibration.activate","false"),
-                            ("eqasim:networkCalibration.agentAscsCalibration.activate","false"),
-                            ("eqasim:networkCalibration.subpopulationsCalibration.activate","false"),
-                            ("eqasim:networkCalibration.subpopulationsCalibration.calibrateCrossBorder","false"),
+                            ("eqasim:networkParameters.activate","true"),  # this will not calibrate, but just activate the module to use penalties and speed factors
+                            ("eqasim:networkParameters.calibrate",""),
+                            ("eqasim:networkParameters.objective","penalty,freespeed"),
                             ] )
 
     return {}

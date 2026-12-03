@@ -1,92 +1,54 @@
+"""Build the shared freespeed regions for network preparation and eqasim."""
 from io import StringIO
-import os
-import json
+from pathlib import Path
+
 import pandas as pd
-import geopandas as gpd
-from shapely import wkt
-from shapely.ops import unary_union
-from data.spatial.utils import read_outside_region
-from shapely.validation import make_valid
-from .penalty_calibration import multipolygone_to_polygone_wkt, reproject_to_lv95
+
+from calibration.road_regions import tools
 
 
 def configure(context):
-    context.config("cross_border_exclude_shapefiles", default=None)
-    context.config("include_external_population", default = True)
-    context.stage("data.external_population.constants")
+    context.config("cross_border_exclude_shapefiles", None)
+    context.config("include_external_population", True)
+    context.config("network_regions.freespeed_file", None)
 
 
 def execute(context):
-    df = pd.read_csv(StringIO(REGIONS_CSV), skipinitialspace=True)
-    
-    # whether to transform the coordinates from WGS84 to LV95 (EPSG:2056) or not
-    df["transform_coordinates"] = True
- 
-    # include the french part as a separet calibration region
-    out_region_file = context.config("cross_border_exclude_shapefiles")
-    include_external_population = context.config("include_external_population")
-    if out_region_file is not None and include_external_population:
-        out_region = read_outside_region(out_region_file).to_crs("EPSG:4326")
-        valid_geometries = [make_valid(geom) if not geom.is_valid else geom for geom in out_region.geometry]
-        valid_gdf = gpd.GeoDataFrame(geometry=valid_geometries, crs="EPSG:4326")
-        out_region_geometry = unary_union(valid_gdf.geometry)
- 
-        # Existing regions take precedence over the outside region (all in WGS84).
-        existing_regions = unary_union([make_valid(wkt.loads(value)) for value in df["WKT"]])
-        out_region_geometry = out_region_geometry.difference(existing_regions)
-        if not out_region_geometry.is_empty:
-            out_region_wkt = multipolygone_to_polygone_wkt(out_region_geometry)
-            df = pd.concat([df, 
-                            pd.DataFrame({"WKT":[out_region_wkt], 
-                                          "nom":["France"], 
-                                          "description":["French part of the cross-border region"], 
-                                          "transform_coordinates":[True]})],
-                            ignore_index=True)
- 
-    paths = [] 
-    for i, row in df.iterrows():
-        name = row["nom"]
-        description = row.get("description", "")
-        raw_wkt = row["WKT"]
-        transform_coordinates = row.get("transform_coordinates", True)
-        
-        geometry = reproject_to_lv95(raw_wkt, transform_coordinates)
-   
-        region = {
-            "type": "FeatureCollection",
-            "features": [
-                {
-                    "type": "Feature",
-                    "properties": {
-                        "name": name,
-                        "description": description if pd.notna(description) else ""
-                    },
-                    "geometry": geometry
-                }
-            ]
-        }
-        
-        file_name = f"region_{name}.json".lower().replace(" ", "_").replace("+", "_")
-        path_i = os.path.join(context.path(), file_name)
-        with open(path_i, "w", encoding="utf-8") as f:
-            json.dump(region, f, indent=2, ensure_ascii=False)
- 
-        paths.append(path_i)
- 
-    return ";".join(paths)
+
+    # Read a supplied table or build the embedded region defaults.
+
+    source = context.config("network_regions.freespeed_file")
+    table = tools.read(source, "freespeed") if source else defaults(context)
+    tools.validate_table(table, "freespeed")
+
+    # Write a local GeoPackage shared by network preparation and simulation.
+
+    target = Path(context.path()) / "freespeed_regions.gpkg"
+    table.to_file(target, layer="regions", driver="GPKG", index=False)
+
+    # Return the complete table path.
+
+    return str(target)
 
 
+def defaults(context):
+    """Attach the embedded initial values and bounds to the named polygons."""
+    regions = pd.read_csv(StringIO(DEFAULT_REGIONS))
+    table = tools.build_regions(context, regions)
+    values = pd.read_csv(StringIO(DEFAULT_VALUES)).set_index("name")
+    for road in tools.ROADS:
+        for suffix in ("", "_min", "_max"):
+            column = road + suffix
+            table[column] = table.name.map(values[column])
+    return table
 
 
- 
-# ---------------------------------------------------------------------------
-# Data — exported from Google My Maps (WKT, WGS84, lon lat order)
-#
-# HOW TO REFRESH:
-#   Google My Maps → ⋮ → Export to csv → copy and paste here (including header)
-# ---------------------------------------------------------------------------
+def validate(context):
+    return tools.fingerprint(context, "freespeed", __file__)
 
-REGIONS_CSV = """
+
+# Built-in polygons in WGS84 (longitude, latitude), in precedence order.
+DEFAULT_REGIONS = """
 WKT,nom,description
 "POLYGON ((6.6475859 46.4198155, 6.6311064 46.3705647, 6.3454618 46.2548401, 6.3152494 46.1693127, 6.3784208 46.0645983, 6.2053861 45.9654125, 6.1724272 45.9100201, 6.232852 45.787579, 6.2465849 45.730092, 6.4470854 45.6706265, 6.7135038 45.500514, 7.4440946 45.3733149, 7.9769316 45.4504395, 8.4438505 45.6427902, 8.3834257 45.8000267, 8.4328642 45.9759117, 8.3889189 46.1398224, 8.3909211 46.2566381, 8.4479704 46.3544538, 8.4300568 46.4027605, 8.4493437 46.4624006, 8.4808946 46.5129833, 8.5482207 46.5389698, 8.5413675 46.5870998, 8.5592069 46.6399515, 8.5866106 46.7195339, 8.6580839 46.7755552, 8.567628 46.9182824, 8.4548368 46.9670773, 8.3119836 46.9536215, 8.2777595 46.8829012, 8.22788 46.8233661, 8.1657591 46.7694415, 8.2005224 46.7455987, 8.2119162 46.7142226, 8.0569574 46.7243858, 7.9134553 46.6579824, 7.790164 46.6173177, 7.6807938 46.6411599, 7.6260573 46.6653098, 7.6152278 46.7045281, 7.5361052 46.7520373, 7.3204086 46.7766165, 7.1557035 46.704029, 7.1189409 46.6641992, 7.1755488 46.6319079, 7.1295056 46.5824154, 7.0403471 46.5833494, 6.9510832 46.5153488, 6.9636595 46.4143831, 7.0105406 46.3190649, 7.0680276 46.1650525, 7.1994755 46.2048194, 7.2562327 46.1664504, 7.1994913 46.139231, 7.0697114 46.0830234, 7.0436755 46.1114667, 7.0136351 46.1796157, 6.9650191 46.2348931, 6.9255443 46.2598294, 6.8466047 46.3795899, 6.7766752 46.3876181, 6.6475859 46.4198155))",mont blanc,
 "POLYGON ((8.6258716 47.2731001, 8.6492175 47.3652663, 8.6341113 47.4359112, 8.5929126 47.455879, 8.5778181 47.4333589, 8.5585973 47.4321959, 8.5393734 47.4405522, 8.5187695 47.4680584, 8.5228747 47.4911525, 8.4480304 47.4897606, 8.3683795 47.4526289, 8.3354205 47.4052481, 8.3690662 47.3643362, 8.4226245 47.3266506, 8.47757 47.3173429, 8.4940356 47.2856777, 8.5729999 47.2474698, 8.6306781 47.2278892, 8.6492175 47.2572574, 8.6258716 47.2731001))",Zurich,
@@ -101,4 +63,25 @@ WKT,nom,description
 "POLYGON ((6.1673192 46.3676635, 6.1173 46.3138956, 6.1170301 46.2969331, 6.1043343 46.2898939, 6.1229643 46.25185, 6.1034087 46.2389609, 6.0885969 46.2468808, 6.0707131 46.2433303, 6.0624637 46.2461825, 6.0452902 46.2333619, 6.0318953 46.2385891, 5.9742394 46.219106, 5.9618828 46.1973637, 5.9927788 46.1832248, 5.9618829 46.1463678, 5.9714928 46.1325712, 6.1004812 46.1423272, 6.1345148 46.1412681, 6.139795 46.1696968, 6.1290056 46.1728577, 6.1230741 46.1771301, 6.1089212 46.184922, 6.0995154 46.209912, 6.1190847 46.2221463, 6.1506704 46.2240466, 6.1718351 46.2115966, 6.1750109 46.2070231, 6.180504 46.2022115, 6.179989 46.1932406, 6.1696894 46.1861699, 6.1631662 46.1751163, 6.1567284 46.1702724, 6.139864 46.1696782, 6.1346823 46.1412596, 6.1528581 46.1517708, 6.1872536 46.1651438, 6.1886763 46.1789055, 6.2231152 46.1998159, 6.2838155 46.2179204, 6.3126699 46.24569, 6.2982455 46.2630485, 6.2762483 46.2493227, 6.2528264 46.2627074, 6.2499022 46.2985191, 6.228906 46.317, 6.2809426 46.3669387, 6.2530143 46.4088559, 6.2314366 46.4164412, 6.1718978 46.3856629, 6.1700802 46.3746499, 6.1717895 46.3679882, 6.1673192 46.3676635))",GenevaSuburb,
 "POLYGON ((6.6646827 46.5057205, 6.6637386 46.5099147, 6.6591467 46.5117459, 6.6557563 46.5120708, 6.6482891 46.5150536, 6.6433967 46.5152899, 6.6339983 46.5189518, 6.629578 46.5194834, 6.6238702 46.5207827, 6.6151584 46.5206055, 6.6083778 46.5228497, 6.6033996 46.5237061, 6.600696 46.5225545, 6.6005672 46.5206941, 6.597862 46.5131221, 6.6048143 46.5053837, 6.6457555 46.4975851, 6.6646827 46.5057205))",Lausanne,
 "POLYGON ((6.2690803 46.3844768, 6.5772726 46.4784763, 6.8038656 46.4406357, 6.8066122 46.4869868, 6.7856098 46.524114, 6.7310047 46.553186, 6.6908359 46.5753745, 6.6297245 46.5713623, 6.5799427 46.5746665, 6.5335941 46.5654616, 6.4597797 46.5399629, 6.3979816 46.521776, 6.3365268 46.4967296, 6.2678623 46.4510964, 6.2314366 46.4164412, 6.2530143 46.4088559, 6.2685489 46.3850617, 6.597862 46.5131221, 6.6005672 46.5206941, 6.600696 46.5225545, 6.6033996 46.5237061, 6.6083778 46.5228497, 6.6151584 46.5206055, 6.6238702 46.5207827, 6.629578 46.5194834, 6.6339983 46.5189518, 6.6433967 46.5152899, 6.6482891 46.5150536, 6.6557563 46.5120708, 6.6591467 46.5117459, 6.6637386 46.5099147, 6.6646827 46.5057205, 6.6457555 46.4975851, 6.6048143 46.5053837, 6.5935276 46.5112319, 6.2690803 46.3844768))",Lausanne Suburb,
+"""
+
+# Initial values and per-region bounds. Edit these cells after calibration.
+# Speed factors multiply original freespeeds.
+DEFAULT_VALUES = """
+name,motorway,motorway_min,motorway_max,primary,primary_min,primary_max,secondary,secondary_min,secondary_max,tertiary,tertiary_min,tertiary_max,residential,residential_min,residential_max
+global,0.996,0.5,1.3,0.958,0.5,1.3,0.95,0.5,1.3,0.988,0.5,1.3,0.884,0.5,1.3
+mont blanc,1.092,0.5,1.3,1.028,0.5,1.3,0.894,0.5,1.3,0.91,0.5,1.3,0.848,0.5,1.3
+Zurich,1.07,0.5,1.3,1.006667,0.5,1.3,0.98,0.5,1.3,1.0725,0.5,1.3,0.965,0.5,1.3
+Lugano,0.924,0.5,1.3,0.906,0.5,1.3,0.892,0.5,1.3,0.86,0.5,1.3,0.802,0.5,1.3
+Austria,1.004,0.5,1.3,0.902,0.5,1.3,0.842,0.5,1.3,0.886,0.5,1.3,0.794,0.5,1.3
+Berne,1.053333,0.5,1.3,0.95,0.5,1.3,0.95,0.5,1.3,1.03,0.5,1.3,0.886667,0.5,1.3
+Neuchatel,1.0175,0.5,1.3,0.9375,0.5,1.3,0.9325,0.5,1.3,0.9575,0.5,1.3,0.8125,0.5,1.3
+Fribourg,1.03,0.5,1.3,0.936667,0.5,1.3,0.9325,0.5,1.3,0.9825,0.5,1.3,0.87,0.5,1.3
+Lucerne,1.013333,0.5,1.3,0.95,0.5,1.3,0.98,0.5,1.3,0.9925,0.5,1.3,0.87,0.5,1.3
+FrenchPart,0.915,0.5,1.3,0.993333,0.5,1.3,0.963333,0.5,1.3,0.956667,0.5,1.3,0.935,0.5,1.3
+Geneva,0.77,0.5,1.3,0.88,0.5,1.3,0.845,0.5,1.3,0.935,0.5,1.3,0.79,0.5,1.3
+GenevaSuburb,0.91,0.5,1.3,0.903333,0.5,1.3,0.883333,0.5,1.3,0.933333,0.5,1.3,0.843333,0.5,1.3
+Lausanne,1.02,0.5,1.3,0.958,0.5,1.3,0.87,0.5,1.3,0.985,0.5,1.3,0.82,0.5,1.3
+Lausanne Suburb,0.966667,0.5,1.3,0.836667,0.5,1.3,0.913333,0.5,1.3,0.983333,0.5,1.3,0.893333,0.5,1.3
+France,0.996,0.5,1.3,0.71,0.5,1.3,0.9,0.5,1.3,0.97,0.5,1.3,0.93,0.5,1.3
 """

@@ -32,6 +32,7 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [Spatial smoothing chosen for matching fit](analysis/matching/activity_smoothing.md)
 
 - [MOBIS walking-speed and terrain-slope calibration](calibration/walking_speed.md)
+- [Shared network parameter regions](calibration/network_regions.md)
 
 - [Simulation-region OSM businesses and weekday opening hours](data/osm/businesses.md)
 - [Municipality opening-hours regions and donor masks](data/osm/opening_hours_regions.md)

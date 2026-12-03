@@ -90,16 +90,18 @@ def configure(context):
     context.config("network_calibration.calibrate_agents_ascs", default=True)
     context.config("network_calibration.calibrate_subpopulations", default=True)
 
+    context.stage("calibration.road_regions.penalty_calibration")
+    context.stage("calibration.road_regions.freespeed_calibration")
+
     need_counts = config_tools.need_counts_file(context)
     if context.config("network_calibration.activate") and need_counts:
         context.stage("analysis.counts.target")
-        if context.config("network_calibration.calibrate_disutilities"):
-            context.stage("calibration.road_regions.penalty_calibration")
+
         
     
     if context.config("network_calibration.activate") and context.config("network_calibration.calibrate_freespeed"):
         context.stage("analysis.travel_times.APIs.target")
-        context.stage("calibration.road_regions.freespeed_calibration")
+
 
 
 def execute(context):

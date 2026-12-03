@@ -55,9 +55,9 @@ def execute(context):
         "eqasim": ("modeParametersPath", "costParametersPath"),
         "ptZones": ("ptZonesFilePath", "sbbDistancesPath", "pricingDescriptionPath"),
         "eqasim:alphaCalibration": ("filePath",),
-        "eqasim:networkCalibration": ("countsFile",),
-        "eqasim:networkCalibration.costCalibration": ("specialRegionPath",),
-        "eqasim:networkCalibration.freespeedCalibration": ("specialRegionPath", "observedTripsFile"),
+        "eqasim:networkParameters": ("countsFile",),
+        "eqasim:networkParameters.costCalibration": ("regionsFile",),
+        "eqasim:networkParameters.freespeedCalibration": ("regionsFile", "observedTripsFile"),
     })
 
     prefix = context.config("output_prefix")

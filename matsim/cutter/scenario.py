@@ -97,13 +97,6 @@ def execute(context):
         region_dir = os.path.join(output_path, "network_calibration_files")
         os.makedirs(region_dir, exist_ok=True)
 
-        freespeed_calibration_path = files.regions("freespeed")
-        if freespeed_calibration_path!="":
-            regions = freespeed_calibration_path.split(";")
-            for i,region in enumerate(regions):
-                if os.path.exists(region):
-                    shutil.copy(region, f"{region_dir}/freespeed_special_region_{i}.yml" )
-
         target_traveltimes_file = files.get("travel_times")
         if target_traveltimes_file!="":
             cut_csv_to_region(csv_path= target_traveltimes_file,
@@ -125,13 +118,13 @@ def execute(context):
             if os.path.exists(f"{region_dir}/target_counts.csv"):
                 regional_counts_file = "network_calibration_files/target_counts.csv"
 
-        if calibrate_network and calibrate_disutilities:
-            penalty_calibration_path = files.regions("penalty")
-            if penalty_calibration_path!="":
-                regions = penalty_calibration_path.split(";")
-                for i,region in enumerate(regions):
-                    if os.path.exists(region):
-                        shutil.copy(region, f"{region_dir}/penalties_special_region_{i}.yml" )
+    # Keep shared tables portable, including when optimization is disabled.
+    region_dir = os.path.join(output_path, "network_calibration_files")
+    os.makedirs(region_dir, exist_ok=True)
+    for kind, stem in (("penalty", "penalties"), ("freespeed", "freespeed")):
+        source = files.regions(kind)
+        if source:
+            shutil.copyfile(source, f"{region_dir}/{stem}_regions.gpkg")
 
     # 5. copy the detailed geometry
     geometry_path = "%s/%snetwork_geometry.csv" % (output_path, context.config("extent_prefix"))
@@ -151,22 +144,22 @@ def execute(context):
                   output_path = config_file,
                   create = True, # If these parameters don't exist, create them
                   params = [*scenario_input_parameters(output_path, context.config("extent_prefix")).items(),                        
-                        ("eqasim:networkCalibration.activate","true"),  # this will not calibrate, but just activate the module to use penalties and speed factors
-                        ("eqasim:networkCalibration.objective", config_tools.get_network_calibration_objectives(context)),
-                        ("eqasim:networkCalibration.calibrate", config_tools.get_network_calibration_calibrate(context, ignore=("penalty","freespeed"))), # we do not calibrate penalty and freespeed here
+                        ("eqasim:networkParameters.activate","true"),  # this will not calibrate, but just activate the module to use penalties and speed factors
+                        ("eqasim:networkParameters.objective", config_tools.get_network_calibration_objectives(context)),
+                        ("eqasim:networkParameters.calibrate", config_tools.get_network_calibration_calibrate(context, ignore=("penalty","freespeed"))), # we do not calibrate penalty and freespeed here
                         ("eqasim:alphaCalibration.filePath","cantonal_target_mode_shares.csv"),
                         ("eqasim.modeParametersPath",dmc_params),
                         ("eqasim.costParametersPath","cost_parameters.yml"),
-                        ("eqasim:networkCalibration.countsFile",regional_counts_file),
-                        ("eqasim:networkCalibration.freespeedCalibration.observedTripsFile",regionl_speeds_file),
-                        ("eqasim:networkCalibration.costCalibration.specialRegionPath",get_regions_path(output_path, kind="penalty")),
-                        ("eqasim:networkCalibration.freespeedCalibration.specialRegionPath",get_regions_path(output_path, kind="freespeed")),
-                        ("eqasim:networkCalibration.agentAscsCalibration.gridRebuildMaxPopulations","1000,800,300"),
-                        ("eqasim:networkCalibration.agentAscsCalibration.gridRebuildMinCellSizes","800,500,100"),
-                        ("eqasim:networkCalibration.agentAscsCalibration.veryHighCountWeight","1.2"),
-                        ("eqasim:networkCalibration.agentAscsCalibration.highCountWeight","1.1"),
-                        ("eqasim:networkCalibration.agentAscsCalibration.mediumCountWeight","1.05"),
-                        ("eqasim:networkCalibration.agentAscsCalibration.lowCountWeight","1.0"),
+                        ("eqasim:networkParameters.countsFile",regional_counts_file),
+                        ("eqasim:networkParameters.freespeedCalibration.observedTripsFile",regionl_speeds_file),
+                        ("eqasim:networkParameters.costCalibration.regionsFile",get_regions_path(output_path, kind="penalty")),
+                        ("eqasim:networkParameters.freespeedCalibration.regionsFile",get_regions_path(output_path, kind="freespeed")),
+                        ("eqasim:networkParameters.agentAscsCalibration.gridRebuildMaxPopulations","1000,800,300"),
+                        ("eqasim:networkParameters.agentAscsCalibration.gridRebuildMinCellSizes","800,500,100"),
+                        ("eqasim:networkParameters.agentAscsCalibration.veryHighCountWeight","1.2"),
+                        ("eqasim:networkParameters.agentAscsCalibration.highCountWeight","1.1"),
+                        ("eqasim:networkParameters.agentAscsCalibration.mediumCountWeight","1.05"),
+                        ("eqasim:networkParameters.agentAscsCalibration.lowCountWeight","1.0"),
                         ("ptZones.ptZonesFilePath", "gtfs_zones.csv"),
                         ("ptZones.sbbDistancesPath", "SBB_all_distances.csv"),
                         ("ptZones.pricingDescriptionPath", "pricingDescription.xml")

@@ -535,8 +535,7 @@ def get_network_cal_config_as_bool(context):
 
 def get_network_calibration_objectives(context):
     calibrate_network, calibrate_disutilities, calibrate_freespeed, calibrate_agent_acs, calibrate_subpopulations = get_network_cal_config_as_bool(context)
-    objective = ["freespeed"] # freespeed is always used
-    if calibrate_network and calibrate_disutilities: objective.append("penalty")
+    objective = ["penalty", "freespeed"] # Always apply stored network parameters.
     if calibrate_network and calibrate_agent_acs: objective.append("agent")
     if calibrate_network and calibrate_subpopulations: objective.append("subpopulations")
     return ",".join(objective)
@@ -558,11 +557,11 @@ def network_calibration_settings(context):
         raise ValueError("Network calibration is active but no calibration component is enabled")
     # Keep the module enabled to apply speed/penalty factors even without optimization.
     return {
-        "eqasim:networkCalibration.activate": True,
-        "eqasim:networkCalibration.correctCapacities": parse_boolean(context.config("correct_links_capacity")),
-        "eqasim:networkCalibration.minSpeed": context.config("minimum_speed"),
-        "eqasim:networkCalibration.objective": get_network_calibration_objectives(context),
-        "eqasim:networkCalibration.calibrate": get_network_calibration_calibrate(context),
+        "eqasim:networkParameters.activate": True,
+        "eqasim:networkParameters.correctCapacities": parse_boolean(context.config("correct_links_capacity")),
+        "eqasim:networkParameters.minSpeed": context.config("minimum_speed"),
+        "eqasim:networkParameters.objective": get_network_calibration_objectives(context),
+        "eqasim:networkParameters.calibrate": get_network_calibration_calibrate(context),
     }
 
 
@@ -572,14 +571,14 @@ def need_counts_file(context):
 
 def network_calibration_parameters(context):
     active, disutilities, freespeed, _, _ = get_network_cal_config_as_bool(context)
-    params = {}
+    params = {
+        "eqasim:networkParameters.costCalibration.regionsFile": context.stage("calibration.road_regions.penalty_calibration"),
+        "eqasim:networkParameters.freespeedCalibration.regionsFile": context.stage("calibration.road_regions.freespeed_calibration"),
+    }
     if active and need_counts_file(context):
-        params["eqasim:networkCalibration.countsFile"] = context.stage("analysis.counts.target")
-        if disutilities:
-            params["eqasim:networkCalibration.costCalibration.specialRegionPath"] = context.stage("calibration.road_regions.penalty_calibration")
+        params["eqasim:networkParameters.countsFile"] = context.stage("analysis.counts.target")
     if active and freespeed:
-        params["eqasim:networkCalibration.freespeedCalibration.observedTripsFile"] = context.stage("analysis.travel_times.APIs.target")
-        params["eqasim:networkCalibration.freespeedCalibration.specialRegionPath"] = context.stage("calibration.road_regions.freespeed_calibration")
+        params["eqasim:networkParameters.freespeedCalibration.observedTripsFile"] = context.stage("analysis.travel_times.APIs.target")
     return params
 
 
@@ -618,28 +617,11 @@ def simulation_parameters(context, *, local=False):
     return params
 
 
-def get_regions_path(path,kind="freespeed", subfolder = "network_calibration_files"):
-    regions = []
-    if kind=="freespeed":
-        region_dir = os.path.join(path, subfolder)
-        if os.path.exists(region_dir):
-            regions = glob.glob(f"{region_dir}/freespeed_special_region_*.yml")
-    elif kind=="penalty":
-        region_dir = os.path.join(path, subfolder)
-        if os.path.exists(region_dir):
-            regions = glob.glob(f"{region_dir}/penalties_special_region_*.yml")
-    
-    if len(regions)==0:
-        return ""
-    
-    # Keep regions in numeric suffix order (e.g. _2.yml before _10.yml).
-    regions = sorted(
-        regions,
-        key=lambda region: int(os.path.splitext(region)[0].rsplit("_", 1)[-1]),
-    )
-    # only keep the region_dir/region.yml part, not the full path
-    regions = [os.path.join(subfolder, os.path.basename(region)) for region in regions]
-    return ";".join(regions)
+def get_regions_path(path, kind="freespeed", subfolder="network_calibration_files"):
+    """Find the single portable input table in an exported/prepared scenario."""
+    stem = "penalties" if kind == "penalty" else "freespeed"
+    relative = Path(subfolder) / f"{stem}_regions.gpkg"
+    return relative.as_posix() if (Path(path) / relative).is_file() else ""
 
 
 def adapt_existing_scenario(config_path, sample_size, prefix, use_freight,*,storageCapExponent=1.0):
@@ -676,27 +658,18 @@ def adapt_existing_scenario(config_path, sample_size, prefix, use_freight,*,stor
     write_config(tree, config_path)
 
 def copy_network_calibration_files(context):
-    """Copy calibration inputs and return paths relative to the prepared config."""
-    parameters = network_calibration_parameters(context)
+    """Copy shared tables and observations beside the config, retaining formats."""
     names = {
-        "eqasim:networkCalibration.countsFile": "target_counts.csv",
-        "eqasim:networkCalibration.freespeedCalibration.observedTripsFile": "target_travel_times.csv",
-        "eqasim:networkCalibration.costCalibration.specialRegionPath": "penalties_special_region",
-        "eqasim:networkCalibration.freespeedCalibration.specialRegionPath": "freespeed_special_region",
+        "eqasim:networkParameters.countsFile": "target_counts.csv",
+        "eqasim:networkParameters.freespeedCalibration.observedTripsFile": "target_travel_times.csv",
+        "eqasim:networkParameters.costCalibration.regionsFile": "penalties_regions.gpkg",
+        "eqasim:networkParameters.freespeedCalibration.regionsFile": "freespeed_regions.gpkg",
     }
-    local_parameters = {}
-    for parameter, sources in parameters.items():
-        local_paths = []
-        for index, source in enumerate(str(sources or "").split(";")):
-            if not source:
-                continue
-            name = names[parameter]
-            if parameter.endswith("specialRegionPath"):
-                name = f"{name}_{index}.yml"
-            relative_path = Path("network_calibration_files") / name
-            destination = Path(context.path()) / relative_path
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, destination)
-            local_paths.append(relative_path.as_posix())
-        local_parameters[parameter] = ";".join(local_paths)
-    return local_parameters
+    local = {}
+    for parameter, source in network_calibration_parameters(context).items():
+        relative = Path("network_calibration_files") / names[parameter]
+        destination = Path(context.path()) / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+        local[parameter] = relative.as_posix()
+    return local
