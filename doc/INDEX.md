@@ -69,6 +69,7 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [Zones of the regional PT subscriptions](synthesis/population/models/subscription_zones.md)
 - [Traffic-count matching](analysis/counts/matching/README.md)
 - [Additional cantonal weekday traffic counts](analysis/counts/additional_cantons.md)
+- [Travel-time comparison trips within cities](analysis/travel_times.md)
 - [Interactive spatial mode-share comparisons](analysis/mode_shares/README.md)
 - [PT and car demand versus NPVM zones and municipalities](analysis/compare_pt_to_npvm.md)
 - [Shared cross-border event analysis](analysis/counts/cross_border_events.md)
