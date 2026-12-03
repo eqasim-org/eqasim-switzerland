@@ -2,8 +2,8 @@
 
 `matsim.cutter.scenario` enables `eqasim:alphaCalibration` for regional simulations
 with a `keep_canton:` list selected by
-`matsim.cutter.cantons.regional_calibration_cantons(context)`. The exported regional
-config uses the same function. It includes each canton for which **strictly more
+`matsim.cutter.cantons.regional_calibration_cantons(context)`. This applies while running the cut model; export subsequently disables alpha
+calibration for reruns. It includes each canton for which **strictly more
 than 40% of its full area** falls inside `extent_path`. Areas are measured in
 EPSG:2056; multiple features of the same canton are dissolved before measuring.
 The list is sorted by name. An empty selection raises a descriptive error.
@@ -39,3 +39,22 @@ not guarantee this. Java fails explicitly if a selected canton has none. Inspect
 `keep_canton_initial_shares.csv` for the target snapshot and
 `ITERS/it.N/N.keep_canton_shares.csv` for convergence. A new run captures a fresh
 snapshot from its own input plans.
+
+
+## Export the final state for reruns
+
+After copying a completed regional scenario and its results, `matsim.output`
+calls `prepare_regional_model(directory, prefix)`. It resolves all seven final
+XML outputs before replacing the corresponding regional input files. Configured
+input paths stay unchanged, including names such as `geneva_population.xml.gz`.
+Gzip, Zstandard and plain XML outputs are supported; compression is converted
+when necessary to match each existing input filename.
+
+Final mode parameters and GeoPackage region values are copied into their
+existing configured files when available. The exported config disables alpha
+and beta calibration and sets `eqasim:networkParameters.calibrate` to an empty
+string while keeping network parameters activated. Other config settings,
+including the canton level, objective and input paths, are retained.
+Only the exported scenario is updated; cached simulations and the copied
+`simulation_output` files remain intact. A scenario exported without a completed
+regional run keeps its original inputs and calibration settings.
