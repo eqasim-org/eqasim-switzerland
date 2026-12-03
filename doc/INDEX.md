@@ -55,7 +55,16 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [Interactive network-cleaning inspector](analysis/network/cleaning_process.md)
 - [Interactive selected-link Spyder viewer](analysis/spyder/README.md)
 - [Population mode choice](mode_choice/README.md)
+- [Native CCH road routing and smoothed BPR assignment](mode_choice/routing/native.md)
+- [Shared route-preference and mode-share calibration](mode_choice/routing/calibration.md)
+- [Mode-choice profiling and repeated-evaluation performance](mode_choice/performance.md)
+- [Population mode-choice comparisons, personal ASCs and count-fit figures](analysis/mode_choice/README.md)
+- [Population mode choice: network count calibration](mode_choice/network_calibration.md)
+- [Expected-flow calibration, daily personal ASCs and global bounds](mode_choice/network_calibration_expected.md)
+- [Network calibration with congestion feedback](mode_choice/network_rerouting.md)
+- [Count calibration review: route choice, turn restrictions and literature](mode_choice/network_calibration_route_choice.md)
 - [GTFS-based public-transport accessibility](data/spatial/ovgk.md)
+- [Functional city-centre polygons from STATPOP and STATENT](data/spatial/city_centers.md)
 - [PT-based departure-time selection](synthesis/population/departure_times.md)
 - [Experimental FLASH-TB routing and benchmarks](mode_choice/routing/flash/README.md)
 - [Java / FLASH population PT router comparison](analysis/pt_routers/README.md)
@@ -132,3 +141,5 @@ Tests remain in the local `tests/` directory and are intentionally excluded from
 
 - [Current JAX/Biogeme mode-choice model and parameter exports](dmc/models.md)
 - [Fitted mode-choice model: MZ replay, VOT distributions and elasticities](analysis/dmc/README.md)
+
+- [Network calibration diagnosis: missing traffic and feasibility limits](mode_choice/network_calibration_diagnosis.md)

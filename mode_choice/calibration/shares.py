@@ -4,6 +4,7 @@ import polars as pl
 
 from mode_choice.defaults import MODES, CALIBRATION_MIN_DISTANCE_KM
 from mode_choice.calibration.optimizer import share_vector
+from synthesis.prepared.trips import fixed_mode
 
 
 def load_targets(path):
@@ -22,7 +23,8 @@ def trip_counts(choices, distances):
     """Count eligible legs, not tours; input rows have the same stable order."""
     if choices.height != len(distances):
         raise ValueError("Choice and distance row counts differ")
-    counts = choices.filter(distances.is_finite() & (distances > CALIBRATION_MIN_DISTANCE_KM)).group_by("mode").len()
+    counts = choices.filter(distances.is_finite() & (distances > CALIBRATION_MIN_DISTANCE_KM)
+                            & ~fixed_mode()).group_by("mode").len()
     values = dict(counts.iter_rows())
     unknown = set(values) - set(MODES)
     if unknown:

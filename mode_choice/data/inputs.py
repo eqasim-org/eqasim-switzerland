@@ -1,6 +1,6 @@
 """Assemble trip-keyed routing and cost outputs into the model input table."""
 from mode_choice.defaults import ROUTING_VARIABLE_STAGES, COST_STAGES, PERSON_AVAILABILITY_COLUMNS
-from mode_choice.data.frames import join_variables
+from mode_choice.data.frames import complete_external_destination_features, join_variables
 from scripts.monitoring import monitored
 
 
@@ -15,7 +15,7 @@ def configure(context):
 @monitored
 def execute(context):
     # we get the trips from the prepare stage, which is the last stage that modifies the trips table
-    trips = context.stage("mode_choice.data.prepare")
+    trips = complete_external_destination_features(context.stage("mode_choice.data.prepare"))
     if trips.is_empty():
         raise ValueError("No trips eligible for mode choice")
 

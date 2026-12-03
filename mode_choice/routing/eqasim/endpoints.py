@@ -1,37 +1,30 @@
 """Join trips to the exact prepared facility coordinates and endpoint links."""
-from numbers import Real
 import polars as pl
-from synthesis.prepared.schema import HOME_DESTINATION_ID
 from matsim.config.tools import read_config
 
 
 def attach(context, requests):
+    """Reuse the authoritative facility IDs from the complete prepared trip view."""
     prepared = context.stage("mode_choice.routing.eqasim.preparation")
     facilities = pl.read_parquet(prepared["facilities"])
-    locations = context.stage("synthesis.population.spatial.locations")
-    persons = context.stage("synthesis.population.models.subscriptions")
-    locations = locations[["person_id", "activity_index", "destination_id"]].copy()
-    # PersonWriter retains string IDs and converts numeric IDs to integers.
-    identifiers = {value: str(int(value)) if isinstance(value, Real) else value
-                   for value in locations["destination_id"].dropna().unique()}
-    locations["destination_id"] = locations["destination_id"].map(identifiers)
-    activities = pl.from_pandas(locations)
-    homes = pl.from_pandas(persons[["person_id", "household_id"]]).with_columns(
-        pl.concat_str(pl.lit("home"), pl.col("household_id").cast(pl.Int64).cast(pl.String)).alias("home_facility"))
-    activities = activities.join(homes.select("person_id", "home_facility"), on="person_id", validate="m:1").with_columns(
-        pl.when(pl.col("destination_id") == str(HOME_DESTINATION_ID)).then(pl.col("home_facility"))
-        .otherwise(pl.col("destination_id").cast(pl.String)).alias("facility_id"),
-    ).join(facilities, on="facility_id", how="left", validate="m:1")
-    for prefix, offset in (("origin", 0), ("destination", 1)):
-        endpoints = activities.select("person_id", (pl.col("activity_index") - offset).alias("trip_index"),
-                                     pl.col("x").alias(f"{prefix}_x"), pl.col("y").alias(f"{prefix}_y"),
-                                     pl.col("link_id").alias(f"{prefix}_link_id"))
-        requests = requests.drop(f"{prefix}_x", f"{prefix}_y").join(
-            endpoints, on=["person_id", "trip_index"], how="left", validate="m:1", maintain_order="left")
-    if requests.select(pl.any_horizontal(pl.col("origin_link_id", "destination_link_id").is_null()).any()).item():
-        raise ValueError("Population route reuse requires a prepared facility for every trip endpoint")
-    # PopulationWriter serializes activity end times to whole seconds.
-    return requests.with_columns(pl.col("departure_time").cast(pl.Int64).cast(pl.Float64))
+    dtype = requests.schema["person_id"]
+    keys = context.stage("synthesis.prepared.trips").select(
+        "person_id", "trip_index", "origin_facility_id", "destination_facility_id")
+    requests = requests.with_columns(pl.col("person_id").cast(pl.String)).join(
+        keys, on=["person_id", "trip_index"], how="left", validate="m:1", maintain_order="left")
+    return attach_facilities(requests, facilities).with_columns(pl.col("person_id").cast(dtype))
+
+
+def attach_facilities(trips, facilities):
+    for end in ("origin", "destination"):
+        lookup = facilities.select(pl.col("facility_id").alias(end + "_facility_id"),
+                                   pl.col("x").alias(end + "_x"), pl.col("y").alias(end + "_y"),
+                                   pl.col("link_id").alias(end + "_link_id"))
+        trips = trips.drop(end + "_x", end + "_y").join(
+            lookup, on=end + "_facility_id", how="left", validate="m:1", maintain_order="left")
+    if trips.filter(pl.any_horizontal(pl.col("origin_link_id", "destination_link_id").is_null())).height:
+        raise ValueError("Population route reuse requires valid prepared facility endpoints")
+    return trips.with_columns(pl.col("departure_time").cast(pl.Int64).cast(pl.Float64))
 
 
 def compatible_requests(context, source, target, mode):
@@ -56,3 +49,21 @@ def compatible_requests(context, source, target, mode):
             pl.col("allowed_modes").list.contains(road_mode).fill_null(False)).drop("allowed_modes")
     rows.sink_csv(target)
     return str(target)
+
+
+def attach_background(context, trips):
+    """Match fixed passenger facilities and reuse Java-prepared freight endpoints."""
+    prepared = context.stage("mode_choice.routing.eqasim.preparation")
+    facilities = pl.read_parquet(prepared["facilities"])
+    freight = pl.read_parquet(prepared["freight"])
+    commercial = pl.col("population_kind").is_in(["freight", "lcv"])
+    trucks = trips.filter(commercial)
+    passengers = trips.filter(~commercial)
+    endpoint_columns = [end + suffix for end in ("origin", "destination") for suffix in ("_x", "_y", "_link_id")]
+    trucks = trucks.drop([c for c in endpoint_columns if c in trucks.columns]).join(
+        freight.select("identifier", *endpoint_columns), on="identifier", how="left", validate="1:1", maintain_order="left")
+    passengers = attach_facilities(passengers, facilities)
+    result = pl.concat([passengers, trucks], how="diagonal_relaxed")
+    if result.filter(pl.any_horizontal(pl.col("origin_link_id", "destination_link_id").is_null())).height:
+        raise ValueError("Fixed background route reuse requires valid prepared facility endpoints")
+    return result.with_columns(pl.col("departure_time").cast(pl.Int64).cast(pl.Float64))

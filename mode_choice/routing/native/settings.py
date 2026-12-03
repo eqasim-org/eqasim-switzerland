@@ -1,0 +1,50 @@
+"""Options for the native road assignment, declared consistently by its stages."""
+import math
+
+DEFAULTS = {
+    'mode_choice_native_max_iterations': 20,
+    'mode_choice_native_gap_tolerance': 0.01,
+    'mode_choice_native_time_tolerance': 0.01,
+    'mode_choice_native_smoothing': 0.5,
+    'mode_choice_native_bpr_alpha': 0.15,
+    'mode_choice_native_bpr_beta': 4.0,
+    'mode_choice_native_monitor_fraction': 0.05,
+    'mode_choice_native_truck_max_speed': 80 / 3.6,
+    'mode_choice_native_source_path': '',
+    'mode_choice_native_cxx': 'g++',
+}
+TOLLS_VALUE_OF_TIME = 15.0
+DEFAULT_TURN_RESTRICTIONS = True
+
+
+def configure(context):
+    for name, default in DEFAULTS.items():
+        context.config(name, default)
+    context.config('threads', volatile=True)
+    context.config('random_seed')
+    context.config('input_downsampling')
+    parameters(context)
+
+
+def parameters(context):
+    values = {name.removeprefix('mode_choice_native_'): context.config(name) for name in DEFAULTS
+              if name not in ('mode_choice_native_source_path', 'mode_choice_native_cxx')}
+    values.update(threads=context.config('threads'), seed=context.config('random_seed'),
+                  sample_size=context.config('input_downsampling'))
+    for name in ('threads', 'max_iterations', 'seed'):
+        if isinstance(values[name], bool) or not isinstance(values[name], int) or values[name] < (0 if name != 'threads' else 1):
+            raise ValueError(f'Native routing requires a valid nonnegative integer {name} (threads must be positive)')
+    if values['seed'] >= 2**64 or values['threads'] >= 2**31 or values['max_iterations'] >= 2**32:
+        raise ValueError('Native seed, threads or iteration count exceeds the native integer range')
+    for name in ('gap_tolerance', 'time_tolerance', 'smoothing', 'bpr_beta',
+                 'monitor_fraction', 'sample_size', 'truck_max_speed'):
+        value = values[name]
+        if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f'Native routing requires positive finite {name}')
+    alpha = values['bpr_alpha']
+    if isinstance(alpha, bool) or not isinstance(alpha, (float, int)) or not math.isfinite(alpha) or alpha < 0:
+        raise ValueError('Native routing requires nonnegative finite bpr_alpha')
+    for name in ('smoothing', 'monitor_fraction', 'sample_size'):
+        if values[name] > 1:
+            raise ValueError(f'Native routing {name} must be at most one')
+    return values

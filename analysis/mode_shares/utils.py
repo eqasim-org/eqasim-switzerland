@@ -39,12 +39,14 @@ class ModeShareAnalyzer:
         ModeShareAnalyzer.age_bins = bins
 
 
-    def __init__(self, context, from_matsim=False, *, group_income_classes=False, source=None):
+    def __init__(self, context, from_matsim=False, *, group_income_classes=False, source=None, trips=None):
         """Load trips, optionally grouping incomes into low/medium/high (1-3).
 
         ``source`` selects microcensus, matsim or eqasim. The legacy from_matsim
         argument remains supported. Grouping applies to all sources; enable it
         on both analyzers when comparing results. By default, retain classes 0-8.
+        ``trips`` accepts an already normalized eqasim table for saved-result
+        analysis; it uses the same bins and summaries as the live population.
         """
         self.source = source or ('matsim' if from_matsim else 'microcensus')
         if self.source not in ('matsim', 'microcensus', 'eqasim'):
@@ -52,7 +54,13 @@ class ModeShareAnalyzer:
         self.from_matsim = self.source != 'microcensus'  # population data use unit weights
         self.ex_cst      = context.stage("data.external_population.constants")
 
-        if self.source == 'eqasim':
+        if trips is not None:
+            if self.source != 'eqasim':
+                raise ValueError('Prepared trip tables require source=eqasim')
+            self.trips = trips.copy()
+            self.trips['distance_bin'] = self.get_distance_bins(self.trips)
+            self.trips['age_class'] = self.get_age_bins(self.trips)
+        elif self.source == 'eqasim':
             self.load_eqasim_data(context)
         elif self.source == 'matsim':
             self.load_matsim_data(context)

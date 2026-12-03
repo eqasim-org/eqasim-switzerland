@@ -3,6 +3,7 @@ import polars as pl
 from mode_choice.selection.sampler import TourSampler
 from mode_choice.defaults import TOUR_HOME_PURPOSE
 from scripts.monitoring import monitored
+from synthesis.prepared.trips import fixed_tour_leg
 
 
 def configure(context):
@@ -12,13 +13,18 @@ def configure(context):
 
 @monitored
 def execute(context):
-    # Assign tours before routing; secondary homes are ordinary stops in the tour.
-    trips = assign_tours(context.stage("mode_choice.data.trips"))
 
-    # we do mode choice for tours that do not contains loops, remote work, or border activities
+    # Assign tours before routing; secondary homes are ordinary stops in the tour.
+
+    trips = context.stage("mode_choice.data.trips")
+    if "mode_choice_eligible" in trips.columns:
+        return trips.select("trip_id", "tour_index", "mode_choice_eligible")
+    trips = assign_tours(trips)
+
+    # Preserve tours containing fixed modes or border/airport activities.
+
     group = ["person_id", "tour_index"]
-    special = (pl.col("mode").str.ends_with("_loop") | pl.col("mode").eq("remote_walk")
-               | pl.col("preceding_purpose").eq("border") | pl.col("following_purpose").eq("border"))
+    special = fixed_tour_leg()
     return trips.select(
         "trip_id", "tour_index",
         (~special.any().over(group).alias("mode_choice_eligible"))

@@ -14,6 +14,13 @@ from .cantons.ch_overrides import STATION_OSM_OVERRIDES
 from .cantons.saint_gallen import MATCH_RADIUS_M as SAINT_GALLEN_MATCH_RADIUS_M
 
 logger = logging.getLogger("synpp")
+COUNT_SOURCE_WEIGHTS = {
+    "zurich": 1.0,
+    "geneva_transcality": 1.0,
+    "lausanne_transcality": 1.0,
+    "ch": 1.0,
+}
+DEFAULT_COUNT_WEIGHT = 0.5
 
 
 def configure(context):
@@ -53,8 +60,6 @@ def execute(context):
     # Get prepared count data
     city_order = ["aargau", "bern", "ch", "geneva", "lausanne_transcality", "luzern", "saint_gallen",
                   "vaud", "zurich", "ticino", "thurgau", "fribourg"]
-    weights = {"aargau": 1, "bern": 1, "ch": 1, "geneva": 1.2, "luzern": 1, "saint_gallen": 1,
-               "vaud": 0.3, "zurich": 1.2, "annemasse":0.3}
 
     # if context.config("include_external_population"):
     #     city_order.append("annemasse")
@@ -66,7 +71,7 @@ def execute(context):
             logger.info(f"\t - {city}: No usable records, skipping.")
             continue
         logger.info(f"\t - {city}: {len(city_df)} matched stations")
-        city_df["weight"] = weights.get(city, 1)
+        city_df["weight"] = city_df["city"].map(COUNT_SOURCE_WEIGHTS).fillna(DEFAULT_COUNT_WEIGHT)
         dfs.append(city_df)
     if not dfs:
         raise RuntimeError("No counts could be matched to the prepared network.")

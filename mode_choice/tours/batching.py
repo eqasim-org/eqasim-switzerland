@@ -1,5 +1,22 @@
 """Person-count batches preserve full days and parking-duration dependencies."""
 import numpy as np
+from mode_choice.defaults import CALIBRATION_CANTON_COLUMN
+
+
+def canton_person_batches(trips, batch_size):
+    """Yield canton-homogeneous person batches without collecting all partitions."""
+    if trips[CALIBRATION_CANTON_COLUMN].null_count():
+        raise ValueError("Every person's residence canton is required for tour batches")
+    residents = trips.select('person_id', CALIBRATION_CANTON_COLUMN).unique()
+    if residents['person_id'].n_unique() != residents.height:
+        raise ValueError("A person's trips have inconsistent residence cantons")
+    trips = trips.sort(CALIBRATION_CANTON_COLUMN, 'person_id', 'trip_index')
+    sizes = trips.group_by(CALIBRATION_CANTON_COLUMN, maintain_order=True).len()
+    start = 0
+    for canton, size in sizes.iter_rows():
+        for batch in person_batches(trips.slice(start, size), batch_size):
+            yield canton, batch
+        start += size
 
 
 def person_batches(trips, batch_size):

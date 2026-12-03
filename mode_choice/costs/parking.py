@@ -2,7 +2,7 @@
 import polars as pl
 from mode_choice import defaults as D
 from dmc.parameters import Parameters
-from mode_choice.data.frames import join_variables
+from mode_choice.data.frames import complete_external_destination_features, join_variables
 from scripts.monitoring import monitored
 
 
@@ -25,6 +25,7 @@ def execute(context):
 
 
 def calculate(trips, p):
+    trips = complete_external_destination_features(trips)
     next_departure = pl.col("departure_time").shift(-1).over("person_id").clip(D.PARKING_START_S, D.PARKING_END_S)
     duration = ((next_departure - pl.col("departure_time").clip(D.PARKING_START_S, D.PARKING_END_S)) / 60
                 - pl.col("car_travel_time_min")).fill_null(0).clip(0, D.PARKING_MAX_DURATION_MIN)

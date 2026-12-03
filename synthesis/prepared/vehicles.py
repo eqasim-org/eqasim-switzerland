@@ -13,7 +13,7 @@ def configure(context):
         context.stage("synthesis.prepared.background_crossings")
     context.config("use_airports", default=True)
     if context.config("use_airports"):
-        context.stage("synthesis.prepared.population")
+        context.stage("synthesis.prepared.population_base")
     context.config("include_cross_border", default=False)
     if context.config("include_cross_border"):
         context.stage("data.cross_border.generate_cross_border_traffic")
@@ -51,7 +51,7 @@ def execute(context):
     # Replace selected residents' passenger resources with the airport fleet.
 
     if context.config("use_airports"):
-        population = context.stage("synthesis.prepared.population")
+        population = context.stage("synthesis.prepared.population_base")
         resident_ids = set(population.airport_trips.loc[
             ~population.airport_trips.is_visitor, "agent_id"
         ])

@@ -1,4 +1,10 @@
-"""Car time and distance, from Java or the hourly Pandana network."""
+"""Car time and distance from Java, native CCH or hourly Pandana routing."""
+from pathlib import Path
+import os
+import shutil
+
+import polars as pl
+
 from mode_choice.routing.eqasim.router import configure_mode, car_backend, route_mode, save_costs
 from mode_choice.routing.options import input_path
 from mode_choice.costs.car import calculate_driving_costs
@@ -9,13 +15,28 @@ from scripts.monitoring import monitored
 
 def configure(context):
     configure_mode(context, "car")
-    if car_backend(context) == "pandana":
+    if car_backend(context) == 'native':
+        context.stage('mode_choice.routing.native.run')
+    elif car_backend(context) == "pandana":
         context.stage("matsim.scenario.network.pt")
         context.stage("dmc.static_parameters")
 
 
 @monitored
 def execute(context):
+
+    # Native assignment produces the same variables, costs and reusable itineraries.
+
+    if car_backend(context) == 'native':
+        artifacts = context.stage('mode_choice.routing.native.run')
+        target = Path(context.path()) / 'car_routes.csv'
+        target.unlink(missing_ok=True)
+        try:
+            # Cached outputs are immutable: share their inode on the same filesystem.
+            os.link(artifacts['routes'], target)
+        except OSError:
+            shutil.copyfile(artifacts['routes'], target)
+        return save_costs(context, pl.read_parquet(artifacts['variables']), 'car')
 
     # If the backend is Java, we use the Java routing.
 
@@ -40,6 +61,8 @@ def execute(context):
 
 
 def validate(context):
+    if car_backend(context) == 'native':
+        return None
     if car_backend(context) == "java" and context.config("use_marouter_in_mode_choice"):
         return None
     path = input_path(context, car_backend(context))

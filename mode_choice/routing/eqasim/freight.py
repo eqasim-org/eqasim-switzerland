@@ -11,24 +11,16 @@ REQUEST_SCHEMA = {
 
 
 def configure(context):
-    context.config("use_freight", True)
-    context.config("use_lcv", True)
-    for kind in ("freight", "lcv"):
-        if context.config(f"use_{kind}"):
-            context.stage(f"synthesis.{kind}.trips")
+    context.stage("synthesis.prepared.trips")
 
 
 @monitored
 def execute(context):
 
-    # Read enabled vehicle populations and preserve their MATSim person IDs.
+    # Reuse normalized freight/LCV legs and their exported person identifiers.
 
-    frames = [requests(context.stage(f"synthesis.{kind}.trips"), kind)
-              for kind in ("freight", "lcv") if context.config(f"use_{kind}")]
-
-    # Return a typed empty frame when both vehicle populations are disabled.
-
-    return pl.concat(frames) if frames else pl.DataFrame(schema=REQUEST_SCHEMA)
+    trips = context.stage("synthesis.prepared.trips").filter(pl.col("population_kind").is_in(["freight", "lcv"]))
+    return trips.rename({"trip_id": "identifier"}).select(list(REQUEST_SCHEMA)).cast(REQUEST_SCHEMA)
 
 
 def requests(source, kind):

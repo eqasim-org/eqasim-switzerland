@@ -9,6 +9,7 @@ def configure(context):
     context.stage("data.microcensus.persons")
     context.stage("data.microcensus.trips")
     context.stage("data.spatial.swiss_border")
+    context.stage("data.spatial.simulation_region")
     context.stage("data.external_population.constants")
     
     context.config("include_external_population", default = True)

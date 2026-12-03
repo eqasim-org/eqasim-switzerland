@@ -1,5 +1,28 @@
-"""Strict Polars joins for the trip-keyed stage contracts."""
+"""Shared input normalization and strict joins for trip-keyed stage contracts."""
 import polars as pl
+
+from data.external_population.constants import ExternalPopulationConstants
+from mode_choice.defaults import CALIBRATION_CANTON_COLUMN
+
+
+def complete_external_destination_features(trips):
+    """Use the imported-population default when a French activity has no area type.
+
+    Apply the same classification before pricing parking and building utility
+    inputs. Observed classifications and municipality identifiers are preserved.
+    Missing domestic classifications remain visible to input validation.
+    """
+    if CALIBRATION_CANTON_COLUMN not in trips.columns:
+        return trips
+    municipality = pl.when(
+        (pl.col(CALIBRATION_CANTON_COLUMN) == ExternalPopulationConstants.canton_name)
+        & pl.col("destination_municipality").is_null()
+    ).then(pl.lit(ExternalPopulationConstants.municipality_type)).otherwise(pl.col("destination_municipality"))
+    return trips.with_columns(
+        municipality.alias("destination_municipality"),
+        (municipality == "urban").alias("urban_destination"),
+        (municipality == "urbancore").alias("urbancore_destination"),
+    )
 
 
 def join_variables(trips, variables):

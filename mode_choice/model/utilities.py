@@ -2,6 +2,7 @@
 import math
 import polars as pl
 from dmc.parameters import NAMES_CONVERSION
+from dmc.models.specification import DESTINATION_CITIES
 
 from mode_choice.defaults import (MODES, POWER_FLOOR,
                                   DISTANCE_COST_INTERACTION, INCOME_COST_INTERACTION, CANTON_ALPHA_KEYS, CALIBRATION_CANTON_COLUMN)
@@ -54,3 +55,11 @@ def validate_for_population(p):
         raise ValueError('The current passenger model requires both previous-trip and any-earlier-trip coefficients; re-estimate the model')
     if not all(math.isfinite(p[name]) for name in history_names):
         raise ValueError('Passenger-history coefficients must be finite')
+    city_names = [NAMES_CONVERSION[f'beta_{mode}_destination_{city}']
+                  for mode in ('car', 'pt') for city in DESTINATION_CITIES]
+    missing = [name for name in city_names if name not in p]
+    if missing:
+        raise ValueError(f'The production model requires car/PT destination-city coefficients: {missing}; '
+                         're-estimate or provide the current parameter files')
+    if not all(math.isfinite(p[name]) for name in city_names):
+        raise ValueError('Destination-city coefficients must be finite')

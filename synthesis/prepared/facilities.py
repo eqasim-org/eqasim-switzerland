@@ -19,7 +19,7 @@ OPTIONS = {
 def configure(context):
     context.config("use_airports", default=True)
     if context.config("use_airports"):
-        context.stage("synthesis.prepared.population")
+        context.stage("synthesis.prepared.population_base")
     context.stage("synthesis.population.destinations")
     context.stage("synthesis.population.enriched")
     context.config("include_cross_border", default=False)
@@ -85,7 +85,7 @@ def execute(context):
     # Give airport activities explicit facilities at their sampled coordinates.
 
     if context.config("use_airports"):
-        trips = context.stage("synthesis.prepared.population").airport_trips
+        trips = context.stage("synthesis.prepared.population_base").airport_trips
         for endpoint in ["origin", "destination"]:
             frames.append(pd.DataFrame({
                 "facility_id": trips[endpoint + "_facility_id"],

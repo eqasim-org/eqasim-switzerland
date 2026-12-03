@@ -1,11 +1,14 @@
 """Mode availabilities from complete tours, route validity and person constraints."""
 import polars as pl
+from pathlib import Path
+from mode_choice.routing import options
 from mode_choice import defaults as D
 from mode_choice.data.frames import join_variables
 from scripts.monitoring import monitored
 
 
 def configure(context):
+    options.configure(context)
     context.stage("mode_choice.defaults")
     context.stage("mode_choice.data.prepare")
     context.stage("mode_choice.routing_variables.car")
@@ -29,7 +32,25 @@ def execute(context):
         trips = join_variables(trips, context.stage(stage))
 
     # Keep a trip-keyed output so inputs can merge this stage like routing and costs.
-    return calculate_availabilities(trips)
+    result = calculate_availabilities(trips)
+    if options.network_calibration_enabled(context):
+        path = Path(context.path('mode_choice.routing_variables.car')) / 'car_routes.csv'
+        result = exclude_missing_itineraries(result, path)
+    return result
+
+
+def exclude_missing_itineraries(availabilities, path):
+    """Legacy exports may report zero time/distance for failed Java routes."""
+    valid = (pl.scan_csv(path, schema_overrides={'identifier': pl.String}, null_values=['NaN', 'nan', 'Infinity'])
+             .filter(pl.col('mode').is_in(['car', 'car_passenger']))
+             .select(pl.col('identifier').alias('trip_id'),
+                     (pl.col('route').is_not_null() & ~pl.col('route').is_in(['', 'null', 'NaN', 'nan'])
+                      & pl.col('travel_time').is_finite() & (pl.col('travel_time') >= 0)
+                      & pl.col('travel_distance').is_finite() & (pl.col('travel_distance') >= 0))
+                     .fill_null(False).alias('has_itinerary')).collect(engine='streaming'))
+    return (availabilities.join(valid, on='trip_id', how='left', validate='1:1', maintain_order='left')
+            .with_columns([(pl.col(name) & pl.col('has_itinerary').fill_null(False)).alias(name)
+                           for name in ('car_availability', 'car_passenger_availability')]).drop('has_itinerary'))
 
 
 def calculate_availabilities(trips):

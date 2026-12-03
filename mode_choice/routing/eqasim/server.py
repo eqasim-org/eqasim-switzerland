@@ -89,12 +89,14 @@ def execute(context):
                ROUTER_SERVER_CLASS, "--network-path", str(network),
                "--config-path", config, "--routingDistanceUtility", str(float(distance_utility)),
                "--compute-cost", "true", "--car-cost-model", cost_model,
-               "--marouter", str(context.config("use_marouter_in_mode_choice")).lower(),
+               "--marouter", str(context.config("use_marouter_in_mode_choice")
+                                 and context.config('mode_choice_car_routing_backend') == 'java').lower(),
                "--marouter-iterations", str(sizes["mode_choice_marouter_iterations"]),
                "--use-rust-pt-router", str(context.config("mode_choice_use_rust_pt_router")).lower(),
                "--marouter-seed", str(context.config("random_seed")),
                "--marouter-sample-size", str(context.config("input_downsampling")),
-               "--export-routes", str(context.config("route_population_once") or context.config("prepare_sumo")).lower(),
+               "--export-routes", str(context.config("route_population_once") or context.config("prepare_sumo")
+                                      or options.network_calibration_enabled(context)).lower(),
                "--host", "127.0.0.1", "--port", "0",
                "--threads", str(sizes["threads"]), "--batch-size", str(sizes["mode_choice_routing_batch_size"]),
                "--chunk-size", str(sizes["mode_choice_server_chunk_size"])]

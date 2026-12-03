@@ -7,6 +7,7 @@ from pathlib import Path
 import polars as pl
 
 from mode_choice.routing import options
+from mode_choice.routing.eqasim.exports import road_routes_path
 from sumo.functions.routing.java import SERVER_STAGE, RoutingServer
 from sumo.functions.routing.network import attach_road_endpoints
 
@@ -34,12 +35,13 @@ def configure(context):
     context.config("enable_mode_choice", False)
     if not context.config("enable_mode_choice"):
         raise ValueError("SUMO requires enable_mode_choice: true")
-    if context.config("mode_choice_car_routing_backend") != "java":
+    if context.config("mode_choice_car_routing_backend") not in ('java', 'native'):
         raise ValueError(
-            "SUMO route reuse requires mode_choice_car_routing_backend: java"
+            "SUMO route reuse requires java or native car routing"
         )
     context.stage("sumo.macro_scenario.selected")
     context.stage("mode_choice.routing_variables.car")
+    context.stage('mode_choice.run')
     context.stage(SERVER_STAGE)
     context.stage("matsim.scenario.network.pt")
     context.stage("sumo.routing.network")
@@ -54,7 +56,7 @@ def execute(context):
     raw = context.stage("sumo.macro_scenario.selected")
     requests = trip_requests(raw["crossing_table"])
     reused_path = cache / "reused.arrow"
-    source = Path(context.path("mode_choice.routing_variables.car")) / "car_routes.csv"
+    source = road_routes_path(context)
     reused = reusable_routes(source, requests)
     reused.sink_ipc(reused_path, compression="uncompressed")
     reused_ids = pl.read_ipc(reused_path, columns=["id"])

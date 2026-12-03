@@ -47,6 +47,16 @@ Add `mode_choice.run` to its `run` list to generate population choices. Set
 choices. `dmc_mode_parameters_path` and `dmc_cost_parameters_path` can point to
 existing fitted files; their contents are never modified.
 
+The shared scenario comes from `synthesis.prepared.population_base` and
+`synthesis.prepared.trips`, before mode-choice application. Eligibility is
+explicit per trip and respects complete tour boundaries. Airports, border plans,
+generated cross-border populations, freight and LCV retain their modes. Imported
+external residents participate in mode choice with residence canton `fr`. They enter
+road assignment and network counts as fixed demand; only eligible domestic and external resident
+trips enter mode-share calibration. Eqasim mode-share analysis uses the same
+shared trip helper and eligibility filter, including when external population is enabled. See the
+[prepared scenario contracts](../synthesis/prepared/README.md).
+
 ## Follow the stages
 
 Every stage below has its own `configure` and `execute`. Synpp caches its output
@@ -56,11 +66,13 @@ client are implementation helpers, not additional data stages.
 | Stage (prefix `mode_choice.`) | Output |
 | --- | --- |
 | `routing.eqasim.server` | Serializable launch settings; starts Java asynchronously |
-| `data.trips` | Corrected source trips as Polars, with generated `trip_id` |
+| `choices` | Full selected trip IDs, person/trip keys and modes, including external residents |
+| `data.trips` | Eligible trips from the complete prepared scenario; stable IDs, coordinates and corrected departures |
 | `tours.build` | `trip_id`, `tour_index`, `mode_choice_eligible` |
 | `data.prepare` | Eligible trips with person, location and spatial features |
 | `routing.eqasim.requests` | Path to the shared Java request CSV |
-| `routing.eqasim.freight` | Freight/LCV requests with population person IDs |
+| `routing.eqasim.freight` | Freight/LCV requests from the shared prepared trip view |
+| `routing.eqasim.background` | All fixed-mode car/passenger/truck demand, provenance, assignment weights and fleet PCUs |
 | `routing.eqasim.preparation` | Prepared network, facility endpoints and freight endpoints; conditional on route reuse |
 | `routing.eqasim.weights` | Trip weights and `canton_weights.parquet` diagnostics; MARouter only |
 | `routing.eqasim.road_requests` | One mixed car/freight/LCV CSV for joint assignment |
@@ -74,8 +86,8 @@ client are implementation helpers, not additional data stages.
 | `costs.pt` | `trip_id`, subscription-aware PT fare |
 | `data.availabilities` | `trip_id`, final mode availabilities using tour minimums and trip validity |
 | `data.inputs` | Strict joins of features, routing, costs and availabilities |
-| `tours.batches` | List of paths to `tours_batch_num{i}.parquet` |
-| `run` | Polars population trips with selected modes; diagnostic artifacts |
+| `tours.batches` | List of person-batch Parquet paths, partitioned by residence canton |
+| `run` | Source population trips with selected modes, preserving pandas/Polars input type; diagnostic artifacts |
 
 ```mermaid
 flowchart TD
@@ -109,26 +121,46 @@ Joins reject missing, duplicate, unknown or conflicting columns rather than
 silently changing the population.
 
 Tours are identified before routing. Only departures from `home` start a new tour;
-`home_secondary` stays within the same tour. Loop modes, remote-work legs and border
-chains retain their original modes. Open chains remain eligible for mode choice.
+`home_secondary` stays within the same tour. Any mode name containing `loop`
+(case-insensitive), `remote_walk`, and border/airport chains retain their original
+modes. The whole affected tour is excluded to preserve vehicle continuity; other
+tours of that person remain eligible. Open chains remain eligible for mode choice.
 Their rows and metadata remain in `data.trips`. The later batch stage writes the
 eligible tours with utilities, geometry and stable person/tour identifiers.
 
 ## Tour files and the selection class
 
-`tours.batches` computes base utilities once, then writes compact files into its
-own `context.path()`. A file contains at most `mode_choice_person_batch_size`
-people, with each person's complete day kept together. Rows are trips, ordered
-by person and trip index, with `tour_index` identifying their tour. Feasible mode
-sequences are represented by the sampler's state graph, avoiding an exponentially
-large table of enumerated alternatives.
+`data.prepare` attaches and validates residence cantons in person attributes.
+`tours.batches` computes base utilities and visit patterns once, then writes compact
+files into `context.path()/canton_<name>/`. Each file contains one residence canton
+and at most `mode_choice_person_batch_size` people, with each person's complete day
+kept together. Rows are trips, ordered by person and trip index, with `tour_index`
+identifying their tour. Parquet footer metadata records the canton and distinct
+visit patterns, including work anchors for long-tour splits. Global calibration
+streams every file; a canton fit reads only that canton's files.
+
+First-visit location IDs are assigned with batched Polars window operations.
+This preserves each tour's visit order without a Python coordinate dictionary
+per tour. Residence grouping, pattern metadata and Parquet operations remain in
+Polars/NumPy; JAX handles repeated fixed-shape numerical sampling. A representative
+10,000-person preparation benchmark reduced visit-pattern construction from
+about 0.435 seconds to 0.073 seconds with identical pattern IDs and metadata.
+
+Feasible sequences use vehicle/history state graphs rather than an exponentially
+large alternatives table. When reading a batch, the sampler compiles one plan per
+stored pattern, rather than inspecting every tour's geometry again. It groups
+matching plans once and evaluates them together with NumPy. Per-person/tour random
+streams, passenger history, car/bike continuity and the exact whole-tour logit
+distribution are preserved. Temporary matrices are chunked by both group size
+and an estimated 32 MiB workspace budget; an unusually large individual tour still
+requires its own graph and arrays.
 
 Inspect any batch directly:
 
 ```python
 import polars as pl
 
-batch = pl.read_parquet("/path/to/stage.cache/tours_batch_num0.parquet")
+batch = pl.read_parquet("/path/to/stage.cache/canton_geneva/tours_batch_num0.parquet")
 print(batch.select("trip_id", "person_id", "tour_index", "utility_car", "utility_pt"))
 ```
 
@@ -139,7 +171,7 @@ from mode_choice.selection.mode_choice import ModeChoice
 from mode_choice.selection.sampler import TourSampler
 
 with ModeChoice(batch_paths, seed=42, sampler=TourSampler(method="probability"),
-                cache_prepared=True) as model:
+                cache_prepared=False) as model:
     choices = model.run()  # Polars: trip_id, mode
     adjusted = model.run(delta=[0.2, 0.0, 0.0, 0.0, 0.0])
 ```
@@ -149,18 +181,64 @@ passenger. `canton="Zurich"` restricts an evaluation to that residence canton.
 `draw_index=N` requests a reproducible new random draw; calibration uses zero
 for stable comparisons. `last_counts` counts trips longer than 1 metre in the
 same mode order, using retained numeric masks rather than repeated grouping.
+Global, cantonal and expected-share calibration all exclude nonfinite distances
+and trips of 1 metre or less, matching mode-share analysis. Short legs still take
+part in tour choice. Fixed loop/`remote_walk` tours never enter share calculations.
 
-Every call traverses and reads the batch files. With prepared caching enabled,
-group boundaries, visit patterns, split plans and random buffers are reused;
-file modification invalidates the corresponding cached preparation. Routing,
-costs and base utilities are never recomputed during selection. Parquet files
-are stable stage artifacts, not per-calibration-iteration output.
+By default, selection and calibration retain prepared arrays for the current
+fit. Repeated evaluations reuse trip identifiers, utilities, group boundaries,
+plans and cached random draws without rereading Parquet files. Person batches
+contain at most 15,000 persons and preserve complete days and residence cantons.
+This trades RAM for speed; a global fit can retain the whole eligible population.
+The context manager and calibration cleanup release reservations on errors.
 
-Normal `run` streams one prepared batch at a time. Calibration retains prepared
-arrays by default; set `mode_choice_cache_prepared_batches: false` to trade some
-speed for lower memory use. Retained preparation scales with the eligible
-population (or the current canton), while random retention has its own bound.
-The context manager and calibration cleanup release reservations on errors too.
+`mode_choice_random_strategy: circular` is the default. One seeded pool of four
+million float64 draws is shared across batches, using about 32 MB plus a short
+wraparound prefix. Stable unsigned person/tour mixing provides each tour's start
+offset; offsets do not depend on Python hashes, batch boundaries or processing
+order. Reusing pool positions intentionally correlates some agents' disturbances.
+The same draws are reused across calibration phases and evaluations.
+
+`mode_choice_random_cache_max_values` sets that pool size. With
+`mode_choice_random_strategy: independent`, it instead limits retained independent
+per-tour draws across the sampler; excess tours regenerate their seeded draws.
+Independent streams remain available when cross-agent noise independence is
+preferred. Prepared arrays, topology caches, JAX and workspaces consume additional
+memory beyond either noise budget.
+
+For lower memory use, set `mode_choice_cache_prepared_batches: false` to stream
+one person batch at a time and release its utility arrays and random reservation
+before reading the next batch. Reduce the person batch size and random budget
+if needed. Output choices still scale with the population size.
+
+File modification invalidates the corresponding metadata and prepared arrays.
+Older mixed-canton files remain readable: their person/canton columns are indexed
+once, then only files containing the requested canton are considered. Rebuilding
+`tours.batches` provides the new partitions and persisted patterns. Existing
+upstream caches are never rewritten by the selector. Routing, costs and static
+utilities are never recomputed during selection or ASC calibration.
+
+### JAX sampling
+
+`mode_choice_sampling_backend: jax` is the default for pipeline and direct sampler
+calls. It enables JIT sampling for common groups while leaving file handling and
+one-time utility preparation in Polars. Set the backend to `numpy` to disable
+JIT, for example for short runs. The JAX backend pads inputs
+to a fixed group size, uses double precision locally and retains at most 16
+compiled kernels. It compiles groups of at least 256 tours with at most eight
+trips when the estimated workspace fits the sampler budget. Smaller groups,
+longer tours and additional patterns use NumPy; kernels are not evicted and
+recompiled repeatedly. Both backends consume the same seeded random tapes.
+
+JAX compilation and dispatch have a cost. In a local CPU comparison using an
+existing 10,000-person / 38,738-trip batch, alternating warmed runs after JAX
+initialization took about 0.173 seconds with NumPy and 0.152 seconds with JAX.
+The first JAX sampling pass took about 2.9 seconds to compile five kernels.
+Individual common 512-tour groups improved more (about 3.7x for probability
+sampling and 1.9x for Gumbel). Choices matched exactly in these checks; these
+measurements do not establish full-national-pipeline speedups. See the
+[JAX benchmarking guidance](https://docs.jax.dev/en/latest/201/profiling.html)
+for compilation, asynchronous execution and warm-up considerations.
 
 ## Routing and costs
 
@@ -170,6 +248,9 @@ The context manager and calibration cleanup release reservations on errors too.
   Server times/distances are converted from seconds/metres to minutes/km.
 - **`pandana`**: Pandana routes car. Optional hourly linkstats
   supply car travel times by corrected departure hour.
+- **`native`**: parallel C++ CCH routes car and trucks, with hourly weighted
+  assignment, BPR congestion and smoothed travel-time updates. See the
+  [native routing guide](routing/native.md) for configuration and convergence.
 
 PT uses Java. Walk and bike are selected independently with
 `mode_choice_walk_routing_backend` and `mode_choice_bike_routing_backend`:
@@ -331,10 +412,12 @@ remains departure-hour travel time; the Java distance coefficient does not chang
 `mode_choice_car_linkstats_path` instead, retaining its hourly fallback/bounding
 rules. Both are optional and their file changes invalidate affected stages.
 
-All tabular processing and stage outputs in this module use Polars. Existing
+Model inputs, utilities, choices and batch processing use Polars. Existing
 GeoPandas spatial helpers and Pandana's network constructor require conversions
-at their API boundaries. MATSim and synthesis exporters convert the final Polars
-population back to Pandas at their own boundary.
+at their API boundaries. The domestic compatibility return preserves its source
+table type: pandas metadata can contain mixed numeric/string donor identifiers
+and Shapely border points that Arrow cannot represent. Only trip keys and modes
+enter Polars for that merge; other source fields, row order and index are retained.
 
 ## Server lifecycle and logs
 
@@ -354,49 +437,120 @@ its console. A background reader captures the port announcement without blocking
 startup and is joined when the process stops. Synpp can remove older logs when
 rebuilding the stage directory.
 
-`run.execute` stops the owned server in `finally`. Client/preparation errors also
+`run.execute` stops the owned server before selection starts, since all routing
+dependencies have completed, and keeps a second cleanup in `finally`. Source
+population trips are loaded only for the final choice merge. Client/preparation errors also
 clean up, with `atexit` covering normal interpreter exit or standalone routing
 runs. A forced process kill cannot run Python cleanup. Cached settings are never
 treated as proof that a server is alive.
 
 ## Calibration and utility semantics
 
+Level `network` runs the full mixed calibration first, then adds personal car
+constants fitted to daily link counts and a soft daily-capacity penalty. The
+default expected-flow method jointly fits stations and canton share bands using
+exact tour covariances and a parallel C++ kernel. Each person's one ASC applies
+to every car leg of their day. Route contributions and H3 groups are prepared
+once; a convex relaxation reports an optimistic global lower bound.
+Its additional evaluation
+budget, sparse implementation and outputs are described in
+[Network count calibration](network_calibration.md).
+
 `mode_choice_calibrate_alphas` enables calibration. The default level, `mixed`,
 first fits global ASCs against national microcensus mode shares with **all canton
 ASCs set to zero**, including any canton effects in the fitted DMC parameters.
 It then holds those calibrated global constants fixed and fits additive
 residence-canton ASCs independently against canton targets, starting from zero.
-This produces usable national constants without requiring canton additions.
+A final national pass then holds the fitted canton additions fixed and adjusts
+only the shared global ASCs. It permits up to five evaluations and uses the
+cantonal tolerance (default `0.002`), stopping early when that tolerance is met.
+
+National share comparisons count **Swiss-resident eligible trips only**. Imported
+French residents still receive the same global ASCs and have their modes selected,
+but their trips enter neither the numerator nor denominator of the national
+calibration shares. Cantonal calibration includes them under `fr` and uses its
+own survey targets. This applies to standalone global fits and the global phase
+of mixed/network calibration. Batch preparation caches the Swiss counting indices;
+single-canton Swiss batches reuse their ordinary counts.
+
+Global calibration permits at most 20 population evaluations. The cantonal phase
+permits at most 50 **shared rounds**. The final national pass permits five more
+evaluations, for at most 75 evaluations in mixed mode.
+By default, global and cantonal fits sum exact whole-tour probabilities through
+`ModeChoice.count_expected`, streaming active cantons' batches and applying their
+separate ASC vectors. They do not generate Gumbel noise or choose modes during
+fitting. Every canton has its own share errors, alpha updates and best evaluated constants. Converged
+cantons drop out of subsequent rounds. The cantonal phase stops once at least
+85% of population cantons meet tolerance; each canton, including `fr`, has equal
+weight. Unrepresented target cantons do not enter this fraction. Remaining
+cantons keep their best evaluated constants. A single final seeded draw creates
+the population; expected and realized shares are reported separately. Network
+calibration defers that draw until its count-fitting stage has finished.
+
+The phase limits can be reduced with
+`mode_choice_calibration_global_max_evaluations` and
+`mode_choice_calibration_canton_max_evaluations`. The final global pass uses
+`mode_choice_calibration_global_refinement_max_evaluations` (default 5). Values
+above the respective phase caps of 20, 50 and 5 are rejected. The older
+`mode_choice_calibration_max_evaluations` remains a shared ceiling for compatibility: lowering it can reduce every phase budget.
 
 Level `global` remains available to adjust only the global ASCs while retaining
 the fitted canton effects. Level `canton` adjusts only the canton additions while
 leaving global constants unchanged. Targets come from `data.microcensus.shares`.
-PT is the fixed reference in every fit. For evaluation index `i` starting at zero:
+PT is the fixed reference in every fit. For update index `i` starting at zero
+and a phase budget of `N` evaluations:
 
 ```text
-beta = min(0.8, 1 - 1 / (0.5 * i + 1))
+beta = 0.5 * min(1, i / max(N - 2, 1))
 alpha_m += (1 - beta) * (log(target_m / simulated_m)
                         - log(target_pt / simulated_pt))
 ```
 
+Each fit increases damping linearly from zero to 0.5 across its permitted
+updates, reducing the applied log-ratio correction from 100% to 50%. The final
+evaluation checks the last update, so `N` evaluations permit `N - 1` updates.
+Fits that converge early stop before reaching the final damping; a budget of
+two evaluations permits one full update, and one evaluation permits no update.
+
 The logarithms floor shares at `1e-6`. Convergence requires the maximum absolute
-share error to meet the configured tolerance. If it does not, the best evaluated
+share error to meet the phase's tolerance: `mode_choice_calibration_tolerance`
+defaults to `0.001` for global fits (0.1 percentage points), and
+`mode_choice_calibration_canton_tolerance` defaults to `0.002` for canton fits
+(0.2 percentage points). The existing tolerance option now controls only the
+global phase. These phase tolerances also apply to mixed calibration before
+network fitting; the network phase retains its separate cantonal share band.
+If a fit does not meet its tolerance, the best evaluated
 constants and their matching choices are retained, with a warning and diagnostics.
-Calibration calls `ModeChoice.run`; it does not own a second selection loop.
+The default `mode_choice_calibration_share_method: expected` uses the exact tour
+distribution, including vehicle continuity and passenger history. The C++ kernel
+is selected with `mode_choice_calibration_expectation_backend: cpp`; `numpy` is
+also available. `mode_choice_calibration_share_method: sampled` retains the
+previous seeded sampling method. The final population still uses the configured
+Gumbel/probability sampler. Calibration does not own a separate tour-choice model.
 Mixed calibration cancels the original canton effects and applies phase-specific
 global offsets to prepared utilities in memory; it never rewrites batch files or
 repeats routing. Topology caches remain reusable between phases. Its diagnostics
-include the national fit under `global` and individual fits under `cantons`;
-total evaluations and convergence cover both phases. Final choices use the
+include the initial national fit under `global`, the canton-phase fits under
+`cantons`, and the final national fit under `global_refinement`. `final_cantons`
+records canton shares and errors in the retained final national evaluation.
+The final global adjustment can move cantons outside tolerance; the overall
+`converged` flag requires the final national tolerance and 85% of final canton
+shares within tolerance. This diagnostic needs no additional evaluation.
+`evaluations` counts population passes across all three phases, `cantonal_rounds`
+counts shared rounds and `canton_evaluations` records the sum of per-canton
+observations within those rounds. The latter can exceed 75 without additional
+population passes. Final choices use the
 calibrated global constants plus each person's calibrated canton additions.
 
 Final artifacts in `run`'s cache directory are `choices.parquet` (`trip_id`, `mode`)
 and, when calibrating, `calibrated_parameters.yml` and `calibration.json`.
+The choices file is written before loading and merging the domestic compatibility
+table, so a metadata-conversion failure does not discard completed choices.
 The input parameter files are unchanged. MATSim's separate model/calibration
 configuration is not silently replaced by population-calibrated parameters.
 
-The sampler supports both probability sampling and Gumbel sampling of the exact
-whole-tour distribution. Car and bike positions persist across subtours and
+The sampler uses Gumbel sampling by default and also supports probability
+sampling of the exact whole-tour distribution. Car and bike positions persist across subtours and
 computational splits; both must return to the original home location. Long tours
 split preferentially at work, otherwise near the middle. Splitting does not
 reset vehicle availability or change the seeded result. Random streams use the
@@ -436,17 +590,24 @@ are declared and checked by `routing.options.configure(context)`:
 mode_choice_car_routing_backend: java
 use_marouter_in_mode_choice: true
 route_population_once: false
-mode_choice_person_batch_size: 10000
-mode_choice_sampling_method: probability  # or gumbel
+mode_choice_person_batch_size: 15000
+mode_choice_sampling_method: gumbel  # Default; probability is also available.
+mode_choice_sampling_backend: jax  # default; numpy disables JIT sampling
+mode_choice_sampling_group_size: 512  # maximum tours per vectorized draw
 mode_choice_max_trips_per_tour: 8
-mode_choice_cache_prepared_batches: true  # retained between calibration evaluations
+mode_choice_cache_prepared_batches: true  # false streams batches to reduce memory use
 mode_choice_cache_max_entries: 1024
 mode_choice_cache_max_edges: 200000
-mode_choice_random_cache_max_values: 2000000  # at most 16 MB of retained draws
+mode_choice_random_strategy: circular  # independent retains separate per-tour streams
+mode_choice_random_cache_max_values: 4000000  # shared pool: about 32 MB
 mode_choice_calibrate_alphas: false
-mode_choice_calibration_level: mixed  # default; global and canton remain available
-mode_choice_calibration_max_evaluations: 50
-mode_choice_calibration_tolerance: 0.0001
+mode_choice_calibration_level: mixed  # also global, canton, or network (mixed then link counts)
+mode_choice_calibration_global_max_evaluations: 20
+mode_choice_calibration_canton_max_evaluations: 50
+mode_choice_calibration_global_refinement_max_evaluations: 5
+mode_choice_calibration_max_evaluations: 50  # legacy shared ceiling
+mode_choice_calibration_tolerance: 0.001  # global: 0.1 percentage points
+mode_choice_calibration_canton_tolerance: 0.002  # canton: 0.2 percentage points
 mode_choice_routing_batch_size: 2048
 mode_choice_server_chunk_size: 65536
 ```
@@ -580,3 +741,32 @@ Mode-choice stages use `@monitored` from `scripts.monitoring`. Runtime, process-
 memory and restart checkpoints are stored separately from SUMO in
 `<working_directory>/mode_choice_monitoring/` (`performance.json` and `state.json`).
 Its figure is written directly to `<output_path>/<output_id>/monitoring/mode_choice.png`. See [shared stage monitoring](../scripts/monitoring.md).
+
+
+### Imported French residents
+
+When `include_external_population` is enabled, ordinary trips from
+`external_population_folder` participate in mode choice. This is distinct from
+generated `crossborder` agents, which retain their modes. Eligibility still
+excludes airport/border and loop/remote-walk tours. The prepared scenario supplies
+normalized licence, availability, sex, subscription and home attributes; imported
+household ages supply household size and child counts. Household ownership and
+income-class coding use the same DMC feature equations as domestic residents.
+
+External residents use canton ID -1, name `fr`, and neutral Swiss MS-region
+indicators. Their utility includes the global mode ASC plus the corresponding
+`swissCanton.<mode>[fr]` ASC. Existing `fr` coefficients are reused, and cantonal
+and periodic network-phase share calibration consume the existing `fr` survey
+target row. No separate model is estimated. French destinations outside
+Switzerland retain their imported spatial attributes instead of being assigned
+the nearest Swiss city. Global ASC calibration compares Swiss-resident trips only
+with the unchanged Swiss national target; French residents share the resulting
+global ASCs and participate in the subsequent `fr` canton fit.
+
+`mode_choice.choices` reads the full chosen-mode artifact and resolves its keys
+against the eligible prepared trip inventory. Final population preparation and
+route reuse consume that full result, so external selected modes reach MATSim.
+The older domestic trip-table return from `mode_choice.run` remains available to
+`synthesis.output` and existing domestic consumers. Eqasim share analysis uses
+the common eligibility helper and includes French residents under its existing
+external-population analysis controls.

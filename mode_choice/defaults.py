@@ -4,18 +4,31 @@ Fitted coefficients/scales stay in the DMC parameter files; shared estimation
 settings come from dmc.static_parameters. Override runtime defaults in config_dib_10.yml.
 """
 from scripts.monitoring import monitored
+from synthesis.prepared.schema import PRIMARY_HOME_PURPOSE
 
 MODES = ("car", "pt", "bike", "walk", "car_passenger")
 VEHICLE_MODES = {MODES.index("car"): 0, MODES.index("bike"): 1}
 SAMPLING_METHODS = ("probability", "gumbel")
 
-PERSON_BATCH_SIZE = 10_000
+PERSON_BATCH_SIZE = 15_000
 ROUTING_BATCH_SIZE = 2_048
-SAMPLING_METHOD = "probability"
+SAMPLING_METHOD = "gumbel"
+SAMPLING_BACKEND = 'jax'
 MAX_TRIPS_PER_SEGMENT = 8
 CACHE_MAX_ENTRIES = 1_024
 CACHE_MAX_EDGES = 200_000
-RANDOM_CACHE_MAX_VALUES = 2_000_000
+RANDOM_CACHE_MAX_VALUES = 4_000_000
+RANDOM_STRATEGY = "circular"
+SAMPLING_GROUP_SIZE = 512
+SAMPLING_WORKSPACE_BYTES = 32 * 1024 * 1024
+SAMPLING_BACKENDS = ('numpy', 'jax')
+JAX_SAMPLING_MAX_KERNELS = 16
+JAX_SAMPLING_MIN_TOURS = 256
+JAX_SAMPLING_MAX_TRIPS = 8
+CALIBRATION_GLOBAL_MAX_EVALUATIONS = 20
+CALIBRATION_CANTON_MAX_EVALUATIONS = 50
+CALIBRATION_GLOBAL_REFINEMENT_MAX_EVALUATIONS = 5
+CALIBRATION_CANTON_CONVERGED_FRACTION = 0.85
 
 RUN_DEFAULTS = {
     "walk_speed_m_per_s": 1.3,
@@ -31,23 +44,31 @@ RUN_DEFAULTS = {
     "mode_choice_cache_max_entries": CACHE_MAX_ENTRIES,
     "mode_choice_cache_max_edges": CACHE_MAX_EDGES,
     "mode_choice_random_cache_max_values": RANDOM_CACHE_MAX_VALUES,
+    "mode_choice_random_strategy": RANDOM_STRATEGY,
     "mode_choice_cache_prepared_batches": True,
+    "mode_choice_sampling_group_size": SAMPLING_GROUP_SIZE,
+    "mode_choice_sampling_backend": SAMPLING_BACKEND,
 }
 # Population ASC calibration; independent of MATSim's own calibration.
 CALIBRATION_DEFAULTS = {
+    "mode_choice_calibration_share_method": "expected",
+    "mode_choice_calibration_expectation_backend": "cpp",
     "mode_choice_calibrate_alphas": False,
     "mode_choice_calibration_level": "mixed",
     "mode_choice_calibration_max_evaluations": 50,
-    "mode_choice_calibration_tolerance": 1e-4,
+    "mode_choice_calibration_global_max_evaluations": CALIBRATION_GLOBAL_MAX_EVALUATIONS,
+    "mode_choice_calibration_canton_max_evaluations": CALIBRATION_CANTON_MAX_EVALUATIONS,
+    "mode_choice_calibration_global_refinement_max_evaluations": CALIBRATION_GLOBAL_REFINEMENT_MAX_EVALUATIONS,
+    "mode_choice_calibration_tolerance": 0.001,
+    "mode_choice_calibration_canton_tolerance": 0.002,
 }
-CALIBRATION_LEVELS = ("global", "canton", "mixed")
+CALIBRATION_LEVELS = ("global", "canton", "mixed", "network")
 CALIBRATION_CANTON_COLUMN = "canton_name_en"
 CANTON_ALPHA_KEYS = {mode: f"swissCanton.{'cp' if mode == 'car_passenger' else mode}" for mode in MODES}
 CALIBRATION_REFERENCE_MODE = "pt"
 CALIBRATION_REFERENCE_INDEX = MODES.index(CALIBRATION_REFERENCE_MODE)
 CALIBRATION_SHARE_FLOOR = 1e-6
-CALIBRATION_MAX_INERTIA = 0.8
-CALIBRATION_DAMPING_RATE = 0.5
+CALIBRATION_MAX_INERTIA = 0.5
 CALIBRATION_MIN_DISTANCE_KM = 1e-3
 ALPHA_KEYS = {mode: f"{'cp' if mode == 'car_passenger' else mode}.alpha_u" for mode in MODES}
 CALIBRATION_COLUMNS = (
@@ -55,7 +76,7 @@ CALIBRATION_COLUMNS = (
     "origin_x", "origin_y", "destination_x", "destination_y",
     "euclidean_distance_km", *(f"utility_{mode}" for mode in MODES),
 )
-CAR_ROUTING_BACKENDS = ("java", "pandana")
+CAR_ROUTING_BACKENDS = ("java", "pandana", "native")
 ACTIVE_ROUTING_BACKENDS = ("java", "python")
 ACTIVE_ROUTING_DEFAULTS = {
     "mode_choice_walk_routing_backend": "python",
@@ -76,7 +97,7 @@ DISTANCE_COST_INTERACTION = RUN_DEFAULTS["distance_cost_interaction"]
 INCOME_COST_INTERACTION = RUN_DEFAULTS["income_cost_interaction"]
 
 HOME_PURPOSES = ("home", "home_secondary")
-TOUR_HOME_PURPOSE = "home"
+TOUR_HOME_PURPOSE = PRIMARY_HOME_PURPOSE
 WORK_PURPOSES = ("work", "work_secondary")
 DESTINATION_PURPOSES = {
     "home": HOME_PURPOSES, "work": WORK_PURPOSES,
@@ -142,12 +163,18 @@ ROUTER_CONFIG_INPUTS = {
 # Stage output contracts.
 SOURCE_TRIP_ID = "source_trip_id"
 TOUR_BATCH_FILENAME = "tours_batch_num{i}.parquet"
+TOUR_BATCH_DIRECTORY = "canton_{canton}"
+TOUR_PATTERN_COLUMN = "tour_pattern_id"
+TOUR_CANTON_METADATA = "mode_choice.canton"
+TOUR_PATTERNS_METADATA = "mode_choice.tour_patterns"
 ROUTING_VARIABLE_STAGES = tuple(f"mode_choice.routing_variables.{mode}" for mode in MODES)
 COST_STAGES = ("mode_choice.costs.car", "mode_choice.costs.pt")
 AVAILABILITY_COLUMNS = tuple(f"{mode}_availability" for mode in MODES)
 PERSON_AVAILABILITY_COLUMNS = ("car_availability", "bike_availability")
 PASSENGER_HISTORY_COLUMNS = ("passenger_history_beta", "passenger_any_history_beta")
-TOUR_BATCH_COLUMNS = ("trip_id", *CALIBRATION_COLUMNS, CALIBRATION_CANTON_COLUMN, *PASSENGER_HISTORY_COLUMNS)
+TOUR_BATCH_COLUMNS = ("trip_id", *CALIBRATION_COLUMNS, CALIBRATION_CANTON_COLUMN, *PASSENGER_HISTORY_COLUMNS, TOUR_PATTERN_COLUMN)
+SELECTION_BATCH_COLUMNS = tuple(column for column in TOUR_BATCH_COLUMNS if column not in (
+    'origin_x', 'origin_y', 'destination_x', 'destination_y', 'preceding_purpose'))
 PT_ROUTING_COLUMNS = (
     "pt_total_travel_time_min", "pt_total_distance_km", "pt_in_vehicle_time_min", "pt_in_vehicle_distance_km",
     "pt_access_egress_time_min", "pt_transfer_time_min", "pt_transfers",

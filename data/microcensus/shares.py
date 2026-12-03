@@ -156,8 +156,8 @@ def load_clean_trips(context):
         - non-missing ``household_weight`` and ``person_weight``
         - ``crowfly_distance`` > 1
         - mode in ``{"car", "pt", "bike", "walk", "car_passenger"}``
-    5) Keeps only trips whose origin and destination coordinates lie within the Swiss border
-        polygon (loaded from ``data.spatial.swiss_border``).
+    5) Keeps only trips whose origin and destination coordinates lie within the simulation
+        region (loaded as a Shapely geometry from ``data.spatial.simulation_region``).
     Parameters
     ----------
     context : object
@@ -193,13 +193,12 @@ def load_clean_trips(context):
             (trips["mode"].isin(modes)) )
     trips = trips[sel].reset_index(drop=True)
 
-    # keep only trips within switzerland
-    df_switzerland = context.stage("data.spatial.simulation_region")
-    ch_polygon = df_switzerland.buffer(0).iloc[0]
-    inside_origin = contains_xy(ch_polygon, trips["origin_x"].values, trips["origin_y"].values)
-    inside_destination = contains_xy(ch_polygon, trips["destination_x"].values, trips["destination_y"].values)
-    within_ch = inside_origin&inside_destination
-    trips = trips[within_ch].reset_index(drop=True)
+    # Keep both endpoints inside the simulated region, including external areas.
+
+    region = context.stage("data.spatial.simulation_region").buffer(0)
+    inside_origin = contains_xy(region, trips["origin_x"].values, trips["origin_y"].values)
+    inside_destination = contains_xy(region, trips["destination_x"].values, trips["destination_y"].values)
+    trips = trips[inside_origin & inside_destination].reset_index(drop=True)
 
     # merge same trips
     # trips = merge_same_trips(context, trips)

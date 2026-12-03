@@ -28,7 +28,8 @@ def configure_mode(context, mode):
     if context.config("route_population_once"):
         context.stage("mode_choice.routing.eqasim.preparation")
         context.stage("mode_choice.routing.eqasim.config")
-    if mode == "car" and (context.config("use_marouter_in_mode_choice") or context.config("route_population_once")):
+    if mode == "car" and car_backend(context) == 'java' and (context.config("use_marouter_in_mode_choice") or context.config("route_population_once")
+                          or options.network_calibration_enabled(context)):
         context.stage("mode_choice.routing.eqasim.road_requests")
 
 
@@ -61,7 +62,8 @@ def route_mode(context, mode, *, compute_cost=None):
     try:
         ensure_server_started(context)
         output = Path(context.path()) / f"{mode}_routes.csv"
-        mixed = mode == "car" and (context.config("use_marouter_in_mode_choice") or context.config("route_population_once"))
+        mixed = mode == "car" and (context.config("use_marouter_in_mode_choice") or context.config("route_population_once")
+                                  or options.network_calibration_enabled(context))
         source = context.stage("mode_choice.routing.eqasim.road_requests" if mixed else "mode_choice.routing.eqasim.requests")
         if context.config("route_population_once") and mode != "pt":
             source = endpoints.compatible_requests(context, source, Path(context.path()) / "routable_requests.csv", None if mixed else mode)
@@ -70,6 +72,12 @@ def route_mode(context, mode, *, compute_cost=None):
         # forbids driving; the passenger stage can reuse these zero-flow probes.
         result = read_results(output, "identifier", columns, mode=["car", "car_passenger"] if mixed else None).with_columns(
             pl.col(f"{mode}_travel_time_min") / 60, pl.col(f"{mode}_distance_km") / 1000)
+        if mixed:
+            requested = pl.read_csv(source, columns=["identifier"], schema_overrides={"identifier": pl.String}).rename({"identifier": "trip_id"})
+            if result.select("trip_id").join(requested, on="trip_id", how="anti").height:
+                raise ValueError("Road router returned unknown trip identifiers")
+            # Fixed traffic remains in the route export, not in DMC feature tables.
+            result = result.join(trips.select("trip_id"), on="trip_id", how="semi")
         result = complete_routes(trips, result, [f"{mode}_travel_time_min"])
         return save_costs(context, result, mode) if compute_cost else result
     except BaseException:

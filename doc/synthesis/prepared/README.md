@@ -1,6 +1,6 @@
 # Prepared scenario tables and MATSim XML writers
 
-The four preparation stages under `synthesis.prepared` assemble cached,
+The preparation stages under `synthesis.prepared` assemble cached,
 inspectable dataframes without writing XML. Existing stage names remain the
 serialization entry points and keep returning their original `.xml.gz` paths:
 
@@ -16,6 +16,45 @@ MATSim. The unused empty `ready` placeholders are replaced by `synthesis.prepare
 only their prepared stage plus writer configuration (population compression).
 All raw-data dependencies and scenario-population switches belong to preparation.
 No full scenario build or simulation is required to test or inspect these stages.
+
+## One complete scenario before mode choice
+
+`synthesis.prepared.population_base` is the authoritative assembly stage. It
+normalizes domestic plans, applies corrected departures, appends external and
+cross-border populations, prepares freight/LCV and background crossings, and
+injects airport plans. Airport residents' ordinary plans are removed here.
+It has no dependency on mode choice. Facilities and vehicles consume this base,
+so they can be prepared for routing without a dependency cycle.
+
+`synthesis.prepared.trips` calls the reusable `get_all_trips(population)` helper
+and returns a Polars view of every exported leg. It pairs prepared activities
+and uses the same normalized optional demand tables as the population writer.
+The view includes stable `trip_id`, MATSim `person_id`, `trip_index`, endpoint
+coordinates/facility IDs, departure/arrival times, mode and vehicle identity.
+Freight/LCV keep their existing prefixed request identifiers.
+
+Each trip has `population_kind`, `tour_index`, `mode_choice_eligible`, and
+`mode_choice_exclusion`. Ordinary resident and imported external-population tours are selectable.
+Generated cross-border agents, airport plans, freight/LCV and background crossing
+agents are fixed. External residents use the `fr` residence key and its mode ASCs. A border/airport activity, loop mode or remote walk makes its complete
+resident tour fixed, preserving vehicle continuity. Non-travellers produce no
+trip rows. Classification happens after all scenario replacements and filtering.
+
+`mode_choice.data.trips` selects eligible rows from this shared view. Model
+features use its coordinates and departure times. The mixed road request also
+includes fixed car/truck traffic from this view with weight one, and passenger
+probes with weight zero. Fixed background traffic contributes to count calibration,
+but cannot enter mode-share calibration's eligible-tour batches. External resident
+choices do enter those batches and the eqasim share analysis.
+
+The public `synthesis.prepared.population` stage reads the base and applies only
+eligible chosen modes to a copied activity table. Optional populations remain
+in that same bundle. It preserves the population writer's return contract;
+`mode_choice.choices` exposes all selected agent/trip keys and modes, including
+external residents. `mode_choice.run` preserves its domestic trip-table contract for existing
+consumers such as `synthesis.output`. No `trips_raw`/`activities_raw` stages are
+introduced. When mode choice is disabled the public population stage returns
+the base directly.
 
 ## Return contracts
 

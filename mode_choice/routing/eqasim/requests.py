@@ -14,8 +14,7 @@ def configure(context):
     if context.config("route_population_once"):
         context.stage("mode_choice.routing.eqasim.preparation")
         context.stage("mode_choice.routing.eqasim.config")
-        context.stage("synthesis.population.spatial.locations")
-        context.stage("synthesis.population.models.subscriptions")
+        context.stage("synthesis.prepared.trips")
 
 
 @monitored
