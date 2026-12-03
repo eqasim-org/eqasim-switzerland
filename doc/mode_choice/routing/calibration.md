@@ -1,15 +1,15 @@
 # Shared route-preference calibration
 
-This optional calibration runs after initial mixed mode-share calibration and
+This calibration is enabled by default and runs after initial mixed mode-share calibration and
 before personal daily car-ASC calibration. Its sequence is
 **mixed → (routing → mixed), up to five times → personal ASCs**. The shared
 passes retain the latest routing coefficients and global/canton ASCs. The fitted
 routing coefficients then remain fixed during personal ASC calibration; its
 periodic congestion refreshes continue using the same native engine and paths.
 
-## Enable
+## Defaults and activation
 
-Add these options in the configuration's `config` section:
+These are the defaults when population mode choice is enabled:
 
 ```yaml
 mode_choice_car_routing_backend: native
@@ -22,7 +22,9 @@ mode_choice_network_reroute_storage: memory
 mode_choice_routing_calibration_enabled: true
 ```
 
-Routing calibration is disabled by default. Configuration validation rejects
+`mode_choice_calibrate_alphas: false` disables the entire calibration sequence.
+The route-preference switch applies within network calibration; global, canton
+and mixed levels skip this layer. Configuration validation rejects
 incompatible backends and calibration settings. Threads come from `threads`.
 Defaults and parameter bounds are declared together in
 `mode_choice/calibration/routing_calibration/settings.py`.
@@ -172,7 +174,7 @@ misalignment and nonfinite weights fail before optimization.
 | `calibration_distance_min_fraction` | 0.1 | Distance floor as a fraction of the original calibrated reference |
 | `calibration_distance_max_fraction` | 1.0 | Default distance cap as a fraction of the original calibrated reference |
 | `calibration_penalty_max` | 0.5 | Default cap on each hierarchy/city coefficient; zero remains allowed |
-| `calibration_max_pool_gib` | 8 | Retained route-pool budget; excludes the base graph and transient construction buffers |
+| `calibration_max_pool_gib` | 96 | Retained route-pool ceiling, allocated as needed; excludes the base graph and transient construction buffers |
 
 All other options and validation rules are in `settings.py`. Assignment logs
 show hourly iteration counts, flow change, travel-time residual and elapsed

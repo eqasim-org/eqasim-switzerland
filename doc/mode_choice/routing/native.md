@@ -3,7 +3,7 @@
 For count-guided distance, hierarchy and city-centre preferences, see
 [shared route-preference calibration](calibration.md).
 
-Select this backend in the configuration's `config` section:
+This is the default road backend. Its settings can be explicit in the configuration's `config` section:
 
 ```yaml
 mode_choice_car_routing_backend: native
@@ -11,10 +11,18 @@ mode_choice_native_turn_restrictions: true
 threads: 24
 ```
 
-Java remains the default car backend. Selecting `native` replaces Java car/truck
+Native replaces Java car/truck
 routing and MARouter assignment; `use_marouter_in_mode_choice` applies only to
 the Java car backend. PT, walking and cycling retain their independent backend
 choices. Java can still prepare the simulation's facility endpoints or route PT.
+
+Full link itineraries for candidate cars, fixed road cars, freight and LCVs are
+always written to `car_routes.csv`, including when
+`mode_choice_calibrate_alphas: false`. Network calibration retains final paths in
+its checkpoint; `routing.eqasim.exports.road_routes_path(context)` selects those
+when available. Saving paths is independent of `route_population_once`, which
+controls their reuse by the downstream MATSim population router. Pandana remains
+a travel-time/distance backend and does not produce full link itineraries.
 
 ## Stages and runtime
 

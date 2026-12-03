@@ -1,15 +1,21 @@
 # Network count calibration
 
-Set these options to run mixed share calibration first, then fit personal car
-constants against daily traffic counts:
+Population mode choice uses native routing and network calibration by default.
+It runs mixed shares and route-preference fitting before personal car constants
+against daily traffic counts. The main defaults are:
 
 ```yaml
 mode_choice_calibrate_alphas: true
 mode_choice_calibration_level: network
-mode_choice_car_routing_backend: native  # java is also supported
+mode_choice_car_routing_backend: native
 mode_choice_network_method: expected
 mode_choice_network_max_evaluations: 200
 ```
+
+`mode_choice_calibrate_alphas: false` skips every calibration layer while road
+itineraries remain available. Java supports fixed-route network calibration when
+both `mode_choice_routing_calibration_enabled` and `mode_choice_network_reroute`
+are false. Selecting only `global`, `canton` or `mixed` also skips the network layer.
 
 Mixed calibration includes the initial global fit, the 85%-coverage canton fit
 and up to five final global evaluations at cantonal tolerance. Its initial

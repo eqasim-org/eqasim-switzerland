@@ -1,4 +1,4 @@
-"""Collect selected Java itineraries for RunPopulationRouting --routes-path."""
+"""Collect selected native/Java itineraries for RunPopulationRouting --routes-path."""
 import json
 from pathlib import Path
 

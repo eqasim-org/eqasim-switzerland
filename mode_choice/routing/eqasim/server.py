@@ -95,8 +95,7 @@ def execute(context):
                "--use-rust-pt-router", str(context.config("mode_choice_use_rust_pt_router")).lower(),
                "--marouter-seed", str(context.config("random_seed")),
                "--marouter-sample-size", str(context.config("input_downsampling")),
-               "--export-routes", str(context.config("route_population_once") or context.config("prepare_sumo")
-                                      or options.network_calibration_enabled(context)).lower(),
+               "--export-routes", "true",
                "--host", "127.0.0.1", "--port", "0",
                "--threads", str(sizes["threads"]), "--batch-size", str(sizes["mode_choice_routing_batch_size"]),
                "--chunk-size", str(sizes["mode_choice_server_chunk_size"])]

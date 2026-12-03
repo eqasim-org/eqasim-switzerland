@@ -1,7 +1,7 @@
 """Shared routing option declarations and compatibility checks."""
 from pathlib import Path
 
-from mode_choice.defaults import CAR_ROUTING_BACKENDS
+from mode_choice.defaults import CAR_ROUTING_BACKENDS, ROUTING_DEFAULTS
 from mode_choice.calibration.network_calibration.settings import enabled as network_calibration_enabled
 from mode_choice.calibration.network_calibration.settings import configure_activation
 
@@ -11,7 +11,7 @@ def configure(context):
     context.config("use_marouter_in_mode_choice", True)
     context.config("route_population_once", False)
     context.config("prepare_sumo", False)
-    context.config("mode_choice_car_routing_backend", "java")
+    context.config("mode_choice_car_routing_backend", ROUTING_DEFAULTS['mode_choice_car_routing_backend'])
     context.config("java_memory", "50G", volatile=True)
     for name in ("use_marouter_in_mode_choice", "route_population_once", "prepare_sumo"):
         if not isinstance(context.config(name), bool):

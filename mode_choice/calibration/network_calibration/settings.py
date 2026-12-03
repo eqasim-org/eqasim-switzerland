@@ -12,7 +12,7 @@ NUMERICAL_TOLERANCE = 1e-8
 @dataclass(frozen=True)
 class Settings:
     count_loss: str = 'mse'
-    reroute: bool = False
+    reroute: bool = True
     reroute_storage: str = 'memory'
     reroute_warmup_evaluations: int = 20
     reroute_interval: int = 10

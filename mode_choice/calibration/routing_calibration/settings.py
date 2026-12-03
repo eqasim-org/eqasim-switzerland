@@ -9,7 +9,7 @@ PREFIX = 'mode_choice_routing_'
 
 @dataclass(frozen=True)
 class Settings:
-    calibration_enabled: bool = False
+    calibration_enabled: bool = True
     calibration_rounds: int = 5
     calibration_max_evaluations: int = 40
     calibration_tolerance: float = .001
@@ -23,7 +23,7 @@ class Settings:
     calibration_temperature: float = 120.
     calibration_assignment_iterations: int = 24
     calibration_assignment_tolerance: float = .01
-    calibration_max_pool_gib: float = 8.
+    calibration_max_pool_gib: float = 96.
     calibration_bounds: tuple | None = None
     calibration_distance_min_fraction: float = .1
     calibration_distance_max_fraction: float = 1.

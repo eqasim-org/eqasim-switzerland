@@ -3,7 +3,15 @@
 This package applies the existing `dmc.parameter_files` model to home-based tours. It does
 not fit a second model. JAX and Biogeme exports use the same parameter schema.
 Global mode constants **plus residence-canton offsets** enter the base utilities;
-optional population calibration adjusts those constants further.
+population calibration adjusts those constants further by default.
+
+When mode choice is enabled, the default uses native C++ road routing and runs
+mixed share calibration, up to five route-choice/mixed passes, then daily personal
+car-ASC calibration against counts. Set `mode_choice_calibrate_alphas: false` to
+disable all calibration with one switch. Native and Java road itineraries remain
+available in `car_routes.csv` in either case, including fixed background cars,
+freight and LCVs. `routing.eqasim.exports.road_routes_path(context)` resolves the
+final calibrated routes or the initial routes when calibration is disabled.
 
 The Synpp stage `dmc.parameter_files` selects or produces the mode and cost YAML
 files. `dmc.parameters` contains their shared `Parameters` container, the fitted
@@ -248,7 +256,7 @@ for compilation, asynchronous execution and warm-up considerations.
   Server times/distances are converted from seconds/metres to minutes/km.
 - **`pandana`**: Pandana routes car. Optional hourly linkstats
   supply car travel times by corrected departure hour.
-- **`native`**: parallel C++ CCH routes car and trucks, with hourly weighted
+- **`native` (default)**: parallel C++ CCH routes car and trucks, with hourly weighted
   assignment, BPR congestion and smoothed travel-time updates. See the
   [native routing guide](routing/native.md) for configuration and convergence.
 
@@ -266,6 +274,7 @@ overridden in the pipeline config. For example, Java car with Python walk/bike:
 
 ```yaml
 mode_choice_car_routing_backend: java
+mode_choice_calibrate_alphas: false  # Use Java routing without native network calibration.
 mode_choice_walk_routing_backend: python
 mode_choice_bike_routing_backend: python
 ```
@@ -274,7 +283,7 @@ Walk/bike do not inherit the car backend.
 
 ### Macroscopic road assignment and route reuse
 
-The default `use_marouter_in_mode_choice: true` enables the incremental BPR road
+With the Java car backend, `use_marouter_in_mode_choice: true` enables the incremental BPR road
 assignment in eqasim commit `ffcd5ade6a596c0f8a586cdd9de09e06fc2e3253`.
 `routing.eqasim.road_requests` combines the eligible population's car alternatives and
 all enabled `synthesis.freight.trips` / `synthesis.lcv.trips` in **one** request.
@@ -311,13 +320,13 @@ assignment multipliers, with a warning that the target exceeds available trips.
 Calibration reuses these weighted routes; it does not reassign roads for each ASC
 iteration. This is a target-based congestion approximation before final choices.
 
-Set `route_population_once: true` (default false) to reuse the Java itineraries:
+Set `route_population_once: true` (default false) to reuse native/Java itineraries:
 
 ```yaml
 enable_mode_choice: true
 use_marouter_in_mode_choice: true
 route_population_once: true
-mode_choice_car_routing_backend: java
+mode_choice_car_routing_backend: native
 ```
 
 `routing.eqasim.preparation` runs Java's normal facility placement and freight relocation
@@ -446,7 +455,7 @@ treated as proof that a server is alive.
 
 ## Calibration and utility semantics
 
-Level `network` runs the full mixed calibration first, then adds personal car
+The default level `network` runs mixed and route-choice calibration first, then adds personal car
 constants fitted to daily link counts and a soft daily-capacity penalty. The
 default expected-flow method jointly fits stations and canton share bands using
 exact tour covariances and a parallel C++ kernel. Each person's one ASC applies
@@ -456,7 +465,7 @@ Its additional evaluation
 budget, sparse implementation and outputs are described in
 [Network count calibration](network_calibration.md).
 
-`mode_choice_calibrate_alphas` enables calibration. The default level, `mixed`,
+`mode_choice_calibrate_alphas` is true by default. The mixed share-calibration phase
 first fits global ASCs against national microcensus mode shares with **all canton
 ASCs set to zero**, including any canton effects in the fitted DMC parameters.
 It then holds those calibrated global constants fixed and fits additive
@@ -587,7 +596,7 @@ Model defaults and stage contracts are in `defaults.py`. The new routing flags
 are declared and checked by `routing.options.configure(context)`:
 
 ```yaml
-mode_choice_car_routing_backend: java
+mode_choice_car_routing_backend: native
 use_marouter_in_mode_choice: true
 route_population_once: false
 mode_choice_person_batch_size: 15000
@@ -600,8 +609,10 @@ mode_choice_cache_max_entries: 1024
 mode_choice_cache_max_edges: 200000
 mode_choice_random_strategy: circular  # independent retains separate per-tour streams
 mode_choice_random_cache_max_values: 4000000  # shared pool: about 32 MB
-mode_choice_calibrate_alphas: false
-mode_choice_calibration_level: mixed  # also global, canton, or network (mixed then link counts)
+mode_choice_calibrate_alphas: true  # false skips all calibration, preserving road itineraries.
+mode_choice_calibration_level: network  # global, canton and mixed are lighter alternatives.
+mode_choice_network_reroute: true
+mode_choice_routing_calibration_enabled: true
 mode_choice_calibration_global_max_evaluations: 20
 mode_choice_calibration_canton_max_evaluations: 50
 mode_choice_calibration_global_refinement_max_evaluations: 5
@@ -612,9 +623,13 @@ mode_choice_routing_batch_size: 2048
 mode_choice_server_chunk_size: 65536
 ```
 
-When ASC calibration is enabled, its default fits national ASCs without canton
-effects, followed by canton-specific additions, against `data.microcensus.shares`.
-Calibration itself remains disabled by default.
+Calibration runs automatically when mode choice is enabled. Its share phase fits
+national ASCs without canton effects and then canton additions against
+`data.microcensus.shares`; route preferences and personal ASCs then fit counts.
+Selecting `global`, `canton` or `mixed` skips the network/route-preference layers.
+Set `mode_choice_routing_calibration_enabled: false` to skip route-preference
+estimation while retaining personal ASC calibration. To keep fixed routes too,
+also set `mode_choice_network_reroute: false`.
 
 Graph caches are bounded by entries and edges. Prepared plans retain graph keys
 rather than pinning evicted transition arrays. Random streams that exceed their

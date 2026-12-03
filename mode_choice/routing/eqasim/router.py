@@ -28,8 +28,7 @@ def configure_mode(context, mode):
     if context.config("route_population_once"):
         context.stage("mode_choice.routing.eqasim.preparation")
         context.stage("mode_choice.routing.eqasim.config")
-    if mode == "car" and car_backend(context) == 'java' and (context.config("use_marouter_in_mode_choice") or context.config("route_population_once")
-                          or options.network_calibration_enabled(context)):
+    if mode == "car" and car_backend(context) == 'java':
         context.stage("mode_choice.routing.eqasim.road_requests")
 
 
@@ -56,14 +55,14 @@ def route_mode(context, mode, *, compute_cost=None):
         compute_cost = mode in ("car", "pt")
     if compute_cost:
         columns["cost"] = f"{mode}_cost_CHF"
-    if trips.is_empty():
+    if trips.is_empty() and mode != 'car':
         result = trips.select("trip_id").with_columns([pl.lit(None, dtype=pl.Float64).alias(c) for c in columns.values()])
         return save_costs(context, result, mode) if compute_cost else result
     try:
         ensure_server_started(context)
         output = Path(context.path()) / f"{mode}_routes.csv"
-        mixed = mode == "car" and (context.config("use_marouter_in_mode_choice") or context.config("route_population_once")
-                                  or options.network_calibration_enabled(context))
+        # Fixed road traffic needs itineraries even without calibration or assignment.
+        mixed = mode == "car"
         source = context.stage("mode_choice.routing.eqasim.road_requests" if mixed else "mode_choice.routing.eqasim.requests")
         if context.config("route_population_once") and mode != "pt":
             source = endpoints.compatible_requests(context, source, Path(context.path()) / "routable_requests.csv", None if mixed else mode)

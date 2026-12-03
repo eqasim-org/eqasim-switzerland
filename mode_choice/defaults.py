@@ -53,8 +53,8 @@ RUN_DEFAULTS = {
 CALIBRATION_DEFAULTS = {
     "mode_choice_calibration_share_method": "expected",
     "mode_choice_calibration_expectation_backend": "cpp",
-    "mode_choice_calibrate_alphas": False,
-    "mode_choice_calibration_level": "mixed",
+    "mode_choice_calibrate_alphas": True,
+    "mode_choice_calibration_level": "network",
     "mode_choice_calibration_max_evaluations": 50,
     "mode_choice_calibration_global_max_evaluations": CALIBRATION_GLOBAL_MAX_EVALUATIONS,
     "mode_choice_calibration_canton_max_evaluations": CALIBRATION_CANTON_MAX_EVALUATIONS,
@@ -84,7 +84,7 @@ ACTIVE_ROUTING_DEFAULTS = {
 }
 ROUTING_DEFAULTS = {
     "mode_choice_routing_batch_size": ROUTING_BATCH_SIZE,
-    "mode_choice_car_routing_backend": "java",
+    "mode_choice_car_routing_backend": "native",
     "mode_choice_car_linkstats_path": "",
     "mode_choice_car_events_path": "",
 }

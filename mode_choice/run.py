@@ -2,7 +2,7 @@
 import logging
 from pathlib import Path
 import polars as pl
-from mode_choice.defaults import RUN_DEFAULTS, CALIBRATION_DEFAULTS, SOURCE_TRIP_ID, SAMPLING_BACKENDS
+from mode_choice.defaults import RUN_DEFAULTS, CALIBRATION_DEFAULTS, ROUTING_DEFAULTS, SOURCE_TRIP_ID, SAMPLING_BACKENDS
 from mode_choice.calibration import population as calibration
 from mode_choice.calibration.evaluation import calibration_budget, calibration_tolerance, expected_shares
 from dmc.parameters import Parameters
@@ -29,6 +29,9 @@ def configure(context):
         context.config(name, default)
     if context.config('mode_choice_sampling_backend') not in SAMPLING_BACKENDS:
         raise ValueError(f'mode_choice_sampling_backend must be one of {SAMPLING_BACKENDS}')
+
+    # The master switch and calibration level gate every fitting dependency.
+
     if context.config("mode_choice_calibrate_alphas"):
         if expected_shares(context):
             backend = context.config('mode_choice_calibration_expectation_backend')
@@ -58,7 +61,7 @@ def configure(context):
                                      'with mode_choice_network_reroute=true and reroute_storage=memory')
                 context.stage('mode_choice.calibration.routing_calibration.preprocessing')
             if settings.reroute:
-                context.config('mode_choice_car_routing_backend', 'java')
+                context.config('mode_choice_car_routing_backend', ROUTING_DEFAULTS['mode_choice_car_routing_backend'])
                 if context.config('mode_choice_car_routing_backend') != 'native':
                     raise ValueError('Periodic probability-based network rerouting requires the native car router')
                 context.stage('mode_choice.calibration.network_calibration.rerouting.inputs')
@@ -68,9 +71,6 @@ def configure(context):
             if settings.method == 'expected' and settings.expected_backend == 'cpp':
                 context.stage('mode_choice.calibration.network_calibration.runtime')
                 context.config('threads', volatile=True)
-    if context.config('mode_choice_routing_calibration_enabled') and (
-            not context.config('mode_choice_calibrate_alphas') or calibration.calibration_level(context) != 'network'):
-        raise ValueError('Routing calibration runs before personal ASCs and requires mode_choice_calibration_level=network')
 
 
 @monitored

@@ -61,6 +61,7 @@ config:
     external_population_folder: ... # Folder containing that eqasim-france population export.
     estimate_dmc: true # Estimate mode-choice parameters; false uses the bundled defaults.
     enable_mode_choice: false # Run population mode choice before preparing MATSim.
+    mode_choice_calibrate_alphas: true # With mode choice: calibrate shares, route choice and personal car ASCs; false disables all calibration.
     last_iteration: 140 # Final MATSim iteration; smaller values run faster.
 
     # Optional local inputs

@@ -1,6 +1,7 @@
 # Network calibration with congestion feedback
 
-Use the native road router and activate probability-based rerouting:
+Native road routing and probability-based rerouting are enabled by default during
+population network calibration. The corresponding settings are:
 
 ```yaml
 mode_choice_car_routing_backend: native
@@ -18,8 +19,10 @@ mode_choice_network_h3_refinement_evaluations: [11, 51]
 mode_choice_network_expected_canton_objective_weight: 1.0
 ```
 
-Rerouting is optional and disabled by default. Java routing and the sampled
-network-calibration method retain their existing behavior; this feedback option
+Set `mode_choice_calibrate_alphas: false` to skip all calibration, or disable
+route-preference calibration and set `mode_choice_network_reroute: false` for
+fixed-route personal ASC fitting. Java routing and the sampled
+network-calibration method require those native feedback layers to be disabled; feedback
 requires native routing and exact expected-choice calibration.
 
 The default storage is `memory`: one persistent C++ engine owns the CCH topology,
