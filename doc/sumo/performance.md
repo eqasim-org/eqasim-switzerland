@@ -24,7 +24,7 @@ flowchart LR
     V --> E[sumo.micro_scenario.demand]
 ```
 
-- `mapped`: filter loading trips, remap split endpoints and map roads.
+- `mapped`: filter loading trips and map roads on the unsplit assignment network.
 - `assignment`: run CCH marouter, or the optional simulation-based DUA.
 - `indexed`: parse source and assignment XML in C++ into IPC batches.
 - `allocation`: index compact metadata and reproduce seeded integer route shares.
@@ -67,8 +67,12 @@ Assignment realization now indexes trip metadata, route distributions and vehicl
 membership in a temporary disk-backed SQLite spool under its own stage directory.
 It reads and writes batches of 10,000 records; no national dictionary of source
 trips or list of realized vehicle objects is retained. The SQLite page cache is
-limited to 128 MiB and temporary sorting uses disk. No extra dependency is needed.
-Routes are stored once per distribution. Allocation uses the original seeded RNG
+limited to 1,024 MiB in the allocation stage (`sumo_allocation_cache_mb`), and
+temporary sorting uses disk. The XML fallback retains a 128 MiB cache.
+No extra dependency is needed. Long route payloads stay in the assignment Arrow
+file; SQLite stores only batch/row references, keeping paths out of its B-trees,
+page cache and group joins. Group export resolves these references in bounded
+batches. Identical payloads within a batch reuse their SHA-256 signature. Allocation uses the original seeded RNG
 and first-seen group/member order. One group of member IDs is shuffled at a time
 in a compact array (eight bytes per member), preserving the previous allocation
 without retaining its Python vehicle objects. Very large individual groups still
@@ -80,7 +84,10 @@ one dense loaded-cost interval, and processes batches in parallel. It does not
 write a realized national XML file. Native cutting retains every inside visit;
 only the regional export creates route XML. Graph and group-index metadata still
 scale with the network and number of distributions, while vehicle buffers are
-bounded. Uncompressed IPC favors local read speed and uses more scratch space
+bounded. The intermediate native assignment IPC uses LZ4 compression to reduce
+repeated long-path disk traffic. PyArrow decompresses accessed record batches;
+this particular intermediate is not zero-copy. Downstream route/group IPC stays
+uncompressed for fast reads. Uncompressed IPC uses more scratch space
 than compressed XML; cached parsed inputs and shared paths also occupy disk.
 Temporary spools are deleted on normal completion or handled exceptions. Hard
 process kills may leave temporary files in the failed stage directory. Output is
@@ -149,7 +156,7 @@ export XML in their own cache before launching SUMO.
 | --- | --- | --- |
 | `sumo_route_batch_size` | `10000` | Maximum rows per processing/output batch |
 | `sumo_route_batch_bytes` | `16777216` | Approximate 16 MiB payload threshold; one oversized route is allowed |
-| `sumo_route_processing_threads` | `null` | Native processing workers; null uses min(`threads`, 8) |
+| `sumo_route_processing_threads` | `null` | Native workers; null uses `threads` for XML indexing and buffered/regional cutting, and min(`threads`, 8) for other commands |
 | `sumo_xml_threads` | `4` | Ordered parallel compression, capped by allocated threads |
 
 IPC file streams coalesce small writes in a 1 MiB buffer; XML input also uses
@@ -197,3 +204,60 @@ retained edges each) measured 1.318 seconds for the reference cutter and 0.705
 seconds for the native path after conversion overhead was reduced. This excludes
 XML parsing, network loading, sorting and compression; it is not a national
 pipeline speedup measurement.
+
+### Buffered assignment selection
+
+When `sumo_assignment_regional` is enabled, `assignment_index` uses native
+`buffer-index` to decode original itineraries into Arrow lists of int32 link
+numbers. This cache does not depend on the buffer. `assignment_area` classifies
+road endpoint nodes with vectorized Shapely, then native `buffer` scans the
+numeric paths and computes visits and approximate timing. Both commands process
+bounded batches using `threads`; `sumo_route_processing_threads` can lower the
+worker count. No Python per-trip JSON or per-link geometry operations occur in
+the cut. Entry/exit links are retained in full under the coarse node rule; exact
+geometry predicates select whole SUMO links for the final regional model. Results are joined back to
+source demand in Polars, preserving metadata and deterministic ordering.
+
+Regional networks retain complete links whose geometry intersects the polygon.
+There is no pre-assignment boundary splitting or boundary-fraction interpolation
+for newly cut regional endpoints. The existing native route cutter consumes
+identity mappings (`start=0`, `end=1`), so passing-through trips and repeated
+visits still use the parallel C++ path. Entry clocks come from the preceding
+edge's loaded exit time; exits use the retained final edge's loaded exit time.
+
+### Endpoint mapping
+
+MAROUTER's bundled route handler requires edge, junction or TAZ endpoints; it
+does not implement the coordinate matching available in SUMO and duarouter.
+The pipeline also needs vehicle-class reachability and Swiss-side constraints,
+so the mapper remains before assignment.
+
+The common XY/LonLat case now runs in batches of 10,000 XML records. Repeated
+coordinates are deduplicated, cached matches reused, and nearest-road searches,
+projection and distance calculations run as vectorized GEOS operations. These
+are compiled native operations rather than Python geometry calls per endpoint.
+Equal-distance matches retain the existing edge-ID tie break. Directional repairs,
+Swiss-side projection and difficult searches fall back to the existing matcher.
+No extra C++ spatial index or project dependency is introduced.
+
+A local synthetic check with 3,000 unique endpoints took 0.797 seconds with the
+scalar matcher and 0.324 seconds with batching (about 2.5 times faster for that
+component). National wall-clock gains still need a full-run measurement.
+
+### Parallel preparation
+
+`threads` also bounds endpoint-mapping batches and allocation preprocessing.
+Mapping workers share immutable network geometry and lazily built spatial trees;
+tree creation is protected by a lock. Each worker returns its own matches. The
+main thread updates the cache and writes XML in original order. Difficult repairs
+still use the scalar matcher after batch priming.
+
+Allocation workers read/decompress independent Arrow record batches with their
+own decoder instances. A bounded queue limits prefetch to the worker count.
+Long distinct route distributions are hashed in parallel through OpenSSL when a
+batch has at least 1 MiB of such payloads; small batches stay serial to avoid
+scheduling overhead. These tasks share one pool, avoiding nested worker pools.
+SQLite operations and the original seeded shuffle run on the main thread,
+preserving group/member order and identical choices across worker counts.
+The default native XML indexer also caps Arrow's parallel LZ4 buffer compression
+pool to its requested worker count. XML SAX parsing itself remains sequential.

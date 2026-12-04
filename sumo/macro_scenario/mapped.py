@@ -9,6 +9,7 @@ from sumo.functions.scenario.tools import filter_loading_trips
 
 
 def configure(context):
+    context.config("threads", volatile=True)
     from sumo.functions.scenario import modes
 
     modes.require_mode_choice(context)
@@ -18,7 +19,7 @@ def configure(context):
     tools.configure_network(context)
     context.config("sumo_region_geometry", None)
     if context.config("sumo_region_geometry") is not None:
-        context.stage("sumo.macro_scenario.split_network")
+        context.stage("sumo.macro_scenario.assignment_network")
     context.config("clip_trips_to_border_in_sumo", True)
     if context.config("clip_trips_to_border_in_sumo"):
         context.stage("sumo.macro_scenario.border")
@@ -28,26 +29,19 @@ def configure(context):
 @monitored
 def execute(context):
 
-    # Resolve the original or boundary-split full network and selected scenario demand.
+    # Resolve the original or buffered assignment network and selected scenario demand.
 
     cache = Path(context.path()).resolve()
     source = context.stage("sumo.macro_scenario.demand")
     network = tools.network_path(context)
-    split = None
     if context.config("sumo_region_geometry") is not None:
-        split = context.stage("sumo.macro_scenario.split_network")
-        network = split["network"]
+        network = context.stage("sumo.macro_scenario.assignment_network")["network"]
     loading = cache / "loading.trips.xml.gz"
     count = filter_loading_trips(source["queries"], loading)
     if not count:
         raise ValueError(
             "No selected car/truck/LCV or other road vehicle demand to load"
         )
-    if split is not None:
-        from sumo.functions.cutter.tools import remap_trip_endpoints
-
-        remap_trip_endpoints(loading, split["mapping"], cache / "split.trips.xml.gz")
-        loading = cache / "split.trips.xml.gz"
 
     # Match every endpoint to roads connected to the mode's main directed core.
 
@@ -63,6 +57,7 @@ def execute(context):
         context.stage("sumo.macro_scenario.connected_network"),
         context.config("sumo_mapmatch_distance"),
         border,
+        threads=context.config("threads"),
     )
     loading = mapped
 
@@ -79,18 +74,17 @@ def execute(context):
         "first_departure": source.get("first_departure"),
         "last_departure": source.get("last_departure"),
         "endpoint_mapping": endpoint_mapping,
-        "boundary_split": split is not None,
+        "boundary_split": False,
+        **{key: source[key] for key in ("assignment_selection",) if key in source},
     }
 
 
 def validate(context):
-    import hashlib
+    from sumo.functions.source import source_digest
 
-    from sumo.functions.cutter import tools as cutter_tools
-    from sumo.functions.scenario import tools as scenario_tools
-    from sumo.functions.scenario.network import mapping
-
-    return [
-        hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
-        for module in (mapping, cutter_tools, scenario_tools)
-    ]
+    return [source_digest(name) for name in (
+        "sumo.functions.scenario.network.mapping",
+        "sumo.functions.scenario.network.mapping_batch",
+        "sumo.functions.parallel",
+        "sumo.functions.scenario.tools",
+    )]

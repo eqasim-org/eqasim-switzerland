@@ -67,6 +67,12 @@ def execute(context):
             "geometry": pl.Series(shapely.to_wkb(shapes), dtype=pl.Binary),
         }
     )
+    nodes = network.nodes.copy()
+    nodes.index = nodes["node_id"].astype(str)
+    for prefix, column in (("from", "from_node"), ("to", "to_node")):
+        endpoints = nodes.loc[links[column].astype(str), ["x", "y"]]
+        x, y = transformer.transform(endpoints["x"].to_numpy(), endpoints["y"].to_numpy(), errcheck=True)
+        table = table.with_columns(pl.Series(prefix + "_x", x), pl.Series(prefix + "_y", y))
     if table.filter(
         ~pl.col("length").is_finite()
         | ~pl.col("freespeed").is_finite()

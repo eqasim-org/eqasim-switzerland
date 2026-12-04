@@ -13,6 +13,7 @@ from sumo.functions.scenario import assignment_spool, route_io
 
 def configure(context):
     context.stage("sumo.macro_scenario.indexed")
+    context.config("sumo_allocation_cache_mb", 1024)
     context.config("random_seed")
     context.config("sumo_begin", 0)
     context.config("sumo_assignment_interval", 3600)
@@ -27,7 +28,12 @@ def execute(context):
     indexed = context.stage("sumo.macro_scenario.indexed")
     cache = Path(context.path()).resolve()
     with tempfile.TemporaryDirectory(prefix="allocation_", dir=cache) as temporary:
-        spool = assignment_spool.AssignmentSpool(Path(temporary) / "allocation.sqlite")
+        spool = assignment_spool.AssignmentSpool(
+            Path(temporary) / "allocation.sqlite",
+            cache_mb=positive(context.config("sumo_allocation_cache_mb"),
+                              "sumo_allocation_cache_mb", integer=True),
+            threads=positive(context.config("threads"), "threads", integer=True),
+        )
         try:
             spool.read_sources_arrow(indexed["sources"], indexed["types"])
             spool.read_assignments_arrow(
@@ -73,7 +79,9 @@ def execute(context):
 
 
 def validate(context):
+    from sumo.functions import parallel
+
     return [
         hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
-        for module in (assignment_spool, route_io)
+        for module in (assignment_spool, route_io, parallel)
     ]

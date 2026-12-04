@@ -212,7 +212,9 @@ def prepare(frame, activities=None, resolver=None):
             pl.col("_" + name + "_purpose").fill_null("unknown")
         ).otherwise(pl.lit("other"))
         endpoint_parts.append(
-            frame.select("_unit", purpose.alias("purpose")).with_columns(
+            frame.select("_unit", purpose.alias("purpose"),
+                (pl.col("_" + name + "_fixed") if "_" + name + "_fixed" in frame.columns
+                 else pl.lit(False)).alias("_fixed")).with_columns(
                 pl.Series("x", x), pl.Series("y", y)
             )
         )
@@ -245,8 +247,8 @@ def prepare(frame, activities=None, resolver=None):
     )
     for name, endpoints in zip(("origin", "destination"), endpoint_parts):
         keys = endpoints.join(
-            anchors.select("_unit", "purpose", "x", "y", "_anchor"),
-            on=["_unit", "purpose", "x", "y"],
+            anchors.select("_unit", "purpose", "x", "y", "_fixed", "_anchor"),
+            on=["_unit", "purpose", "x", "y", "_fixed"],
             how="left",
             validate="m:1",
             maintain_order="left",
@@ -284,6 +286,8 @@ def sample_anchors(anchors, counts, pools, radius, rng, threads):
             )
             categories[unknown[np.isfinite(distance)]] = "home"
     for category in sorted(set(categories)):
+        if category == "border":
+            continue
         members = np.flatnonzero(categories == category)
         candidates = pools.get(category, np.empty((0, 2)))
         if not len(candidates):
@@ -345,7 +349,33 @@ def offsets(units, counts, window, rng):
     return result
 
 
-def expanded_batches(frame, counts, anchors, shifts, schema, batch_size=250000):
+
+def departure_times(frame, counts, bin_size, rng):
+    """Sample clone trips within their source bins, keeping person departure order."""
+    if not math.isfinite(bin_size) or bin_size <= 0:
+        raise ValueError("SUMO upsampling time bin must be finite and positive")
+    original = frame["depart"].to_numpy()
+    if not np.isfinite(original).all() or (original < 0).any():
+        raise ValueError("SUMO upsampling needs finite nonnegative departures")
+    starts = np.floor(original / bin_size) * bin_size
+    copies = int(counts.max()) if len(counts) else 1
+    result = np.repeat(original[:, None], copies, axis=1)
+    # Sorting sampled values within each person's bin preserves order and bin totals.
+    order = frame.with_row_index("_row").with_columns(
+        pl.Series("_bin", starts)
+    ).sort("_unit_index", "_bin", "depart", "_row")
+    rows = order["_row"].to_numpy()
+    for clone in range(1, copies):
+        sampled = starts + rng.random(frame.height) * bin_size
+        # Clamp rounding at the exclusive upper endpoint for large absolute clocks.
+        sampled = np.minimum(sampled, np.nextafter(starts + bin_size, starts))
+        sorted_times = order.with_columns(pl.Series("_sampled", sampled[rows])).with_columns(
+            pl.col("_sampled").sort().over("_unit_index", "_bin")
+        )
+        result[rows, clone] = sorted_times["_sampled"].to_numpy()
+    return result
+
+def expanded_batches(frame, counts, anchors, shifts, schema, batch_size=250000, departures=None):
     """Expand copy layers in bounded Arrow batches; no per-vehicle spatial queries."""
     reverse = Transformer.from_crs(2056, 4326, always_xy=True)
     templates = {
@@ -390,7 +420,8 @@ def expanded_batches(frame, counts, anchors, shifts, schema, batch_size=250000):
                     "person_id"
                 ),
                 pl.col("source_trip_id").fill_null(pl.col("id")),
-                (pl.col("depart") + pl.Series(shifts[unit, clone])).alias("depart"),
+                (pl.Series(departures[source_rows, clone]) if departures is not None
+                 else pl.col("depart") + pl.Series(shifts[unit, clone])).alias("depart"),
             )
             payloads = output["xml"].to_list()
             for row in map(int, np.flatnonzero(output["xml"].is_not_null().to_numpy())):

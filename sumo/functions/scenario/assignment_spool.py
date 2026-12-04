@@ -8,6 +8,10 @@ import random
 import sqlite3
 import time
 from array import array
+from concurrent.futures import ThreadPoolExecutor
+from threading import local
+
+from sumo.functions.parallel import ordered_map
 from collections import OrderedDict
 from itertools import groupby
 
@@ -32,11 +36,11 @@ EXCLUDED = {
 
 
 class AssignmentSpool:
-    def __init__(self, path):
+    def __init__(self, path, cache_mb=128, threads=1):
         self.db = sqlite3.connect(path)
         self.db.execute("PRAGMA journal_mode=OFF")
         self.db.execute("PRAGMA synchronous=OFF")
-        self.db.execute("PRAGMA cache_size=-131072")
+        self.db.execute(f"PRAGMA cache_size=-{int(cache_mb) * 1024}")
         self.db.execute("PRAGMA temp_store=FILE")
         self.db.executescript("""
             CREATE TABLE sources(id TEXT PRIMARY KEY, attrs TEXT NOT NULL, source_index INTEGER NOT NULL) WITHOUT ROWID;
@@ -46,6 +50,11 @@ class AssignmentSpool:
             CREATE TABLE members(seq INTEGER PRIMARY KEY, gid INTEGER NOT NULL, depart REAL NOT NULL,
                                  id TEXT UNIQUE, attrs TEXT NOT NULL, choice INTEGER NOT NULL DEFAULT 0);
         """)
+        self.workers = threads
+        self.executor = None
+        self.assignment_reader = None
+        self.assignment_stream = None
+        self.assignment_batches = OrderedDict()
         self.count = 0
         self.phase = "indexing source metadata"
         self.last_heartbeat = time.monotonic()
@@ -64,6 +73,10 @@ class AssignmentSpool:
 
     def close(self):
         self.db.close()
+        self.assignment_batches.clear()
+        self.assignment_reader = None
+        if self.assignment_stream is not None:
+            self.assignment_stream.close()
 
     def read_sources(self, path):
         types = {}
@@ -190,28 +203,48 @@ class AssignmentSpool:
 
     def read_assignments_arrow(self, path, begin, interval):
         """Index encoded paths in batches, leaving edge lists inside native JSON."""
-        from sumo.functions.scenario.route_io import batches
+        import pyarrow as pa
 
         started = time.monotonic()
         self.phase = "indexing native assignments"
         cache = OrderedDict()
-        for batch in batches(path):
-            records = [
-                (
-                    json.loads(row["attributes"]),
-                    row["choices"],
-                    row["probabilities"],
-                    row["alternative_count"],
-                )
-                for row in batch.to_pylist()
+        self.assignment_stream = pa.memory_map(str(path), "r")
+        options = pa.ipc.IpcReadOptions(use_threads=False)
+        self.assignment_reader = pa.ipc.open_file(self.assignment_stream, options=options)
+        readers = local()
+
+        def prepare(number):
+            # Independent readers avoid sharing decoder state across worker threads.
+            if not hasattr(readers, "reader"):
+                readers.reader = pa.ipc.open_file(self.assignment_stream, options=options)
+            batch = readers.reader.get_batch(number)
+            return [
+                (json.loads(row["attributes"]), row["choices"], row["probabilities"],
+                 row["alternative_count"], f"@arrow:{number}:{index}")
+                for index, row in enumerate(batch.to_pylist())
             ]
+
+        def collect(records):
             self._insert_encoded(records, cache, begin, interval)
             if self.count % 100000 < len(records):
                 logger.info(
                     "SUMO realization: indexed %d native assigned records; %.1fs",
-                    self.count,
-                    time.monotonic() - started,
+                    self.count, time.monotonic() - started,
                 )
+
+        logger.info("SUMO allocation preprocessing: up to %d worker threads", self.workers)
+        if self.workers == 1:
+            for number in range(self.assignment_reader.num_record_batches):
+                collect(prepare(number))
+        else:
+            with ThreadPoolExecutor(max_workers=self.workers) as pool:
+                self.executor = pool
+                try:
+                    for records in ordered_map(pool, prepare,
+                            range(self.assignment_reader.num_record_batches), self.workers):
+                        collect(records)
+                finally:
+                    self.executor = None
         self._finish_assignments(started)
 
     def _finish_assignments(self, started):
@@ -269,7 +302,11 @@ class AssignmentSpool:
             )
         members = []
         missing_groups = {}
-        for attrs, payload, probabilities, alternative_count in pending:
+        prepared = []
+        signature_keys = {}
+        for record in pending:
+            attrs, payload, probabilities, alternative_count = record[:4]
+            stored_payload = record[4] if len(record) == 5 else payload
             key = attrs["id"]
             parent = key
             if key not in sources:
@@ -297,15 +334,31 @@ class AssignmentSpool:
                 [math.floor((depart - begin) / interval), attrs.get("type")],
                 separators=(",", ":"),
             )
-            signature = hashlib.sha256(
-                (prefix[:-1] + "," + payload + "]").encode()
-            ).digest()
+            signature_key = (prefix, payload)
+            signature_keys.setdefault(signature_key, None)
+            prepared.append((attrs, signature_key, probabilities, alternative_count, stored_payload))
+
+        def hash_route(key):
+            prefix, payload = key
+            digest = hashlib.sha256((prefix[:-1] + ",").encode())
+            digest.update(payload.encode())
+            digest.update(b"]")
+            return digest.digest()
+
+        # OpenSSL releases the GIL on long payloads; use the shared bounded pool.
+        keys = list(signature_keys)
+        use_threads = self.executor is not None and len(keys) > 1 and sum(len(key[1]) for key in keys) >= 1048576
+        hashes = self.executor.map(hash_route, keys) if use_threads else map(hash_route, keys)
+        signatures = dict(zip(keys, hashes))
+        for attrs, signature_key, probabilities, alternative_count, stored_payload in prepared:
+            signature = signatures[signature_key]
+            key, depart = attrs["id"], float(attrs["depart"])
             if signature not in cache and signature not in missing_groups:
                 missing_groups[signature] = (
                     signature,
                     alternative_count,
                     probabilities,
-                    payload,
+                    stored_payload,
                 )
             self.count += 1
             members.append((self.count, signature, depart, key, json.dumps(attrs)))
@@ -427,11 +480,25 @@ class AssignmentSpool:
         for gid, choice, attrs, payload in cursor:
             choices = cached.get(gid)
             if choices is None:
-                choices = json.loads(payload)
+                choices = json.loads(self._route_payload(payload))
                 cached[gid] = choices
                 if len(cached) > 128:
                     cached.popitem(last=False)
             yield json.loads(attrs), choices[choice][0]
+
+    def _route_payload(self, value):
+        """Resolve a group path without copying long routes into SQLite pages."""
+        if self.assignment_reader is None:
+            return value
+        _, number, index = value.split(":")
+        number, index = int(number), int(index)
+        batch = self.assignment_batches.get(number)
+        if batch is None:
+            batch = self.assignment_reader.get_batch(number)
+            self.assignment_batches[number] = batch
+            if len(self.assignment_batches) > 8:
+                self.assignment_batches.popitem(last=False)
+        return batch.column(batch.schema.get_field_index("choices"))[index].as_py()
 
     def write_selection(self, selected_path, groups_path, batch_size, batch_bytes):
         """Write compact, ordered IPC batches for the native timing and cutting path."""
@@ -459,7 +526,8 @@ class AssignmentSpool:
         write_batches(
             groups_path,
             groups_schema,
-            self.db.execute("SELECT gid,choices FROM groups ORDER BY gid"),
+            ((gid, self._route_payload(payload)) for gid, payload in
+             self.db.execute("SELECT gid,choices FROM groups ORDER BY gid")),
             batch_size,
             batch_bytes,
         )

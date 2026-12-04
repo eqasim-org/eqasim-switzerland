@@ -94,6 +94,13 @@ def lane_allows(lane, vehicle_class):
     )
 
 
+def read_location(path):
+    """Read projection and offset from the header without loading road geometry."""
+    for element in elements(path, ("location", "edge")):
+        return dict(element.attrib) if element.tag == "location" else {}
+    return {}
+
+
 def read_network(path, context=None):
     if context is not None:
         from sumo.functions.scenario.network.cache import read_cached

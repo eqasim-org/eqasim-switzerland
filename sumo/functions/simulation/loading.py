@@ -203,7 +203,7 @@ def configure_loading(context):
     tools.configure_network(context)
     context.config("sumo_region_geometry", None)
     if context.config("sumo_region_geometry") is not None:
-        context.stage("sumo.macro_scenario.split_network")
+        context.stage("sumo.macro_scenario.assignment_network")
     method = context.config("sumo_loading_method", "incremental")
     if method not in {"dua", "incremental", "SUE"}:
         raise ValueError("sumo_loading_method must be 'dua', 'incremental' or 'SUE'")

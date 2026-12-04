@@ -29,7 +29,7 @@ flowchart LR
 | --- | --- | --- |
 | `input_downsampling` | Required pipeline input | Source fraction in `(0, 1]`; expansion is its reciprocal |
 | `sumo_spatial_upsampling_window` | `500` metres | Maximum distance from the original endpoint to a replacement location |
-| `sumo_temporal_upsampling_window` | `600` seconds | Maximum whole-chain departure shift in either direction |
+| `sumo_upsampling_time_bin` | `1800` seconds | Clone departures remain within the original trip's half-hour bin |
 | `random_seed` | Required pipeline input | Reproducible rounding, location choices and time shifts |
 
 The original copy retains its identifier, coordinates and departures. Clones
@@ -44,18 +44,22 @@ trips use their supplied person/tour identifier when present, otherwise their
 trip identifier. Because whole chains are retained, the resulting **trip** total
 need not equal the exact rounded trip-weighted target when chain lengths differ.
 
-Each cloned chain gets one shared time shift. The configured window is symmetric:
-`600` means **-600 to +600 seconds**, not a total width of 600 seconds.
-Chains containing a fixed Swiss-border entry/exit anchor instead use
-**+/-max(1800, 2 * sumo_temporal_upsampling_window)** seconds. Thus the default
-is +/-30 minutes for border chains and +/-10 minutes for other chains. The wider
-window applies to the whole chain to preserve trip order and spacing. Original
-copies retain their departure times; the wider dispersion affects only clones.
-`replication.arrow` records each chain's effective `time_window_s`, and
-`scaling_report.json` records the border window and number of affected chains.
-Negative shifts are restricted near the start of the day to keep departures
-nonnegative; departures are not independently clipped, so their ordering and
-spacing are preserved. No extra `random-depart-offset` is needed in SUMO.
+Clone departure times are sampled inside the source trip's time bin. For example,
+a departure at 08:10 is redistributed within [08:00, 08:30). The same rule applies
+to boundary and interior trips, including departures after midnight. Originals
+stay unchanged. Departures within each person's bin are sorted to preserve trip
+order; gaps between trips may change. Sampling cannot transfer trips between
+bins, so each bin retains exactly the demand produced by the replication counts.
+The former symmetric `sumo_temporal_upsampling_window` is no longer used.
+`replication.arrow` and `scaling_report.json` record `time_bin_s`.
+
+Cut endpoints have zero spatial dispersion. An entering trip keeps its entry
+origin while its interior destination may move; an exiting trip keeps its exit
+destination, and a through trip keeps both boundary endpoints. Locks are stored
+by trip and endpoint, rather than freezing every point near a crossing. Outside
+endpoints are also fixed. Candidate replacements are restricted to the effective
+Swiss/buffer polygon. Shared interior activity locations remain consistent
+within each cloned chain.
 
 Endpoint purposes come from the prepared population activities. Homes are
 selected from unique STATPOP residential coordinates; work, education, leisure,
@@ -69,9 +73,7 @@ STATPOP home (within one metre) use the home catalogue; remaining unspecified
 commercial endpoints use workplaces. Foreign or sparse-area endpoints with no
 eligible nearby candidate retain their original coordinates. This fallback is
 counted in `scaling_report.json`; arbitrary points are not placed in water or
-between buildings. A zero spatial window disables location noise. A zero time
-window disables time noise for ordinary chains; border chains still use the
-30-minute minimum required by the rule above.
+between buildings. A zero spatial window disables location noise. The time-bin size must be strictly positive.
 
 Original endpoints are classified with vectorized polygon predicates. Trips with
 both endpoints inside are retained directly, even if their possible routes could

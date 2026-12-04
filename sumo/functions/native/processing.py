@@ -1,6 +1,7 @@
 """Build and run bounded Arrow/XML processing outside the Python interpreter."""
 
 import hashlib
+import logging
 import shutil
 import subprocess
 from pathlib import Path
@@ -9,11 +10,14 @@ import pyarrow as pa
 
 from sumo.functions.config.tools import positive
 
+logger = logging.getLogger("synpp")
+
 
 def source_token(command="all"):
     root = Path(__file__).with_suffix("")
     digest = hashlib.sha256()
     components = {
+        "buffer": {"buffer.hpp"},
         "index": {"index.hpp"},
         "realize": {"routes.hpp", "network.hpp"},
         "cut": {"cut.hpp", "routes.hpp", "network.hpp"},
@@ -91,12 +95,13 @@ def run(context, command, **paths):
     allocated = positive(context.config("threads"), "threads", integer=True)
     workers = context.config("sumo_route_processing_threads")
     workers = (
-        min(allocated, 8)
+        (allocated if command in {"cut", "buffer", "buffer-index", "index"} else min(allocated, 8))
         if workers is None
         else min(
             allocated, positive(workers, "sumo_route_processing_threads", integer=True)
         )
     )
+    logger.info("SUMO native %s: %d worker threads (threads=%d)", command, workers, allocated)
     args = [
         context.stage("sumo.native.processing"),
         command,

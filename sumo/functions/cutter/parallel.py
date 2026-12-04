@@ -114,13 +114,8 @@ def _read_types(path):
     }
 
 
-def _clip_partition(source, settings):
-    # Prevent each spawned process from making a full allocation-sized Polars
-    # pool. This is set before this child's first Polars operation.
-    import os
-
-    os.environ["POLARS_MAX_THREADS"] = "1"
-    frame = read_table(source)
+def referenced_links(frame):
+    """Select only road geometries used by a worker's itinerary partition."""
     identifiers = set()
     for row in frame.select("id", "route").iter_rows(named=True):
         try:
@@ -137,6 +132,13 @@ def _clip_partition(source, settings):
             raise ValueError(
                 f"Cannot clip SUMO trip {row['id']} on its road path: {error}"
             ) from error
+    return identifiers
+
+
+def _clip_partition(source, settings):
+    # The parent sets pool limits before spawn imports Polars.
+    frame = read_table(source)
+    identifiers = referenced_links(frame)
     clipper = _make_clipper(
         settings,
         identifiers,

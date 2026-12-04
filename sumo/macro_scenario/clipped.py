@@ -23,9 +23,10 @@ from scripts.monitoring import monitored
 def configure(context):
     modes.require_mode_choice(context)
     modes.configure(context)
-    context.stage("sumo.macro_scenario.selected")
+    context.stage("sumo.macro_scenario.assignment_area")
+    context.config("sumo_assignment_regional", False)
     context.config("clip_trips_to_border_in_sumo", True)
-    if context.config("clip_trips_to_border_in_sumo"):
+    if context.config("clip_trips_to_border_in_sumo") and not context.config("sumo_assignment_regional"):
         context.config("threads", volatile=True)
         context.config("sumo_demand_workers", None)
         context.stage("sumo.routing.paths")
@@ -39,8 +40,8 @@ def execute(context):
 
     # Pass through domestic trips; route and clip only original cross-border trips.
 
-    raw = context.stage("sumo.macro_scenario.selected")
-    if not context.config("clip_trips_to_border_in_sumo"):
+    raw = context.stage("sumo.macro_scenario.assignment_area")
+    if not context.config("clip_trips_to_border_in_sumo") or context.config("sumo_assignment_regional"):
         return raw
     cache = Path(context.path()).resolve()
     crossing = read_table(raw["crossing_table"])
@@ -59,7 +60,7 @@ def execute(context):
         )
     }
     report = None
-    fixed = []
+    fixed, endpoint_locks = [], []
 
     # Cache clipped originals as Arrow; expansion and final XML writing happen later.
 
@@ -82,6 +83,7 @@ def execute(context):
             for batch, partial in clip_batches(crossing, settings, cache, workers):
                 records.add_frame(batch)
                 fixed.append(fixed_endpoints(batch, crossing, raw["border"]))
+                endpoint_locks.append(fixed_endpoints(batch, crossing, raw["border"], return_locks=True))
                 report = merge_reports(report, partial)
         result = records.write(cache / "unused.xml", types, write_xml=False)
     fixed = (
@@ -90,6 +92,10 @@ def execute(context):
         else pl.DataFrame(schema={"x": pl.Float64, "y": pl.Float64})
     )
     fixed_path = write_table(fixed, cache / "fixed_endpoints.arrow")
+    locks = pl.concat(endpoint_locks) if endpoint_locks else pl.DataFrame(
+        schema={"id": pl.String, "_origin_fixed": pl.Boolean, "_destination_fixed": pl.Boolean}
+    )
+    locks_path = write_table(locks, cache / "endpoint_locks.arrow")
     target = cache / "border_clipping.json"
     target.write_text(json.dumps(report or {"input": 0, "output": 0}, indent=2) + "\n")
     logger.info("SUMO original-trip Swiss-border clipping: %s", report)
@@ -97,7 +103,9 @@ def execute(context):
         **result,
         "border": raw["border"],
         "fixed_endpoints": fixed_path,
+        "endpoint_locks": locks_path,
         "border_clipping": str(target),
+        **{key: raw[key] for key in ("assignment_selection",) if key in raw},
     }
 
 

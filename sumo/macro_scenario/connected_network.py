@@ -1,8 +1,5 @@
 """Cache mode-specific endpoint reachability on the full assignment network."""
 
-import hashlib
-from pathlib import Path
-
 from sumo.functions.config import tools
 from scripts.monitoring import monitored
 from sumo.functions.scenario import modes
@@ -14,16 +11,16 @@ def configure(context):
     modes.configure(context)
     context.config("sumo_region_geometry", None)
     if context.config("sumo_region_geometry") is not None:
-        context.stage("sumo.macro_scenario.split_network")
+        context.stage("sumo.macro_scenario.assignment_network")
 
 
 @monitored
 def execute(context):
 
-    # Index the exact network that native assignment will use, including splits.
+    # Index the exact network that native assignment will use, with intact links.
 
     network = (
-        context.stage("sumo.macro_scenario.split_network")["network"]
+        context.stage("sumo.macro_scenario.assignment_network")["network"]
         if context.config("sumo_region_geometry") is not None
         else tools.network_path(context)
     )
@@ -35,4 +32,10 @@ def execute(context):
 
 
 def validate(context):
-    return hashlib.sha256(Path(mapping.__file__).read_bytes()).hexdigest()
+    from sumo.functions.source import source_digest
+
+    return [source_digest(name) for name in (
+        "sumo.functions.scenario.network.mapping",
+        "sumo.functions.scenario.network.mapping_batch",
+        "sumo.functions.parallel",
+    )]

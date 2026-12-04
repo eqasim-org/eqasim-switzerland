@@ -11,6 +11,11 @@ for either mesoscopic or microscopic simulation. Each task has a separate cache.
 The default native path keeps national routes in Arrow IPC and writes route XML
 after regional cutting, using bounded batches and buffered I/O.
 
+For faster regional preparation, optional
+[buffered assignment](config/README.md#optional-buffered-assignment) uses saved
+mode-choice itineraries to clip demand and the assignment network to the final
+region plus a configurable buffer (50 km by default). It is disabled by default.
+
 Start with the [workflow and stage flowcharts](WORKFLOW.md) for the complete
 SUMO structure, including network loading, regional cutting, simulation and
 the standalone config/assignment branches. Other pipeline stages are grouped
