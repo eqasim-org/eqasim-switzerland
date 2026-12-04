@@ -1,6 +1,7 @@
 """Compare recorded mode-choice vehicle flows with their exact calibration targets."""
 import json
 from pathlib import Path
+import pickle
 
 import numpy as np
 import polars as pl
@@ -9,9 +10,13 @@ from matplotlib.figure import Figure
 
 from analysis.mode_choice.report import configure_output, destination, write_index
 
+COUNT_GROUPS = {'lausanne_transcality': 'Lausanne Transcality',
+                'geneva_transcality': 'Geneva Transcality', 'ch': 'CH counts'}
+
 
 def configure(context):
     context.stage('analysis.mode_choice.inputs')
+    context.config('analysis.mode_choice.count_sources_path', '')
     configure_output(context)
 
 
@@ -23,13 +28,34 @@ def execute(context):
     source = Path(inputs['directory']) / 'network_flows.parquet'
     if not source.is_file():
         raise FileNotFoundError(f'Network-calibrated mode choice must export {source.name}: {source}')
+    # Read recorded source membership; never infer count authorities from locations.
+
+    provenance = source_path(inputs, context.config('analysis.mode_choice.count_sources_path'))
+    sources = pl.read_csv(provenance, schema_overrides={'linkId': pl.String}) if provenance else None
     return generate(pl.read_parquet(source), json.loads(Path(inputs['calibration']).read_text()),
-                    destination(context, 'counts'), str(source))
+                    destination(context, 'counts'), str(source), sources=sources)
 
 
 def validate(context):
     from analysis.mode_choice import report
-    return report.implementation_token(report.__file__)
+    configured = context.config('analysis.mode_choice.count_sources_path')
+    stamp = [configured, Path(configured).stat().st_size, Path(configured).stat().st_mtime_ns] if configured else None
+    return [report.implementation_token(report.__file__), stamp]
+
+
+def source_path(inputs, configured=''):
+    if configured:
+        path = Path(configured).expanduser()
+        if not path.is_file():
+            raise FileNotFoundError(f'Count-source provenance not found: {path}')
+        return path
+    target = inputs.get('stage_results', {}).get('analysis.counts.target')
+    if target:
+        with Path(target).open('rb') as stream:
+            path = Path(pickle.load(stream)).parent / 'target_sources.csv'
+        if path.is_file():
+            return path
+    return None
 
 
 def comparison(flows):
@@ -85,7 +111,7 @@ def statistics(frame, phase):
                 if np.dot(weights, target) else None}
 
 
-def generate(flows, calibration, directory, source=''):
+def generate(flows, calibration, directory, source='', *, sources=None, title='Mode-choice traffic counts'):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     frame = comparison(flows)
@@ -103,7 +129,7 @@ def generate(flows, calibration, directory, source=''):
     axes = figure.subplots(2, 2)
     maximum = max(1., frame['observed_hourly'].max(), frame['initial_hourly'].max(), frame['final_hourly'].max())
     colors = {'initial': '#b47c3c', 'final': '#137c8b'}
-    for axis, phase, label in zip(axes[0], ('initial', 'final'), ('After mixed calibration', 'After network calibration')):
+    for axis, phase, label in zip(axes[0], ('initial', 'final'), ('Before personal ASC calibration', 'After network calibration')):
         axis.scatter(frame['observed_hourly'], frame[f'{phase}_hourly'], s=10, alpha=.4, color=colors[phase])
         axis.plot([0, maximum], [0, maximum], '--', color='gray')
         axis.set(xlabel='Target mean hourly vehicles · all lanes', ylabel='Predicted mean hourly vehicles · all lanes', title=label)
@@ -118,7 +144,7 @@ def generate(flows, calibration, directory, source=''):
     axes[1, 0].axvline(5, color='gray', linestyle='--'); axes[1, 0].legend()
     axes[1, 0].set(xlabel='GEH · daily vehicles / 24', ylabel='Cumulative counted links (%)', title='All counted links · no outlier filtering')
     axes[1, 1].set(xticks=x, xticklabels=['< 5', '5–10', '≥ 10'], ylabel='Counted links (%)', title='Mean-hour GEH classes'); axes[1, 1].legend()
-    figure.suptitle('Population mode choice · count calibration', fontsize=18)
+    figure.suptitle(title, fontsize=18)
     figure.savefig(directory / 'comparison.png', dpi=160); figure.clear()
 
     # Make the largest remaining errors inspectable without removing any from metrics.
@@ -150,7 +176,7 @@ def generate(flows, calibration, directory, source=''):
         axes[1].axhline(1, color='gray', linestyle='--'); axes[1].set(xlabel='Network evaluation', ylabel='Maximum daily PCU/capacity ratio')
         figure.savefig(directory / 'convergence.png', dpi=160); figure.clear(); figures.append('convergence.png')
     notes = [f"Compared {frame.height:,} positive-weight counted links.",
-             'Initial = after mixed share calibration; final = best evaluated network-calibrated choices.',
+             'Initial = before personal ASC calibration; final = best evaluated network-calibrated choices.',
              'Flows include selected car drivers plus routed fixed freight/LCV. Passengers add no vehicle. Sample expansion is already included.',
              'GEH uses all-lane daily vehicles / 24, not measured hourly profiles. MAE/RMSE use the same mean-hourly unit.',
              'Targets are the matched calibration link targets, not independent raw station observations. All positive-weight targets are retained.',
@@ -158,6 +184,9 @@ def generate(flows, calibration, directory, source=''):
              f"Network converged: {calibration.get('network', {}).get('converged', 'unknown')}. These are calibration-fit diagnostics, not independent validation."]
     if stats['targets_outside_route_envelope'] is not None:
         notes.append(f"{stats['targets_outside_route_envelope']} counted-link targets lie outside the fixed-route demand envelope.")
+    if 'calibration_target' in flows.columns:
+        notes.append('This panel compares the authority’s own mean link observations. They can differ from '
+                     'the cross-source averaged target used by calibration; both values remain in the CSV.')
     table = []
     for key, label, factor in (('mae_veh_per_hour', 'MAE (veh/h)', 1), ('rmse_veh_per_hour', 'RMSE (veh/h)', 1),
                                ('bias_veh_per_hour', 'Mean bias (veh/h)', 1), ('wmape', 'Absolute error / observed total (%)', 100),
@@ -166,7 +195,36 @@ def generate(flows, calibration, directory, source=''):
                                ('weighted_relative_flow_error_per_lane', 'Calibration weighted error (%)', 100)):
         table.append({'Metric': label, **{phase.title(): f'{stats[phase][key] * factor:.3f}' if stats[phase][key] is not None else 'undefined'
                                           for phase in ('initial', 'final')}})
-    report = write_index(directory, 'Mode-choice traffic counts', notes, figures,
-                         [('Metrics', 'statistics.json'), ('Link comparisons', 'comparison.csv')], table=table)
+    # Render each authority with its own targets, including overlaps between sources.
+
+    links = [('Metrics', 'statistics.json'), ('Link comparisons', 'comparison.csv')]
+    if sources is not None:
+        if sources.select(pl.struct('source', 'linkId').n_unique()).item() != sources.height:
+            raise ValueError('Count-source provenance needs unique source/link pairs')
+        stats['by_source'] = {}
+        for name, label in COUNT_GROUPS.items():
+            targets = sources.filter(pl.col('source') == name).rename({'linkId': 'link_id'})
+            selected = flows.filter(pl.col('weight') > 0).rename(
+                {'target': 'calibration_target', 'weight': 'calibration_weight'}).join(
+                    targets, on='link_id', how='inner', validate='1:1').rename({'count': 'target'})
+            if selected.is_empty():
+                notes.append(f'{label}: no recorded source observations on the calibrated links.')
+                continue
+            if 'maximum_daily' in selected.columns:
+                daily = pl.col('target') * 24 * pl.col('permlanes')
+                selected = selected.with_columns(((daily < pl.col('background_daily'))
+                    | (daily > pl.col('maximum_daily'))).alias('target_outside_route_envelope'))
+            elif 'target_outside_route_envelope' in selected.columns:
+                selected = selected.drop('target_outside_route_envelope')
+            result = generate(selected, {}, directory / name, source, title=f'Mode-choice counts · {label}')
+            stats['by_source'][name] = result['statistics']
+            links.append((label, f'{name}/index.html'))
+            figures.extend(str(Path(path).relative_to(directory)) for path in result['figures'])
+        notes.append('Source panels use each authority’s own mean link targets, before cross-source averaging. '
+                     'A link observed by multiple authorities appears in each applicable panel.')
+    elif 'calibration_target' not in flows.columns:
+        notes.append('Authority-specific panels require recorded target_sources.csv provenance.')
+    (directory / 'statistics.json').write_text(json.dumps(stats, indent=2, allow_nan=False) + '\n')
+    report = write_index(directory, title, notes, figures, links, table=table)
     return {'directory': str(directory), 'report': report, 'statistics': stats,
             'figures': [str(directory / name) for name in figures]}

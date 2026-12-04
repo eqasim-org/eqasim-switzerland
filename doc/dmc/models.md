@@ -13,6 +13,15 @@ cached fits even when the estimator's own module has not changed.
 
 ## Specification
 
+- Car and PT each include destination-municipality dummies for Zurich, Geneva,
+  Basel, Lausanne, Lucerne and Bern. Car coefficients have an upper bound of
+  -0.01; PT coefficients have a lower bound of +0.01. These signs are imposed
+  estimation assumptions; a coefficient on its bound should not be interpreted
+  as an unconstrained empirical effect. JAX and Biogeme share these terms and
+  export them as `car.betaDestination<City>_u` and `pt.betaDestination<City>_u`.
+  The Java runtime must implement the PT city fields/utility terms before
+  consuming these newly estimated exports.
+
 - PT transfers use the increasing, concave count transform
   `((1 + transfers)**q - 1)/(2**q - 1)`, multiplied by
   `1 + amplitude * ((distance/peak) * exp(1-distance/peak))**shape`.

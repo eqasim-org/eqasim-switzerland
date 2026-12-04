@@ -10,6 +10,19 @@ is portable, with relative image/data links. Shared population figures are copie
 under `population_mode_shares/`; calibration mode shares remain under `mode_shares/`.
 Personal ASC figures and statistics live under `agent_ascs/`.
 
+Count reports include separate Lausanne Transcality, Geneva Transcality and CH
+panels when source provenance is available. Each panel includes initial/final
+scatter plots, GEH distributions, MAE/RMSE, bias and downloadable link tables.
+Their observations come from each authority, before cross-source averaging;
+links shared by authorities appear in each applicable panel. Overall calibration
+metrics still use the combined targets exactly as fitted.
+
+New count targets save `target_sources.csv` beside `target_flow.csv`; analysis
+discovers it through the completed run's recorded target stage. For older runs,
+`analysis.mode_choice.count_sources_path` can point to a verified reconstruction
+with `source`, `linkId`, `count` (veh/h/lane) and `weight` columns. Source/link
+pairs must be unique. Missing provenance is reported, never inferred spatially.
+
 For an already completed run, provide its exact `mode_choice.run` cache directory:
 
 ```sh

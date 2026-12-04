@@ -242,7 +242,10 @@ def _load_counts_and_match(context, network, city):
     if city in ("geneva", "geneva_transcality"):
         counts, matched = filter_counts(context, counts, matched, network, city)
     if city in ("geneva_transcality", "lausanne_transcality") and not matched.empty:
-        counts, matched = aggregate_counts_by_link(counts, matched, network, city=city)
+        counts, matched = aggregate_counts_by_link(
+            counts, matched, network, city=city,
+            source_audit_path=os.path.join(context.path(), f"source_selection_{city}.csv"),
+        )
 
     flow_col = "flow_w" if context.config("only_weekday") and "flow_w" in counts.counts.columns else "flow"
     station_flows = counts.counts[["id", flow_col]].rename(columns={flow_col: "flow"})
@@ -264,6 +267,6 @@ def validate(context):
     digest = hashlib.sha256()
     for name in ("cantons/ch_overrides.py", "run_utils.py", "matching/matcher.py",
                  "matching/station_overrides.py", "matching/road_matching.py",
-                 "matching/counts.py", "runs/geneva_transcality.py"):
+                 "matching/counts.py", "runs/geneva_transcality.py", "cantons/lausanne_transcality.py"):
         digest.update((root / name).read_bytes())
     return digest.hexdigest()

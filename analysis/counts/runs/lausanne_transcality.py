@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 
 from . import geneva_transcality
+from ..cantons import lausanne_transcality
 
 
 def configure(context):
@@ -24,4 +25,5 @@ def execute(context):
 
 
 def validate(context):
-    return hashlib.sha256(Path(geneva_transcality.__file__).read_bytes()).hexdigest()
+    return hashlib.sha256(Path(geneva_transcality.__file__).read_bytes()
+                          + Path(lausanne_transcality.__file__).read_bytes()).hexdigest()

@@ -1157,6 +1157,46 @@ class Plotter:
     });
   }
 
+  function matchDirectionArrows(paths) {
+    const viewport = typeof deck.getViewports === "function" ? deck.getViewports()[0] : null;
+    if (!viewport) return [];
+    return paths.flatMap(function (path) {
+      const points = path.map(function (point) { return viewport.project(point); });
+      const distances = [0];
+      for (let i = 1; i < points.length; i++) {
+        distances.push(distances[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+      }
+      const total = distances[distances.length - 1];
+      if (!Number.isFinite(total) || total <= 0) return [];
+      const count = Math.min(512, Math.max(1, Math.floor(total / 90)));
+      const size = Math.min(16, total / 3);
+      const arrows = [];
+      let segment = 1;
+      for (let i = 0; i < count; i++) {
+        const offset = (i + 0.5) * total / count;
+        while (segment < points.length - 1 && distances[segment] < offset) segment++;
+        const start = points[segment - 1], end = points[segment];
+        const length = distances[segment] - distances[segment - 1];
+        const fraction = (offset - distances[segment - 1]) / length;
+        const tip = [start[0] + (end[0] - start[0]) * fraction, start[1] + (end[1] - start[1]) * fraction];
+        if (tip[0] < -32 || tip[0] > viewport.width + 32 || tip[1] < -32 || tip[1] > viewport.height + 32) continue;
+        const dx = (end[0] - start[0]) / length, dy = (end[1] - start[1]) / length;
+        const left = [tip[0] - size * dx - size * 0.6 * dy, tip[1] - size * dy + size * 0.6 * dx];
+        const right = [tip[0] - size * dx + size * 0.6 * dy, tip[1] - size * dy - size * 0.6 * dx];
+        arrows.push({path: [left, tip, right].map(function (point) { return viewport.unproject(point); })});
+      }
+      return arrows;
+    });
+  }
+  if (deck) {
+    const previousViewChange = deck.props.onViewStateChange;
+    deck.setProps({onViewStateChange: function (event) {
+      const result = previousViewChange ? previousViewChange(event) : undefined;
+      if (selectedPointId !== null) requestAnimationFrame(updateMatchOverlays);
+      return result;
+    }});
+  }
+
   function updateMatchOverlays() {
     if (!deck || !deck.props || !deck.props.layers) return;
     const points = deck.props.layers.filter(function (layer) {
@@ -1170,6 +1210,8 @@ class Plotter:
       if (layer.id === "counts-match-connectors") return layer.clone({data: connectors});
       if (layer.id === "counts-selected-link") return layer.clone({data: selected
         ? (selected._matched_paths || []).map(function (path) { return {path: path}; }) : []});
+      if (layer.id === "counts-selected-direction") return layer.clone({data: selected
+        ? matchDirectionArrows(selected._matched_paths || []) : []});
       if (layer.id === "counts-selected-point") return layer.clone({data: selected ? [selected] : []});
       return layer;
     })});
@@ -1658,6 +1700,8 @@ class Plotter:
                           get_color=[220, 35, 45, 220], width_min_pixels=1.5, pickable=False),
                 pdk.Layer("PathLayer", [], id="counts-selected-link", get_path="path",
                           get_color=[255, 140, 0, 255], width_min_pixels=6, pickable=False),
+                pdk.Layer("PathLayer", [], id="counts-selected-direction", get_path="path",
+                          get_color=[85, 40, 0, 255], width_min_pixels=3, pickable=False),
                 pdk.Layer("ScatterplotLayer", [], id="counts-selected-point", get_position="coordinates",
                           filled=False, stroked=True, get_line_color=[255, 140, 0, 255],
                           line_width_min_pixels=3, radius_min_pixels=11, pickable=False),

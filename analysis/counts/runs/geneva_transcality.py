@@ -105,7 +105,10 @@ def execute(context, *, counts_stage="analysis.counts.cantons.geneva_transcality
     audit.merge(
         counts.counts.drop(columns="geometry"), on="id", validate="one_to_one"
     ).to_csv(os.path.join(context.path(), "detector_matches.csv"), index=False)
-    counts, matched = aggregate_counts_by_link(counts, matched, network, city=city)
+    counts, matched = aggregate_counts_by_link(
+        counts, matched, network, city=city,
+        source_audit_path=os.path.join(context.path(), "source_selection.csv"),
+    )
 
     # Compare observed totals with the simulated flows for the same period.
 
@@ -341,7 +344,7 @@ def prepare_flow_colored_links(network, link_stats, sample_size, road_types):
     return gpd.GeoDataFrame(roads, geometry="geometry", crs=network.crs), legend
 
 
-def aggregate_counts_by_link(counts, matched, network, *, city="geneva_transcality"):
+def aggregate_counts_by_link(counts, matched, network, *, city="geneva_transcality", source_audit_path=None):
     """Sum detector observations once per directed simulation link.
 
     Bounds are summed envelopes, not quantiles of the daily total. A group
@@ -355,6 +358,12 @@ def aggregate_counts_by_link(counts, matched, network, *, city="geneva_transcali
     observations["simulation_link_id"] = observations["link_id"]
     if observations["simulation_link_id"].isna().any():
         raise ValueError("A Transcality match has no corresponding simulation link.")
+
+    if city == "lausanne_transcality":
+        from ..cantons.lausanne_transcality import select_sources_per_link
+        observations, audit = select_sources_per_link(observations)
+        if source_audit_path is not None:
+            audit.to_csv(source_audit_path, index=False)
 
     rows, matches = [], []
     for link_id, group in observations.groupby("simulation_link_id", sort=True):

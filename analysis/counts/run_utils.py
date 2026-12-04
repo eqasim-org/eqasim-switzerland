@@ -654,6 +654,16 @@ def save_as_target(network, df, path_to_output):
     if 'weight' not in df.columns:
         df['weight'] = 1.0
 
+    # Preserve source-specific observations before combining overlapping authorities.
+
+    if 'city' in df.columns:
+        sources = df[['link_id', 'city', 'obs_vphpl', 'weight']].explode('link_id').rename(
+            columns={'link_id': 'linkId', 'city': 'source', 'obs_vphpl': 'count'})
+        sources['linkId'] = sources.linkId.astype(str)
+        sources.groupby(['source', 'linkId'], as_index=False).agg(
+            {'count': 'mean', 'weight': 'mean'}).to_csv(
+                os.path.join(path_to_output, 'target_sources.csv'), index=False)
+
     df = df[['link_id', 'obs_vphpl', 'weight']].copy()
     df = df.explode("link_id")
     df = df.rename(columns={"link_id": "linkId", "obs_vphpl": "count"})

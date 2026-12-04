@@ -179,6 +179,23 @@ not used. Detectors matched to the same directed simulation link are summed.
 IDs shared by different sources are excluded. Lausanne does not receive Geneva's
 manual/SITG corrections or construction-site flags.
 
+For Lausanne, detectors from different sources are never summed on one directed
+simulation link. After matching, retain ASTRA whenever present, summing all of
+its lane detectors. Otherwise retain the source with the most detectors, breaking
+ties by the newer year encoded in its name, then alphabetically. Non-ASTRA
+conflicts produce a warning identifying the sources and selected one. Selection
+uses the actual network match, not the supplied MATSim link ID, and applies to
+both comparison and calibration targets before summing flows, bounds or profiles.
+`source_selection.csv` in the Lausanne comparison cache records all matched
+detectors and their keep/exclude decisions; targets save
+`source_selection_lausanne_transcality.csv`.
+
+The 2 December 2026 cached RDA and RDA-forced matches each had ten ASTRA/2021-OFROU
+overlaps and one camera overlap on `stopMatch:1759842:1`. The camera rule selects
+`swisstraffic2025_cameras` (2,032 vehicles/day), replacing the combined 2021/2025
+total of 4,211. Detector identities remain available in the audit.
+
+
 Output files use the regional identifier, for example:
 `flow_comparaison_geneva_transcality.png`,
 `flow_comparaison_lausanne_transcality.png`,
@@ -295,7 +312,11 @@ Transcality settings include an initially disabled matched-link connector checkb
 Red connectors run to the nearest point on each matched link's real geometry;
 hidden observations do not leave connectors behind. Clicking a point highlights
 its marker and complete directed link in orange until returning to settings or
-selecting another point. The details panel places the daily chart first and uses
+selecting another point. Direction arrowheads follow the actual directed curves
+and update on zoom, pan and rotation, keeping their size readable in screen pixels.
+Separate matched links and multipart paths keep their own arrows; closing details
+or filtering out the selected point removes the arrows with its highlight.
+The details panel places the daily chart first and uses
 compact horizontal bars for vehicle categories. Short category labels do not
 change the underlying counts or their scaling.
 
@@ -325,3 +346,14 @@ may average several iterations. GEH, scatter plots and calibration targets are
 unchanged. Missing files or unmatched detailed-statistics links leave the
 existing observed-only profile intact. Missing hours for represented links are
 zero-filled; hours at or beyond 24 are not folded into the daily profile.
+
+## Calibration reliability weights
+
+`analysis.counts.target` assigns source observations weight **1.0** for Zurich,
+Geneva Transcality, Lausanne Transcality and the national `ch` source. Other
+sources receive **0.5**, including the legacy Geneva source. The resolved source
+name is used, so the `geneva_counts` alias does not misclassify Transcality data.
+The existing per-link overlap aggregation combines observation weights when
+multiple records describe the same target link. Raw target units remain daily
+average vehicles/hour/lane. Routing and personal ASC calibration consume these
+same target weights.
