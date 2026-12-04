@@ -214,6 +214,16 @@ int nr_choice_diversity(void* handle,unsigned probes,double noise,double detour)
         e.choices->diversity(probes,noise,detour); return 0;
     } catch(const std::exception& e) { native_routing::memory_error=e.what(); return 1; }
 }
+int nr_choice_finish(void* handle,const double* theta) {
+    try {
+        auto& e=*static_cast<native_routing::MemoryEngine*>(handle);
+        native_routing::require(bool(e.choices),"Route calibration has not been initialized");
+        // Restore unperturbed fitted link costs before discarding the sampled pool.
+        e.choices->parameters(theta);
+        e.choices.reset();
+        return 0;
+    } catch(const std::exception& e) { native_routing::memory_error=e.what(); return 1; }
+}
 int nr_choice_weights(void* handle,const double* weights,uint64_t count) {
     try {
         auto& e=*static_cast<native_routing::MemoryEngine*>(handle);

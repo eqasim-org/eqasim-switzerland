@@ -8,7 +8,7 @@ class NativeRouteChoice:
     """Own no Python route lists; station flows and four-column Jacobians are small."""
 
     def __init__(self, engine, features, remap, counters, initial, settings):
-        if not hasattr(engine.library, 'nr_choice_diversity'):
+        if not hasattr(engine.library, 'nr_choice_finish'):
             raise RuntimeError('Routing calibration needs the updated native runtime; rebuild mode_choice.routing.native.runtime')
         if engine.choice_model is not None:
             raise ValueError('Route alternatives are already initialized for this engine')
@@ -26,6 +26,7 @@ class NativeRouteChoice:
                                   ct.c_double, ct.c_uint64], ct.c_int),
             'nr_choice_build': ([ct.c_void_p, double, double, ct.c_uint], ct.c_int),
             'nr_choice_diversity': ([ct.c_void_p, ct.c_uint, ct.c_double, ct.c_double], ct.c_int),
+            'nr_choice_finish': ([ct.c_void_p, double], ct.c_int),
             'nr_choice_weights': ([ct.c_void_p, double, ct.c_uint64], ct.c_int),
             'nr_choice_evaluate': ([ct.c_void_p, double, double, double], ct.c_int),
             'nr_choice_assign': ([ct.c_void_p, double, ct.c_uint, ct.c_double], ct.c_int),
@@ -78,11 +79,12 @@ class NativeRouteChoice:
         self.theta = theta.copy()
         self.engine.refreshed = True
 
-    def refresh(self, weights):
-        """Enrich paths at the latest network state, then solve cached-path assignment."""
-        self.set_weights(weights)
-        self.build(self.theta[None, :])
-        self.assign(self.theta)
+    def finish(self, weights):
+        """Lock fitted costs, release alternatives and route once by minimum cost."""
+        self.call('nr_choice_finish', self.theta)
+        self.engine.fitted_route_parameters = self.theta.copy()
+        self.engine.choice_model = None
+        self.engine.refresh(weights)
 
     def checkpoint(self):
         self.call('nr_choice_checkpoint', 0)

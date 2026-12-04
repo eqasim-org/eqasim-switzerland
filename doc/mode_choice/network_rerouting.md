@@ -35,6 +35,13 @@ streaming implementation when memory is limited.
 
 ## Sequence
 
+When shared route-choice calibration finishes, its fitted unperturbed link
+penalties are fixed and the alternative pool is released. Every personal-ASC
+reroute uses one deterministic minimum-cost CCH itinerary per request on the
+full legal network. No fresh random alternatives or route draws occur here.
+Turn restrictions and class-specific permissions remain enforced. Congestion
+times can change the minimizing path; the seed cannot change it for fixed costs.
+
 Mixed calibration runs first: Swiss-only global shares, canton additions with
 85% canton coverage, and the short final global pass. Network calibration then
 uses expected shares for its global and canton fits, without drawing choices.

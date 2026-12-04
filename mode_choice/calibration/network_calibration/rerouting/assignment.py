@@ -131,7 +131,8 @@ class MemoryAssignmentFeedback(AssignmentFeedback):
         self.update_weights(calibration)
         self.engine.refresh(self.weights)
         self.last_change = float(self.engine.statistics[:, 4].max())
-        logger.info('Persistent CCH retained %.3f GiB of route/state buffers; no intermediate text export',
+        logger.info('Persistent CCH retained %.3f GiB of route/state buffers; deterministic minimum-cost paths, '
+                    'no route sampling or intermediate text export',
                     self.engine.size(4) / 2**30)
 
     def close(self):

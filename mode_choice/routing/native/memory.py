@@ -38,6 +38,7 @@ class RoutingEngine:
         self.trips, self.arcs = self.size(0), self.size(1)
         self.refreshed = False
         self.choice_model = None
+        self.fitted_route_parameters = None
 
     def _check(self, status):
         if status:
@@ -78,8 +79,7 @@ class RoutingEngine:
         if not self.handle:
             raise RuntimeError('Routing engine is closed')
         if self.choice_model is not None:
-            self.choice_model.refresh(weights)
-            return
+            raise RuntimeError('Finish route-choice calibration before deterministic network rerouting')
         weights = np.ascontiguousarray(weights, dtype=np.float64)
         if weights.shape != (self.trips,):
             raise ValueError('Expected one probability/fixed weight per native trip')

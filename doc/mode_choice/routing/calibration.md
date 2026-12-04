@@ -85,7 +85,7 @@ does not require recomputing their spatial overlays.
 2. Build a deterministic alternative pool using CCH queries under the initial
    cost and several preference probes. Deduplicate link sequences and retain
    at most ten paths per trip by current generalized cost. Each construction or
-   refresh also queries ten seeded perturbations of the current link costs in
+   refresh within route-choice calibration also queries ten seeded perturbations of the current link costs in
    C++. The multiplicative factor is `exp(noise * (2*u - 1))`, with noise 0.3
    by default (approximately 0.74–1.35). Stateless draws depend on the configured
    seed, physical arc, probe and refresh generation, independently of thread
@@ -114,8 +114,9 @@ does not require recomputing their spatial overlays.
    and parking costs stay fixed. The immutable original DMC parameters remain
    the baseline for utility offsets, preventing cumulative double application.
 7. Enrich the route pool at current costs between shared passes. Allow up to
-   five passes by default, then transfer the retained state directly
-   to personal ASC calibration. Personal ASCs are not fitted during these passes.
+   five passes by default. Lock the fitted unperturbed link costs, release the
+   alternative pool and run deterministic CCH routing before transferring the
+   resulting state to personal ASC calibration. Personal ASCs are not fitted during these passes.
    Small parameter improvement alone does not mark the coupled state converged:
    the assignment residual and mode-share checks must also pass. Stop early when
    successive coupled objectives differ by at most `calibration_tolerance`
@@ -148,10 +149,15 @@ all lanes: `expanded_daily_passages/24` against `target*lanes`.
 
 Mode-share calibration uses exact tour marginals, retaining continuity and
 passenger-history effects. Existing Swiss-global, French-canton and minimum
-distance share filters remain in force. Each final path uses a stable seeded
-draw per trip, reused across refreshes. The personal-ASC calibration thus uses
-the selected paths, whereas shared routing calibration uses expected path
-flows; those diagnostics can differ through route sampling.
+distance share filters remain in force. Shared routing calibration uses expected
+alternative-path flows and seeded path draws within that calibration phase.
+After fitting, each trip uses one minimum generalized-cost CCH path over the
+full legal network, not just the cached alternatives. Personal ASC rerouting
+does not generate alternatives, perturb link costs or sample routes. Its two
+deterministic routing passes update congestion and then query paths on the new
+hourly state using the fixed fitted coefficients. Mode-choice sampling still
+uses its configured seed independently of route selection. The route pool is
+released at handoff; only static fitted penalties and the native network state remain.
 
 Unroutable trips have no path flow and retain unavailable routing variables.
 Invalid count targets, unknown count links, nonpositive lanes, feature

@@ -171,9 +171,13 @@ def prepare(context, model, original, calibrated, target_paths, manifest, networ
                 # Compare the next proposal with a congestion-updated enriched pool.
                 choices.assign(choices.theta)
 
-        # The individual ASC solver receives this exact state, not a fresh assignment.
+        # Personal ASCs use one true CCH minimum-cost itinerary, without route draws.
 
+        pool_statistics = choices.statistics()
+        choices.finish(feedback.weights)
+        utilities.refresh(model, feedback.engine, feedback.indices)
         state = builder.build(model)
+        logger.info('Locked fitted routing costs; released alternative pool and switched to deterministic CCH paths')
         report = {'parameters': dict(zip(PARAMETERS, choices.theta.tolist())), 'initial_parameters': initial.tolist(),
                   'history': history, 'share_evaluations': share_evaluations,
                   'cached_route_evaluations': total_evaluations, 'stop_reason': stop,
@@ -183,7 +187,8 @@ def prepare(context, model, original, calibrated, target_paths, manifest, networ
                   'coefficient_bounds': bounds.tolist(), 'passes': completed_passes,
                   'max_passes': settings.calibration_rounds,
                   'personal_asc_updates': 0, 'count_loss_function': 'mse',
-                  'seconds': perf_counter() - started, 'final': coupled, **choices.statistics()}
+                  'seconds': perf_counter() - started, 'final': coupled, **pool_statistics,
+                  'personal_route_selection': 'deterministic CCH minimum generalized cost'}
         (root / 'calibration.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
         return RoutingWarmStart(feedback, utilities, builder, state, report)
     except BaseException:

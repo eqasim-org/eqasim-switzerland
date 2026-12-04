@@ -166,8 +166,9 @@ class ReroutingCalibration:
                 'warmup_initial_flow').write_parquet(flow_path)
             pointer = {'routes': str(routes), 'batches': list(map(str, private_paths)),
                        'manifest': str(manifest), 'travel_times': str(feedback.state)}
-            if memory and feedback.engine.choice_model is not None:
-                pointer['routing_parameters'] = feedback.engine.choice_model.theta.tolist()
+            if memory and feedback.engine.fitted_route_parameters is not None:
+                pointer['routing_parameters'] = feedback.engine.fitted_route_parameters.tolist()
+                pointer['route_selection'] = 'deterministic CCH minimum generalized cost'
             (root / 'network_routing.json').write_text(json.dumps(pointer, indent=2) + '\n')
             (root / 'network_expected_calibration.json').write_text(json.dumps(report, indent=2) + '\n')
             return choices, report
