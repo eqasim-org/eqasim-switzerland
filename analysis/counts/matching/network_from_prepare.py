@@ -8,14 +8,14 @@ logger = logging.getLogger("synpp")
 
 def configure(context):
     context.stage("data.spatial.swiss_border")
-    context.stage("matsim.scenario.network.pt")
+    context.stage("matsim.scenario.network.final")
 
     context.config("output_prefix", "switzerland_")
     context.config("export_detailed_network", True)
 
 
 def execute(context):
-    mapped = context.stage("matsim.scenario.network.pt")
+    mapped = context.stage("matsim.scenario.network.final")
     network_file = mapped["road_network"]
     network_geometry_file = mapped["geometry"]
 

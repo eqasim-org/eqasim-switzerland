@@ -1,7 +1,8 @@
 # Prepared scenario tables and MATSim XML writers
 
-The preparation stages under `synthesis.prepared` assemble cached,
-inspectable dataframes without writing XML. Existing stage names remain the
+The public preparation stages under `synthesis.prepared` expose cached,
+inspectable dataframes. Cross-border Java corrections use internal interchange
+files while retaining dataframes as their public results. Existing stage names remain the
 serialization entry points and keep returning their original `.xml.gz` paths:
 
 | Preparation stage | Writer stage | Result |
@@ -11,20 +12,22 @@ serialization entry points and keep returning their original `.xml.gz` paths:
 | `synthesis.prepared.population` | `matsim.scenario.population` | `population.xml.gz` |
 | `synthesis.prepared.vehicles` | `matsim.scenario.vehicles` | `vehicles.xml.gz` |
 
-The preparation stages now live under synthesis and contain no imports from
-MATSim. The unused empty `ready` placeholders are replaced by `synthesis.prepared`. Writers read
+The public preparation results are simulator-independent dataframes. The shared
+cross-border stage uses a bounded internal MATSim/Java adapter to retain the
+established road corrections. The unused empty `ready` placeholders are replaced by `synthesis.prepared`. Writers read
 only their prepared stage plus writer configuration (population compression).
 All raw-data dependencies and scenario-population switches belong to preparation.
 No full scenario build or simulation is required to test or inspect these stages.
 
 ## One complete scenario before mode choice
 
-`synthesis.prepared.population_base` is the authoritative assembly stage. It
-normalizes domestic plans, applies corrected departures, appends external and
-cross-border populations, prepares freight/LCV and background crossings, and
-injects airport plans. Airport residents' ordinary plans are removed here.
-It has no dependency on mode choice. Facilities and vehicles consume this base,
-so they can be prepared for routing without a dependency cycle.
+`synthesis.prepared.crossborder` applies the common road corrections to source
+population, facility, household and vehicle tables. `population_base` exposes its
+corrected population before mode choice. Source preparation normalizes domestic
+plans, applies departure corrections, appends optional populations and injects
+airport plans. Airport residents' ordinary plans are removed there. The shared
+correction stage has no mode-choice dependency. See [cross-border preparation](crossborder.md)
+for the final-network contract, correction order and equivalence checks.
 
 `synthesis.prepared.trips` calls the reusable `get_all_trips(population)` helper
 and returns a Polars view of every exported leg. It pairs prepared activities

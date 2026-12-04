@@ -98,8 +98,14 @@ def execute(context):
   reversed links need matching directed shapes. Counts match current simulated
   IDs directly, without reconstructing old merged-link fragments.
 - The mapper feeds optional `matsim.scenario.network.corrected`, followed by
-  `matsim.scenario.network.pt`. Consumers of the final PT network must use its
-  corresponding geometry and schedule rather than mixing stages.
+  `matsim.scenario.network.pt` and then `matsim.scenario.network.final`. Final-network
+  consumers use the latter's network, matching geometry and schedule. Its physical
+  core/source paths are only for algorithms explicitly preserving pre-terminal semantics.
+- Shared cross-border demand corrections belong in `synthesis.prepared.crossborder`.
+  Population, trips, facilities, households and vehicles must consume the same
+  corrected bundle. MATSim preparation only restores stored assignments after
+  Java placement; it must not choose crossings or rebalance demand again. See
+  [cross-border preparation](doc/synthesis/prepared/crossborder.md).
 - Preserve turn restrictions, `old_osm_id` provenance, toll boundaries and summed
   tolls when merging links. Maintain car and truck connectivity; disconnected
   truck access is removed from allowed modes rather than deleting those links.

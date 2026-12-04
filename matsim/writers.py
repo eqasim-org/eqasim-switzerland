@@ -47,6 +47,10 @@ class XmlWriter:
         return "true" if value else "false"
 
     def time(self, time):
+        # Terminal approaches can have fractional planned seconds; preserve them
+        # only for corrected plans. Ordinary serializers retain their old format.
+        if getattr(self, "preserve_time_precision", False):
+            return str(float(time))
         time = int(time)
         sign = "-" if time < 0 else ""
         time = abs(time)

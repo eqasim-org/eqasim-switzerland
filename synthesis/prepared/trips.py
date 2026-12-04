@@ -79,8 +79,8 @@ def activity_trips(population):
     attributes = source[columns].copy()
     attributes["destination_id"] = attributes.destination_id.map(facility_identifier)
     frame = pl.from_pandas(attributes).with_columns(
-        pl.Series("x", source.geometry.map(lambda point: int(point.x)).to_numpy()),
-        pl.Series("y", source.geometry.map(lambda point: int(point.y)).to_numpy()),
+        pl.Series("x", [point.x if precise else int(point.x) for point, precise in zip(source.geometry, source.get("crossborder_corrected", pd.Series(False, index=source.index)))]),
+        pl.Series("y", [point.y if precise else int(point.y) for point, precise in zip(source.geometry, source.get("crossborder_corrected", pd.Series(False, index=source.index)))]),
         pl.col("person_id").cast(pl.String))
     people = pl.from_pandas(population.persons[["person_id", "person_type", "household_id", "home_x", "home_y"]]).with_columns(
         pl.col("person_id").cast(pl.String))
@@ -143,8 +143,8 @@ def crossing_trips(source, residents):
     for column in ("home_x", "home_y", "household_id"):
         source[column] = source.person_id.map(people[column])
     frame = pl.from_pandas(source.drop(columns="border_crossing_point")).with_columns(
-        pl.Series("border_x", source.border_crossing_point.map(lambda point: int(point.x)).to_numpy()),
-        pl.Series("border_y", source.border_crossing_point.map(lambda point: int(point.y)).to_numpy()))
+        pl.Series("border_x", [point.x if precise else int(point.x) for point, precise in zip(source.border_crossing_point, source.get("crossborder_corrected", pd.Series(False, index=source.index)))]),
+        pl.Series("border_y", [point.y if precise else int(point.y) for point, precise in zip(source.border_crossing_point, source.get("crossborder_corrected", pd.Series(False, index=source.index)))]))
     leaving = pl.col("following_purpose") == "border"
     home = pl.concat_str(pl.lit("home"), pl.col("household_id").cast(pl.Int64).cast(pl.String))
     return frame.select(

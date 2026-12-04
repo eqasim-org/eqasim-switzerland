@@ -16,7 +16,7 @@ from matsim.readers import read_network
 
 class SwissRoadCosts:
     def __init__(self, context):
-        network = read_network(context.stage("matsim.scenario.network.pt")["network"],
+        network = read_network(context.stage("matsim.scenario.network.final")["source_network"],
                                skip_attributes=True, only_car_links=True, context=context)
         self.nodes = nodes = network.nodes.reset_index(drop=True)
         self.index = index = pd.Series(nodes.index, index=nodes.node_id)

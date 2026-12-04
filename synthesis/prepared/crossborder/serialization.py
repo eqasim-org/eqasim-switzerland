@@ -1,0 +1,75 @@
+"""Restore shared link/terminal fields after MATSim's generic facility placement.
+
+This writes existing prepared values; it never chooses crossings, changes demand
+weights, or recomputes a correction. Java's generic writer rounds planned times,
+so corrected terminal times must be restored before final population routing.
+"""
+import gzip
+import os
+import pandas as pd
+from lxml import etree
+
+
+def restore_population(path, facility_links, population):
+    changes = {}
+    background = {}
+    if population is not None:
+        frame = population.activities
+        if "crossborder_corrected" in frame:
+            frame = frame.loc[frame.crossborder_corrected.fillna(False)]
+            for pid, rows in frame.groupby("person_id", sort=False):
+                changes[str(pid)] = rows.set_index("activity_index").to_dict("index")
+        frame = population.background_crossings
+        if frame is not None and "crossborder_corrected" in frame:
+            frame = frame.loc[frame.crossborder_corrected.fillna(False)]
+            background = frame.set_index("agent_id").to_dict("index")
+    temporary = str(path) + ".shared.tmp"
+    with gzip.open(path, "rb") as source, gzip.open(temporary, "wb", compresslevel=1) as target:
+        parser = etree.iterparse(source, events=("start", "end"), no_network=True, resolve_entities=False)
+        _, root = next(parser)
+        with etree.xmlfile(target, encoding="utf-8") as writer:
+            writer.write_declaration()
+            if root.getroottree().docinfo.doctype:
+                writer.write_doctype(root.getroottree().docinfo.doctype)
+            with writer.element(root.tag, dict(root.attrib)):
+                for event, person in parser:
+                    if event != "end" or person.getparent() is not root:
+                        continue
+                    if person.tag == "person":
+                        for act in person.iter("activity"):
+                            link = facility_links.get(act.get("facility"))
+                            if link is not None:
+                                act.set("link", link)
+                        pid = person.get("id")
+                        plan = person.find("plan")
+                        if plan is not None and pid in changes:
+                            acts, legs = plan.findall("activity"), plan.findall("leg")
+                            for index, row in changes[pid].items():
+                                act = acts[int(index)]
+                                act.set("facility", str(row["destination_id"]))
+                                act.set("link", str(row["link_id"]))
+                                act.set("x", str(row["geometry"].x))
+                                act.set("y", str(row["geometry"].y))
+                                act.attrib.pop("max_dur", None)
+                                for name in ("start_time", "end_time"):
+                                    if pd.notna(row[name]):
+                                        act.set(name, str(row[name]))
+                                if int(index) in (0, len(acts)-1) and legs:
+                                    leg = legs[0] if int(index)==0 else legs[-1]
+                                    leg.attrib.pop("trav_time", None)
+                                    for route in leg.findall("route"):
+                                        leg.remove(route)
+                                    if int(index) == 0:
+                                        leg.set("dep_time", str(row["end_time"]))
+                        if plan is not None and pid in background:
+                            row = background[pid]
+                            for act in plan.findall("activity"):
+                                if act.get("type")=="border":
+                                    act.set("facility", str(row["border_facility"]))
+                                    act.set("x", str(row["border_crossing_point"].x))
+                                    act.set("y", str(row["border_crossing_point"].y))
+                    writer.write(person)
+                    person.clear()
+                    while person.getprevious() is not None:
+                        del root[0]
+    os.replace(temporary, path)

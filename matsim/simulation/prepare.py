@@ -5,16 +5,13 @@ from pathlib import Path
 
 import matsim.runtime.eqasim as eqasim
 from matsim.config import config as shared_config
-from matsim.simulation.cross_border_links import patch_directional_border_links
-from matsim.simulation.border_endpoints import patch_border_endpoints
-from matsim.simulation.border_route_choice import repair_grouped_crossings
-from matsim.simulation import gotthard_transit
+from matsim.simulation.cross_border_links import _patch_facilities_xml
+from synthesis.prepared.crossborder.serialization import restore_population
 
 import matsim.config.tools as config_tools
 from mode_choice.routing import options as routing_options
 from mode_choice.routing.eqasim import exports as routing_exports
 
-from data.cross_border.count_assignment_inputs import configure_reference, assigned_reference
 
 
 def configure(context):
@@ -27,7 +24,7 @@ def configure(context):
     context.stage("matsim.scenario.vehicles")
 
     context.stage("matsim.scenario.facilities")
-    context.stage("matsim.scenario.network.pt")
+    context.stage("matsim.scenario.network.final")
 
     context.stage("data.pt_pricing.pt_pricing")
     context.stage("calibration.pt_routing.pt_routing_parameters")
@@ -61,27 +58,8 @@ def configure(context):
         if context.config("route_population_once"):
             routing_exports.configure(context)
     context.config("include_cross_border", default=False)
-    configure_reference(context)
-    context.stage("data.spatial.swiss_border")
-    context.config("cross_border_route_repair", True)
-    if context.config("cross_border_route_repair"):
-        context.stage("data.cross_border.road_candidates")
-
-    if context.config("include_cross_border"):
-        context.stage("data.cross_border.destinations")
-        context.config("cross_border_boundary_endpoints", True)
-        if context.config("cross_border_boundary_endpoints"):
-            context.stage("data.cross_border.through_crossings")
-            context.stage("data.cross_border.population")
-            context.stage("data.cross_border.generate_cross_border_traffic")
-            if context.config("cross_border_route_repair"):
-                context.stage("data.cross_border.sample")
-
-    if context.config("cross_border_gotthard_transit_target", None) is not None:
-        if not context.config("include_cross_border") or not context.config("cross_border_boundary_endpoints"):
-            raise ValueError("Gotthard transit calibration requires foreign cross-border demand and boundary endpoints")
-        context.stage("data.cross_border.interview_places")
-        context.config("cross_border_car_crossing_targets", None)
+    context.stage("synthesis.prepared.facilities")
+    context.stage("synthesis.prepared.crossborder")
 
     # network calibration
     context.config("network_calibration.activate", default=True)
@@ -112,7 +90,7 @@ def execute(context):
     # Copy shared scenario inputs into this stage before preparing them.
 
 
-    transit_vehicles_input_path  = context.stage("matsim.scenario.network.pt")["vehicles"]
+    transit_vehicles_input_path  = context.stage("matsim.scenario.network.final")["vehicles"]
     transit_vehicles_output_path = "%s/%stransit_vehicles.xml.gz" % (context.path(), context.config("output_prefix"))
 
     sample_size     = context.config("input_downsampling")
@@ -163,7 +141,7 @@ def execute(context):
 
     if context.config("export_detailed_network"):
         shutil.copyfile(
-            context.stage("matsim.scenario.network.pt")["geometry"],
+            context.stage("matsim.scenario.network.final")["geometry"],
             "%s/%sdetailed_network.csv" % (context.path(), context.config("output_prefix")),
         )
 
@@ -175,7 +153,7 @@ def execute(context):
     population_input_path = context.stage("matsim.scenario.population")
     population_prepared_path = "prepared_population.xml.gz"
     
-    network_input_path = context.stage("matsim.scenario.network.pt")["network"]
+    network_input_path = context.stage("matsim.scenario.network.final")["core_network"]
     network_output_path = "%snetwork.xml.gz" % context.config("output_prefix")
 
     # Call the basic preparation script
@@ -194,69 +172,30 @@ def execute(context):
     assert os.path.exists("%s/prepared_population.xml.gz" % context.path())
     assert os.path.exists("%s/%snetwork.xml.gz" % (context.path(), context.config("output_prefix")))
 
-    # Java assigns facility links by nearest coordinate only. For directional
-    # cross-border facilities we patch the prepared files in Python so entry and
-    # exit activities use opposite one-way links before the population is routed.
+    # Use the final network and restore shared facility assignments after Java snapping.
 
-    cross_border_destinations = None
-    if context.config("include_cross_border"):
-        cross_border_destinations = context.stage("data.cross_border.destinations")
+    final_network = context.stage("matsim.scenario.network.final")
+    shutil.copyfile(final_network["network"], Path(context.path()) / network_output_path)
+    facilities = context.stage("synthesis.prepared.facilities").facilities
+    if "link_id" in facilities:
+        assigned = facilities.loc[facilities.link_id.notna()]
+        links = dict(zip(assigned.facility_id.astype(str), assigned.link_id.astype(str)))
+        _patch_facilities_xml(Path(context.path()) / facilities_output_path, links)
+        restore_population(Path(context.path()) / population_prepared_path, links,
+                           context.stage("synthesis.prepared.crossborder")["population"])
+    boundary_endpoint_count = len(final_network["terminals"])
 
-    border_links = patch_directional_border_links(
-        cross_border_destinations,
-        assigned_reference(context),
-        context.stage("data.spatial.swiss_border"),
-        "%s/%snetwork.xml.gz" % (context.path(), context.config("output_prefix")),
-        "%s/%sfacilities.xml.gz" % (context.path(), context.config("output_prefix")),
-        "%s/prepared_population.xml.gz" % context.path(),
-        max_workers=context.config("threads"),
-        geometry_path=context.stage("matsim.scenario.network.pt")["geometry"],
-        context=context,
-    )
+    # Export the shared correction audit alongside the usual prepared files.
 
-    # Repair ambiguous grouped crossings using the actual Swiss activity links.
-    # Keep these overrides local: upstream demand and facility caches are shared.
-    # Foreign repairs require boundary endpoints, which align their approach with
-    # the new crossing. Without them, only the Swiss one-way plans are repaired.
-
-    if context.config("cross_border_route_repair"):
-        repair_foreign = (context.config("include_cross_border")
-                          and context.config("cross_border_boundary_endpoints"))
-        repaired_destinations = repair_grouped_crossings(
-            context, Path(context.path()) / network_output_path,
-            Path(context.path()) / population_prepared_path,
-            Path(context.path()) / facilities_output_path,
-            context.stage("matsim.scenario.network.pt")["geometry"], border_links,
-            destinations=cross_border_destinations if repair_foreign else None)
-        if repair_foreign:
-            cross_border_destinations = repaired_destinations
-
-    # Replace foreign car visitors' and transit agents' approaches only after their
-    # surveyed crossings have received directional links on the prepared network.
-    # Give only these terminal buffers generous flow/storage capacity; the real
-    # crossing links retain their capacity and remain the physical bottlenecks.
-
-    boundary_endpoint_count = 0
-    if context.config("include_cross_border") and context.config("cross_border_boundary_endpoints"):
-        routing_config = config_tools.get_module(
-            config_tools.read_config(context.stage("matsim.config.config")), "routing")
-        network_modes = config_tools.get_param("networkModes", routing_config)
-        network_modes = (network_modes.get("value") if network_modes is not None else "car")
-        boundary_endpoint_count = patch_border_endpoints(
-            cross_border_destinations,
-            context.stage("data.cross_border.population"),
-            context.stage("data.cross_border.generate_cross_border_traffic")[0],
-            border_links,
-            context.stage("data.spatial.swiss_border"),
-            Path(context.path()) / network_output_path,
-            Path(context.path()) / population_prepared_path,
-            (Path(context.path()) / (context.config("output_prefix") + "detailed_network.csv")
-             if context.config("export_detailed_network") else None),
-            context=context,
-            facilities_path=Path(context.path()) / facilities_output_path,
-            network_modes=[mode.strip() for mode in network_modes.split(",") if mode.strip()],
-            through_crossings=context.stage("data.cross_border.through_crossings"),
-        )
+    diagnostics = context.stage("synthesis.prepared.crossborder").get("diagnostics")
+    if diagnostics:
+        root = Path(diagnostics)
+        for pattern in ("border_endpoints_*.csv", "gotthard_transit*", "directional_assignments.parquet"):
+            for source in root.glob(pattern):
+                if source.is_file():
+                    shutil.copyfile(source, Path(context.path()) / source.name)
+        if (root / "border_route_choice").is_dir():
+            shutil.copytree(root / "border_route_choice", Path(context.path()) / "border_route_choice")
 
     # Copy the shared config before applying this scenario's local settings.
 
@@ -279,7 +218,7 @@ def execute(context):
 
     # Calculate the stop categories
 
-    transit_schedule_input_path = context.stage("matsim.scenario.network.pt")["schedule"]
+    transit_schedule_input_path = context.stage("matsim.scenario.network.final")["schedule"]
     transit_schedule_output_path = "%stransit_schedule.xml.gz" % context.config("output_prefix")
 
     eqasim.run(context, "org.eqasim.switzerland.ch.scenario.RunCalculateStopCategories", [
@@ -309,26 +248,18 @@ def execute(context):
         "--config:plans.inputPlansFile", population_prepared_path,
         "--eqasim-configurator", "org.eqasim.switzerland.ch_cmdp.SwitzerlandConfigurator"
     ]
+    routes = None
     if context.config("enable_mode_choice") and context.config("route_population_once"):
-        routing_arguments.extend(["--routes-path", routing_exports.population_routes(context)])
+        routes = routing_exports.population_routes(context)
+    shared_routes = context.stage("synthesis.prepared.crossborder").get("routes")
+    if shared_routes:
+        from synthesis.prepared.crossborder.route_export import merge_routes
+        routes = merge_routes(shared_routes, routes, Path(context.path()) / "population_routes.csv")
+    if routes:
+        routing_arguments.extend(["--routes-path", routes])
     eqasim.run(context, "org.eqasim.core.scenario.routing.RunPopulationRouting", routing_arguments)
     
     assert os.path.exists("%s/%spopulation.xml.gz" % (context.path(), context.config("output_prefix")))
-
-    # Balance the drivers whose actual routed plans traverse the Gotthard road tunnel.
-
-    if context.config("cross_border_gotthard_transit_target") is not None:
-        points = context.stage("data.cross_border.interview_places")
-        chiasso_points = points.loc[points.label.eq("road") & points.interview_place.eq(gotthard_transit.CHIASSO),
-                                     "border_crossing_point_id"]
-        chiasso_links = {str(border_links[facility]) for point in chiasso_points
-                         for facility in (point + "_entry", point + "_exit") if facility in border_links}
-        targets = context.config("cross_border_car_crossing_targets") or {}
-        gotthard_transit.calibrate(
-            context.path(), population_output_path, households_output_path, vehicles_output_path,
-            Path(context.path()) / network_output_path, chiasso_links,
-            context.config("cross_border_gotthard_transit_target"), targets.get(gotthard_transit.CHIASSO),
-            sample_size, context.config("random_seed"))
 
     # Validate the scenario
 
@@ -348,16 +279,6 @@ def execute(context):
 
 
 def validate(context):
-    # Synpp hashes this stage module, but imported helpers/source-launch Java are
-    # separate files. Include them so a repair update cannot reuse stale plans.
-    sources = []
-    if context.config("cross_border_route_repair"):
-        sources.extend(["border_route_choice.py", "BorderRouteQueries.java"])
-    if context.config("cross_border_gotthard_transit_target") is not None:
-        sources.append("gotthard_transit.py")
-    if sources:
-        digest = hashlib.sha256()
-        for name in sources:
-            digest.update(Path(__file__).with_name(name).read_bytes())
-        return digest.hexdigest()
-    return None
+    # Serializer-only link restoration must invalidate preparation when its helper changes.
+    import inspect
+    return hashlib.sha256(Path(inspect.getfile(restore_population)).read_bytes()).hexdigest()

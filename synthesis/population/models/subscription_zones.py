@@ -75,7 +75,7 @@ def configure(context):
     context.stage("data.pt_pricing.pt_pricing")
     context.stage("data.pt_pricing.zones")
     if context.config("subscription_zones_bus_tracks"):
-        context.stage("matsim.scenario.network.pt")
+        context.stage("matsim.scenario.network.final")
 
 
 def execute(context):
@@ -94,7 +94,7 @@ def execute(context):
 
     schedule_path, network_path = None, None
     if context.config("subscription_zones_bus_tracks"):
-        paths = context.stage("matsim.scenario.network.pt")
+        paths = context.stage("matsim.scenario.network.final")
         schedule_path, network_path = paths["schedule"], paths["network"]
 
     zones = context.stage("data.pt_pricing.zones")

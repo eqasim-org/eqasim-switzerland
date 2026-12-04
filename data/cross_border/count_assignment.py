@@ -31,7 +31,7 @@ def configure(context):
     context.config("cross_border_count_fid_targets", None)
     for stage in (FOREIGN, SWISS, REFERENCE, "data.cross_border.interview_places",
                   "data.cross_border.road_candidates", "data.cross_border.road_exit_points",
-                  "data.spatial.swiss_border", "matsim.scenario.network.pt"):
+                  "data.spatial.swiss_border", "matsim.scenario.network.final"):
         context.stage(stage)
 
 

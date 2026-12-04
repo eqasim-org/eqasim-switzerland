@@ -19,7 +19,7 @@ def configure(context):
     context.stage("dmc.static_parameters")
     context.stage("matsim.runtime.eqasim")
     context.stage("matsim.runtime.java")
-    context.stage("matsim.scenario.network.pt")
+    context.stage("matsim.scenario.network.final")
     context.stage("mode_choice.routing.eqasim.config")
     context.stage("calibration.car_routing_vot.optimal_value")
     context.config("threads", volatile=True)
@@ -83,7 +83,7 @@ def execute(context):
     # Start asynchronously; routing stages wait for readiness when needed.
 
     network = (context.stage("mode_choice.routing.eqasim.preparation")["network"] if context.config("route_population_once")
-               else context.stage("matsim.scenario.network.pt")["network"])
+               else context.stage("matsim.scenario.network.final")["network"])
     command = [binary, "-cp", jar, "-Xmx" + xmx, "-Xms" + xms, "-XX:+UseParallelGC",
                "-Djava.io.tmpdir=" + str(temporary), "-Dmatsim.useLocalDtds=true", "-Djava.awt.headless=true",
                ROUTER_SERVER_CLASS, "--network-path", str(network),

@@ -18,7 +18,7 @@ ROAD_CLASSES = {'motorway': 0, 'trunk': 0, 'primary': 1, 'secondary': 1}
 
 def configure(context):
     context.stage('mode_choice.routing.native.network')
-    context.stage('matsim.scenario.network.pt')
+    context.stage('matsim.scenario.network.final')
     context.stage('data.spatial.city_centers')
 
 
@@ -30,7 +30,7 @@ def execute(context):
     graph = context.stage('mode_choice.routing.native.network')
     links = pl.read_parquet(Path(graph['directory']) / 'links.parquet')
     network = read_network(graph['network'], context=context)
-    detailed = context.stage('matsim.scenario.network.pt').get('geometry')
+    detailed = context.stage('matsim.scenario.network.final').get('geometry')
     shapes = road_shapes(network, links, detailed)
     centers = gpd.read_file(context.stage('data.spatial.city_centers'), layer='city_centers').to_crs(2056)
 

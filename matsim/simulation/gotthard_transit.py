@@ -18,19 +18,15 @@ CHIASSO = "Chiasso Autostrada (421)"
 NODES = ("5066257662", "6406319663")
 
 
-def screenline(network):
-    links = {}
-    with gzip.open(network, "rb") as stream:
-        for _, link in ET.iterparse(stream, tag="link", events=("end",)):
-            pair = (link.get("from"), link.get("to"))
-            if set(pair) == set(NODES) and "car" in link.get("modes", "").split(","):
-                if pair in links:
-                    raise ValueError(f"Ambiguous Gotthard car screenline at {pair}")
-                links[pair] = link.get("id")
-            clear(link)
-    if len(links) != 2:
-        raise ValueError(f"Expected two Gotthard car links at {NODES}, found {links}")
-    return set(links.values())
+def screenline(network, context=None):
+    from matsim.readers import read_network
+    links = read_network(network, skip_attributes=True, context=context).links
+    selected = links.loc[((links.from_node.eq(NODES[0]) & links.to_node.eq(NODES[1]))
+                         | (links.from_node.eq(NODES[1]) & links.to_node.eq(NODES[0])))
+                         & links.modes.str.split(",").map(lambda modes: "car" in modes)]
+    if len(selected) != 2 or len(selected[["from_node", "to_node"]].drop_duplicates()) != 2:
+        raise ValueError(f"Expected two Gotthard car links at {NODES}, found {selected.link_id.tolist()}")
+    return set(selected.link_id)
 
 
 def clear(element):

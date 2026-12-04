@@ -43,7 +43,7 @@ def configure(context):
     context.stage("data.cross_border.interview_places")
     context.stage("data.cross_border.road_exit_points")
     context.stage("data.spatial.swiss_border")
-    context.stage("matsim.scenario.network.pt")
+    context.stage("matsim.scenario.network.final")
 
 
 def execute(context):
@@ -72,10 +72,10 @@ def execute(context):
 
     # Match crossings with the same directional links later used in preparation.
 
-    network_path = context.stage("matsim.scenario.network.pt")["network"]
+    network_path = context.stage("matsim.scenario.network.final")["source_network"]
     assignments = build_crossing_link_assignments(
         points, network_path, border, liechtenstein,
-        geometry_path=context.stage("matsim.scenario.network.pt")["geometry"], context=context)
+        geometry_path=context.stage("matsim.scenario.network.final")["core_geometry"], context=context)
     checked = assignments[assignments["facility_id"].isin(reviewed["border_crossing_point_id"] + "_exit")]
     if (checked["facility_id"].nunique() != reviewed["border_crossing_point_id"].nunique()
             or not (checked["from_inside_ch"] & ~checked["to_inside_ch"]).all()):

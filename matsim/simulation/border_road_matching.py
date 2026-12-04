@@ -1,6 +1,5 @@
 """Follow a reference point's road to the border before weighting its capacity."""
 
-import gzip
 import heapq
 import logging
 from collections import defaultdict
@@ -8,7 +7,6 @@ from types import SimpleNamespace
 
 import pandas as pd
 import shapely
-from lxml import etree
 
 from matsim.scenario.network.utils.link_geometry import attach_link_geometries, GEOMETRY_COLUMN
 
@@ -20,7 +18,7 @@ MAX_CORRIDOR_DISTANCE = 2000.0
 logger = logging.getLogger(__name__)
 
 
-def attach_road_details(links, network_path, geometry_path):
+def attach_road_details(links, network_path, geometry_path, context=None):
     """Keep only border-near shapes/road classes; stream the large input files."""
     links = links.copy()
     nodes = pd.concat([
@@ -36,21 +34,17 @@ def attach_road_details(links, network_path, geometry_path):
 
     # Read only road class and the capacity preserved before short-link uplift.
     # Simulation capacities remain untouched; this column is only for selection.
+    from matsim.readers import read_network
+    network = read_network(network_path, context=context)
     wanted = set(links.link_id)
-    classes = {}
-    capacities = {}
-    opener = gzip.open if str(network_path).endswith('.gz') else open
-    with opener(network_path, 'rb') as stream:
-        for _, element in etree.iterparse(stream, events=['end'], tag='link'):
-            link_id = element.get('id')
-            if link_id in wanted:
-                classes[link_id] = element.findtext("attributes/attribute[@name='osm:way:highway']", '')
-                value = element.findtext("attributes/attribute[@name='crossBorderSelectionCapacity']")
-                if value is not None:
-                    capacities[link_id] = float(value)
-            element.clear()
-            while element.getprevious() is not None:
-                del element.getparent()[0]
+    records = network.links.loc[network.links.link_id.isin(wanted), ["link_id", "attributes"]]
+    classes, capacities = {}, {}
+    for row in records.itertuples(index=False):
+        attributes = row.attributes if isinstance(row.attributes, dict) else {}
+        classes[row.link_id] = attributes.get("osm:way:highway", "")
+        value = attributes.get("crossBorderSelectionCapacity")
+        if value is not None:
+            capacities[row.link_id] = float(value)
     links['road_class'] = links.link_id.map(classes).fillna('')
     # Uncorrected or older networks may not have the attribute. Report the
     # fallback so stale corrected networks do not silently appear fixed.

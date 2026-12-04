@@ -198,7 +198,7 @@ def configure_paths(context, source):
     context.stage("mode_choice.routing_variables.car")
     context.stage('mode_choice.run')
     context.stage(SERVER_STAGE)
-    context.stage("matsim.scenario.network.pt")
+    context.stage("matsim.scenario.network.final")
     context.stage("sumo.routing.network")
 
 
@@ -258,7 +258,7 @@ def prepare_paths(context, table):
     }
     (cache / "routing_report.json").write_text(json.dumps(report, indent=2) + "\n")
     logger.info("SUMO path preparation: %s", report)
-    geometry = context.stage("matsim.scenario.network.pt").get("geometry")
+    geometry = context.stage("matsim.scenario.network.final").get("geometry")
     return {
         "routes": str(target),
         "network": str(network),

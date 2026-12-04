@@ -13,7 +13,7 @@ def configure(context):
     context.stage('mode_choice.tours.batches')
     context.stage('mode_choice.routing_variables.car')
     context.stage('analysis.counts.target')
-    context.stage('matsim.scenario.network.pt')
+    context.stage('matsim.scenario.network.final')
     context.config('input_downsampling')
     context.stage("mode_choice.routing.eqasim.background")
     if context.config('mode_choice_car_routing_backend') not in ('java', 'native'):
@@ -36,7 +36,7 @@ def execute(context):
     from mode_choice.calibration.network_calibration.preparation import NetworkPreprocessor, capacity_period
 
     network_path = (context.stage('mode_choice.routing.eqasim.preparation')['network']
-                    if context.config('route_population_once') else context.stage('matsim.scenario.network.pt')['network'])
+                    if context.config('route_population_once') else context.stage('matsim.scenario.network.final')['network'])
     network = read_network(network_path, context=context)
     links = network.links[['link_id', 'permlanes', 'capacity']]
 

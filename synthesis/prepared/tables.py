@@ -10,7 +10,7 @@ import pandas as pd
 
 @dataclass(frozen=True)
 class Facilities:
-    """One row per facility: facility_id, x, y and activity_options (tuple)."""
+    """Facility IDs, coordinates/options and optional shared directional link_id."""
 
     facilities: pd.DataFrame
 

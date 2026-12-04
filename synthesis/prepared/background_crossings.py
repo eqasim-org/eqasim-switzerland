@@ -11,7 +11,7 @@ from synthesis.population.trips import BACKGROUND_CROSSINGS_FILE
 def configure(context):
     context.stage("synthesis.population.trips")
     context.stage("synthesis.population.enriched")
-    context.stage("synthesis.prepared.households")
+    context.stage("synthesis.prepared.crossborder.source_households")
 
 
 def execute(context):
@@ -35,7 +35,7 @@ def execute(context):
     # Supply the attributes the Swiss Java configurator normally copies via household membership.
 
     residents = context.stage("synthesis.population.enriched")
-    households = context.stage("synthesis.prepared.households")
+    households = context.stage("synthesis.prepared.crossborder.source_households")
     source_households = residents.set_index("person_id").household_id.loc[trips.person_id]
     fields = ["number_of_cars_class", "income_per_capita", "sp_region", "canton_id", "canton_name", "ovgk"]
     values = households.households.set_index("household_id").loc[source_households, fields].copy()

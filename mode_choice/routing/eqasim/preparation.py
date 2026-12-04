@@ -5,6 +5,7 @@ to facilities. Passenger trips are attached to those same facilities in requests
 No trips are routed in this stage and no upstream files are modified.
 """
 import gzip
+import shutil
 from pathlib import Path
 
 from lxml import etree
@@ -24,8 +25,9 @@ LINK_SCHEMA = {"link_id": pl.String, "allowed_modes": pl.List(pl.String)}
 def configure(context):
     context.stage("matsim.runtime.eqasim")
     context.stage("matsim.runtime.java")
-    context.stage("matsim.scenario.network.pt")
+    context.stage("matsim.scenario.network.final")
     context.stage("matsim.scenario.facilities")
+    context.stage("synthesis.prepared.facilities")
     context.stage("mode_choice.routing.eqasim.freight")
     context.config("threads", volatile=True)
     context.config("java_memory", "50G", volatile=True)
@@ -49,9 +51,19 @@ def execute(context):
         "--input-facilities-path", context.stage("matsim.scenario.facilities"),
         "--output-facilities-path", str(facilities),
         "--input-population-path", str(population), "--output-population-path", str(prepared),
-        "--input-network-path", context.stage("matsim.scenario.network.pt")["network"],
+        "--input-network-path", context.stage("matsim.scenario.network.final")["core_network"],
         "--output-network-path", str(network), "--threads", context.config("threads"),
     ])
+
+    # Keep corrected directional and terminal links after Java's nearest-link placement.
+
+    final = context.stage("matsim.scenario.network.final")
+    shutil.copyfile(final["network"], network)
+    from matsim.simulation.cross_border_links import _patch_facilities_xml
+    shared = context.stage("synthesis.prepared.facilities").facilities
+    if "link_id" in shared:
+        selected = shared.loc[shared.link_id.notna()]
+        _patch_facilities_xml(facilities, dict(zip(selected.facility_id.astype(str), selected.link_id.astype(str))))
 
     # Keep compact, streaming-readable endpoint tables for request construction.
 

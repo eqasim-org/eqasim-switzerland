@@ -18,7 +18,7 @@ def configure(context):
     if car_backend(context) == 'native':
         context.stage('mode_choice.routing.native.run')
     elif car_backend(context) == "pandana":
-        context.stage("matsim.scenario.network.pt")
+        context.stage("matsim.scenario.network.final")
         context.stage("dmc.static_parameters")
 
 

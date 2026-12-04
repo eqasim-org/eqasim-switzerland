@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 def configure(context):
     context.stage('mode_choice.routing.native.runtime')
-    context.stage('matsim.scenario.network.pt')
+    context.stage('matsim.scenario.network.final')
     context.config('mode_choice_native_turn_restrictions', DEFAULT_TURN_RESTRICTIONS)
     if not isinstance(context.config('mode_choice_native_turn_restrictions'), bool):
         raise ValueError('mode_choice_native_turn_restrictions must be boolean')
@@ -32,7 +32,7 @@ def execute(context):
     # Read the exact simulation network and retain both car and truck links.
 
     source = (context.stage('mode_choice.routing.eqasim.preparation')['network']
-              if context.config('route_population_once') else context.stage('matsim.scenario.network.pt')['network'])
+              if context.config('route_population_once') else context.stage('matsim.scenario.network.final')['network'])
     network = read_network(source, context=context)
     directory = Path(context.path()).resolve()
     prepare_graph(network, directory, capacity_period(source),

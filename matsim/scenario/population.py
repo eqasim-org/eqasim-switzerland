@@ -131,7 +131,8 @@ def _write_background_crossings(writer, residents, trips):
         writer.start_plan(selected=True)
         home = writer.location(int(trip.home_x), int(trip.home_y), f"home{trip.household_id}")
         point = trip.border_crossing_point
-        border = writer.location(int(point.x), int(point.y), trip.border_facility)
+        border = writer.location(point.x if getattr(trip, "crossborder_corrected", False) else int(point.x),
+                                 point.y if getattr(trip, "crossborder_corrected", False) else int(point.y), trip.border_facility)
         origin, destination = (home, border) if trip.following_purpose == "border" else (border, home)
         writer.add_activity(trip.preceding_purpose, origin, end_time=trip.departure_time)
         writer.add_leg(trip.mode, trip.departure_time, trip.arrival_time - trip.departure_time)
@@ -229,8 +230,8 @@ class PersonWriter:
             if destination_id == HOME_DESTINATION_ID
             or destination_id == str(HOME_DESTINATION_ID)
             else writer.location(
-                int(geometry.x),
-                int(geometry.y),
+                float(geometry.x) if getattr(activity, "crossborder_corrected", False) else int(geometry.x),
+                float(geometry.y) if getattr(activity, "crossborder_corrected", False) else int(geometry.y),
                 (
                     destination_id
                     if isinstance(destination_id, str)
@@ -395,6 +396,9 @@ class PersonWriter:
         writer.end_attributes()
 
     def write(self, writer, first_activity=None, activity_iterator=None):
+        writer.preserve_time_precision = (bool(getattr(first_activity, "crossborder_corrected", False))
+                                          if first_activity is not None else
+                                          any(getattr(a, "crossborder_corrected", False) for a in self.activities))
         p = self.person
         self.start_person(writer)
         writer.start_plan(selected=True)
@@ -437,6 +441,7 @@ class PersonWriter:
 
         writer.end_plan()
         writer.end_person()
+        writer.preserve_time_precision = False
         return written_activities
 
 
