@@ -7,7 +7,7 @@ import shapely
 
 
 def configure(context):
-    enabled = context.config("sumo_assignment_regional", False)
+    enabled = context.config("sumo_assignment_regional", True)
     if not isinstance(enabled, bool):
         raise ValueError("sumo_assignment_regional must be true or false")
     distance = context.config("sumo_assignment_buffer", 50000)

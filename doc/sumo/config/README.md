@@ -37,7 +37,8 @@ execution stage; cached config producers and cached simulations are preserved.
 
 ## Optional buffered assignment
 
-National assignment remains the default. To assign only around the final region:
+Assignment defaults to the simulation region plus a 50 km buffer and requires
+`sumo_region_geometry`. These options may be omitted; to set them explicitly:
 
 ```yaml
 sumo_assignment_regional: true
@@ -74,10 +75,11 @@ splitting is performed before assignment. MAROUTER assigns this
 buffered demand; the usual final-region cutter and micro/mesoscopic simulation
 follow. The detailed simulation region is unchanged.
 
-With `sumo_assignment_regional: false` (default), the selection stage returns the
+With `sumo_assignment_regional: false`, the selection stage returns the
 original demand and adds no itinerary-completion or buffer dependencies. The
 network stays national. `sumo_assignment_buffer` defaults to 50,000 metres and
-may be zero; enabling the option requires `sumo_region_geometry`.
+may be zero. Buffered assignment requires `sumo_region_geometry`; omitting the
+region does not silently switch to national assignment.
 
 Selection is based on the saved reference routes: congestion-driven alternatives
 that would attract initially unrelated trips are not reconstructed. Compare

@@ -9,6 +9,7 @@ import polars as pl
 from lxml import etree
 
 from sumo.functions.config import tools as config_tools
+from sumo.functions.macro_scenario import assignment_area
 from sumo.functions.cutter.parallel import clip_batches, merge_reports, worker_count
 from sumo.functions.scenario import modes
 from sumo.functions.scenario.demand_tools import TripSpool
@@ -24,7 +25,7 @@ def configure(context):
     modes.require_mode_choice(context)
     modes.configure(context)
     context.stage("sumo.macro_scenario.assignment_area")
-    context.config("sumo_assignment_regional", False)
+    assignment_area.configure(context)
     context.config("clip_trips_to_border_in_sumo", True)
     if context.config("clip_trips_to_border_in_sumo") and not context.config("sumo_assignment_regional"):
         context.config("threads", volatile=True)
