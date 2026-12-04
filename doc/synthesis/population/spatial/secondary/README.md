@@ -226,12 +226,13 @@ same factor cannot change a query whose 20 candidates are all French.
 ## French proposal rejection and resampling
 
 `secondary_rda_france_acceptance` controls acceptance of French secondary
-proposals. It defaults to **1**, preserving the original destination choices and
-RDA random draws. It accepts one probability or a mapping of `shop`, `leisure`
+proposals. It defaults to **0.30** for shop, **0.04** for leisure and **0.01**
+for other activities. Set it to **1** to preserve unrestricted French acceptance
+and the original RDA random draws. It accepts one probability or a mapping of `shop`, `leisure`
 and `other`; omitted purposes use 1. Values must be finite and between 0 and 1.
 
 ```yaml
-# Current MMT calibration; validate again for different populations or settings.
+# Pipeline defaults from the MMT calibration; validate again for other scenarios.
 secondary_rda_france_acceptance:
     shop: 0.30
     leisure: 0.04

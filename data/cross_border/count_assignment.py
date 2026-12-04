@@ -27,8 +27,9 @@ def configure(context):
     context.config("cross_border_assignment_counts_file", None)
     context.config("random_seed")
     context.config("cross_border_count_max_extra_minutes", 30.)
-    context.config("cross_border_count_group_max_extra_minutes", None)
-    context.config("cross_border_count_fid_targets", None)
+    context.config("cross_border_count_group_max_extra_minutes", {"Gruppe F: GR -> I": 65})
+    # Müstair / Taufers: full-population weekday passages, both directions.
+    context.config("cross_border_count_fid_targets", {"89": 1400})
     for stage in (FOREIGN, SWISS, REFERENCE, "data.cross_border.interview_places",
                   "data.cross_border.road_candidates", "data.cross_border.road_exit_points",
                   "data.spatial.swiss_border", "matsim.scenario.network.final"):

@@ -210,13 +210,13 @@ resident's diary with the dedicated crossing.
 
 ### Optional manual car targets
 
-`cross_border_car_crossing_targets` defaults to `null` (no overrides); an empty
-mapping `{}` also disables it. To replace a
-survey control with a more recent car count, add a mapping under `config`:
+`cross_border_car_crossing_targets` defaults to `{"Vallorbe (544)": 18}`
+(full-population daily passages in both directions). Set it to `null` to disable
+manual targets. An explicit mapping replaces the default mapping; for example:
 
 ```yaml
 cross_border_car_crossing_targets:
-    "Vallorbe (544)": 18600
+    "Vallorbe (544)": 18
     "Gruppe M: GE -> F. Dép. Haute-Savoie": 136244
     # Includes an explicitly assumed 2,858 passages at unmeasured FID 186.
     "Gruppe N: GE/VD -> F. Dép. Ain": 126629
@@ -266,11 +266,12 @@ Set `cross_border_car_target_method: journey` to enable it. The working
 
 ### Gotthard road tunnel weekday transit target
 
-Set `cross_border_gotthard_transit_target: 5013` to calibrate foreign transit
-drivers in `matsim.simulation.prepare`, after initial routing. Omit the
-setting or set it to `null` to disable it. This option requires cross-border
-demand and directional boundary endpoints. It works with either upstream
-car crossing target method.
+`cross_border_gotthard_transit_target` defaults to **5013** when cross-border
+demand and directional boundary endpoints are enabled, and to `null` otherwise.
+It calibrates foreign transit drivers in `synthesis.prepared.crossborder`, after
+initial routing. Set it to `null` to disable it. An explicit target requires
+cross-border demand and directional boundary endpoints. It works with either
+upstream car crossing target method.
 
 The source is the 2015 A+GQPV Alpine road survey. Select
 `BEFRAGUNGSORT=Gotthardtunnel`, `VERKEHRSTRAEGER=1`, `UEBERGANGSART=2`,
@@ -1181,13 +1182,16 @@ Configuration (under `config`):
   be met. This is a common ceiling, not a Group O-specific adjustment.
 
 - `cross_border_count_group_max_extra_minutes` can override the ceiling for
-  an individual survey group by its full interview-place name.
+  an individual survey group by its full interview-place name. The default is
+  `{"Gruppe F: GR -> I": 65}`; all other groups use the common ceiling.
 - `cross_border_count_fid_targets` sets absolute, full-population daily
   passages in both directions at measured crossing FIDs. Within a group,
   these sites receive their specified targets and the remaining measured
   crossings share the remaining demand in proportion to their references.
-  The original published counts remain available for comparison. Both
-  options default to `null`.
+  The original published counts remain available for comparison. The default is
+  `{"89": 1400}` for Müstair / Taufers. Set either mapping option to `null` to
+  disable its overrides; an explicit mapping replaces that option's defaults.
+  Use `null` rather than `{}`, which Synpp drops while flattening configuration.
 
 A JSON record needs `fid`, LV95 reference-point `x`/`y`, and positive `low`;
 `high` is optional and defaults to `low`. Keep `name`, `period`, `day_type`,

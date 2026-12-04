@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 
 from data.cross_border.count_assignment_inputs import configure_reference
+from data.cross_border.car_targets import DEFAULT_CAR_CROSSING_TARGETS
 
 
 def configure(context):
@@ -14,8 +15,9 @@ def configure(context):
     context.config("cross_border_route_repair", True)
     context.config("include_cross_border", False)
     context.config("cross_border_boundary_endpoints", True)
-    context.config("cross_border_gotthard_transit_target", None)
-    context.config("cross_border_car_crossing_targets", None)
+    context.config("cross_border_gotthard_transit_target", 5013 if context.config("include_cross_border")
+                   and context.config("cross_border_boundary_endpoints") else None)
+    context.config("cross_border_car_crossing_targets", DEFAULT_CAR_CROSSING_TARGETS)
     context.config("threads", volatile=True)
     context.config("java_memory", "50G", volatile=True)
     context.config("random_seed")

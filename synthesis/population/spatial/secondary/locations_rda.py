@@ -67,7 +67,7 @@ def configure(context):
     if context.config("consider_detour_factor_in_sl"):
         context.stage("synthesis.population.spatial.secondary.detour_factors.factors")
 
-    context.config("secondary_rda_france_acceptance", 1.0)
+    context.config("secondary_rda_france_acceptance", {"shop": 0.30, "leisure": 0.04, "other": 0.01})
     context.config("secondary_rda_france_repair_attempts", 0)
     context.config("generate_outbound_flows", False)
     acceptance = france_acceptance(context.config("secondary_rda_france_acceptance"))
