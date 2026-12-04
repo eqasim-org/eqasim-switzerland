@@ -1,5 +1,6 @@
 """Named region schema shared with eqasim's RegionTable (EPSG:2056)."""
 import hashlib
+from io import StringIO
 from pathlib import Path
 
 import geopandas as gpd
@@ -30,25 +31,47 @@ def read(path, kind):
     return table
 
 
-def build_regions(context, source):
-    """Build named polygons and the global fallback from a stage's embedded data."""
-    geometries = [polygonal(wkt.loads(value)) for value in source.WKT]
+def read_embedded_table(text):
+    """Ignore padding around embedded column names and string values."""
+    table = pd.read_csv(StringIO(text), skipinitialspace=True)
+    table.columns = table.columns.str.strip()
+    for column in table:
+        if pd.api.types.is_string_dtype(table[column]):
+            table[column] = table[column].str.strip()
+    return table
+
+
+def build_regions(context, source, region_order):
+    """Use default-value row order, with each later region cutting earlier ones."""
+    source = source.reset_index(drop=True).copy()
+    geometries = list(gpd.GeoSeries(
+        [polygonal(wkt.loads(value)) for value in source.WKT], crs=4326).to_crs(2056))
     outside = context.config("cross_border_exclude_shapefiles")
     if outside is not None and context.config("include_external_population"):
-        external = read_outside_region(outside).to_crs(4326)
-        remainder = polygonal(unary_union([polygonal(g) for g in external.geometry])).difference(unary_union(geometries))
-        if not remainder.is_empty:
-            geometries.append(polygonal(remainder))
-            source = pd.concat([source, pd.DataFrame({"nom": ["France"], "description": ["Cross-border remainder"]})], ignore_index=True)
-    # Retain the previous first-region precedence, with valid polygon parts intact.
-    geometries = gpd.GeoSeries(geometries, crs=4326).to_crs(2056)
-    occupied = None
+        external = read_outside_region(outside).to_crs(2056)
+        france = polygonal(unary_union([polygonal(g) for g in external.geometry]))
+        if not france.is_empty:
+            geometries.append(france)
+            source = pd.concat([source, pd.DataFrame({"nom": ["France"], "description": ["Cross-border region"]})], ignore_index=True)
+
+    # Order every polygon, including France, by the embedded values table.
+
+    positions = pd.Index(region_order).get_indexer(source.nom)
+    if (positions < 0).any():
+        missing = source.loc[positions < 0, "nom"].tolist()
+        raise ValueError(f"Regions missing from DEFAULT_VALUES: {missing}")
+    indices = np.argsort(positions, kind="stable")
+    source = source.iloc[indices].reset_index(drop=True)
+    geometries = [geometries[index] for index in indices]
+
+    # Keep later polygons intact while cutting their area out of earlier ones.
+
     disjoint = []
     for geometry in geometries:
-        clipped = geometry if occupied is None else geometry.difference(occupied)
-        disjoint.append(polygonal(clipped))
-        occupied = geometry if occupied is None else occupied.union(geometry)
+        disjoint = [polygonal(previous.difference(geometry)) for previous in disjoint]
+        disjoint.append(geometry)
     table = gpd.GeoDataFrame({"name": source.nom, "description": source.description.fillna("")}, geometry=disjoint, crs=2056)
+    table = table.loc[~table.geometry.is_empty].reset_index(drop=True)
     table = pd.concat([gpd.GeoDataFrame({"name": ["global"], "description": ["Outside named regions and sparse-group fallback"]}, geometry=[None], crs=2056), table], ignore_index=True)
     return table
 

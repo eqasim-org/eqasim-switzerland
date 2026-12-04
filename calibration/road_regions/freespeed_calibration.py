@@ -1,8 +1,5 @@
 """Build the shared freespeed regions for network preparation and eqasim."""
-from io import StringIO
 from pathlib import Path
-
-import pandas as pd
 
 from calibration.road_regions import tools
 
@@ -33,9 +30,9 @@ def execute(context):
 
 def defaults(context):
     """Attach the embedded initial values and bounds to the named polygons."""
-    regions = pd.read_csv(StringIO(DEFAULT_REGIONS))
-    table = tools.build_regions(context, regions)
-    values = pd.read_csv(StringIO(DEFAULT_VALUES)).set_index("name")
+    regions = tools.read_embedded_table(DEFAULT_REGIONS)
+    values = tools.read_embedded_table(DEFAULT_VALUES).set_index("name")
+    table = tools.build_regions(context, regions, values.index)
     for road in tools.ROADS:
         for suffix in ("", "_min", "_max"):
             column = road + suffix
@@ -47,7 +44,7 @@ def validate(context):
     return tools.fingerprint(context, "freespeed", __file__)
 
 
-# Built-in polygons in WGS84 (longitude, latitude), in precedence order.
+# Built-in polygons in WGS84 (longitude, latitude); DEFAULT_VALUES sets their order.
 DEFAULT_REGIONS = """
 WKT,nom,description
 "POLYGON ((6.6475859 46.4198155, 6.6311064 46.3705647, 6.3454618 46.2548401, 6.3152494 46.1693127, 6.3784208 46.0645983, 6.2053861 45.9654125, 6.1724272 45.9100201, 6.232852 45.787579, 6.2465849 45.730092, 6.4470854 45.6706265, 6.7135038 45.500514, 7.4440946 45.3733149, 7.9769316 45.4504395, 8.4438505 45.6427902, 8.3834257 45.8000267, 8.4328642 45.9759117, 8.3889189 46.1398224, 8.3909211 46.2566381, 8.4479704 46.3544538, 8.4300568 46.4027605, 8.4493437 46.4624006, 8.4808946 46.5129833, 8.5482207 46.5389698, 8.5413675 46.5870998, 8.5592069 46.6399515, 8.5866106 46.7195339, 8.6580839 46.7755552, 8.567628 46.9182824, 8.4548368 46.9670773, 8.3119836 46.9536215, 8.2777595 46.8829012, 8.22788 46.8233661, 8.1657591 46.7694415, 8.2005224 46.7455987, 8.2119162 46.7142226, 8.0569574 46.7243858, 7.9134553 46.6579824, 7.790164 46.6173177, 7.6807938 46.6411599, 7.6260573 46.6653098, 7.6152278 46.7045281, 7.5361052 46.7520373, 7.3204086 46.7766165, 7.1557035 46.704029, 7.1189409 46.6641992, 7.1755488 46.6319079, 7.1295056 46.5824154, 7.0403471 46.5833494, 6.9510832 46.5153488, 6.9636595 46.4143831, 7.0105406 46.3190649, 7.0680276 46.1650525, 7.1994755 46.2048194, 7.2562327 46.1664504, 7.1994913 46.139231, 7.0697114 46.0830234, 7.0436755 46.1114667, 7.0136351 46.1796157, 6.9650191 46.2348931, 6.9255443 46.2598294, 6.8466047 46.3795899, 6.7766752 46.3876181, 6.6475859 46.4198155))",mont blanc,
@@ -66,10 +63,12 @@ WKT,nom,description
 """
 
 # Initial values and per-region bounds. Edit these cells after calibration.
+# Later rows override earlier polygons, including France; global is the fallback.
 # Speed factors multiply original freespeeds.
 DEFAULT_VALUES = """
 name,motorway,motorway_min,motorway_max,primary,primary_min,primary_max,secondary,secondary_min,secondary_max,tertiary,tertiary_min,tertiary_max,residential,residential_min,residential_max
 global,0.996,0.5,1.3,0.958,0.5,1.3,0.95,0.5,1.3,0.988,0.5,1.3,0.884,0.5,1.3
+France,0.996,0.5,1.3,0.71,0.5,1.3,0.9,0.5,1.3,0.97,0.5,1.3,0.93,0.5,1.3
 mont blanc,1.092,0.5,1.3,1.028,0.5,1.3,0.894,0.5,1.3,0.91,0.5,1.3,0.848,0.5,1.3
 Zurich,1.07,0.5,1.3,1.006667,0.5,1.3,0.98,0.5,1.3,1.0725,0.5,1.3,0.965,0.5,1.3
 Lugano,0.924,0.5,1.3,0.906,0.5,1.3,0.892,0.5,1.3,0.86,0.5,1.3,0.802,0.5,1.3
@@ -83,5 +82,4 @@ Geneva,0.77,0.5,1.3,0.88,0.5,1.3,0.845,0.5,1.3,0.935,0.5,1.3,0.79,0.5,1.3
 GenevaSuburb,0.91,0.5,1.3,0.903333,0.5,1.3,0.883333,0.5,1.3,0.933333,0.5,1.3,0.843333,0.5,1.3
 Lausanne,1.02,0.5,1.3,0.958,0.5,1.3,0.87,0.5,1.3,0.985,0.5,1.3,0.82,0.5,1.3
 Lausanne Suburb,0.966667,0.5,1.3,0.836667,0.5,1.3,0.913333,0.5,1.3,0.983333,0.5,1.3,0.893333,0.5,1.3
-France,0.996,0.5,1.3,0.71,0.5,1.3,0.9,0.5,1.3,0.97,0.5,1.3,0.93,0.5,1.3
 """

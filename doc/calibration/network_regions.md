@@ -12,7 +12,9 @@ previous semicolon-separated list.
 Each stage embeds its built-in polygons (WGS84 WKT) in `DEFAULT_REGIONS` and
 its initial values and per-region bounds in `DEFAULT_VALUES`, at the bottom of
 the Python file. There are no separate CSV inputs. Edit these text tables to
-change the built-in defaults. Initial speed factors are provisional unweighted
+change the built-in defaults. Padding around column headers, region names and
+other text cells is stripped, so spaces used to align the tables are ignored.
+Initial speed factors are provisional unweighted
 means across the former
 municipality groups for each region and road class, with the old global group as
 fallback. Penalties retain the old zero defaults. No urban/rural subdivision is
@@ -38,16 +40,21 @@ GeoPackage and GeoParquet overrides are supported. Supply explicit values and
 bounds for every road in every row, including a `global` row with null geometry.
 Stages validate and copy these files into their caches as GeoPackages in EPSG:2056;
 source files and upstream caches remain unchanged. File content changes invalidate
-the stage cache. The optional configured cross-border remainder is appended only
-to built-in tables, preserving all polygon parts.
+the stage cache. When external population is enabled, the union of configured
+`cross_border_exclude_shapefiles` supplies the `France` polygon only for built-in
+tables; its position is determined by its row in `DEFAULT_VALUES`.
 
 ## Matching and handoff
 
 Named polygons classify car links at the average of their endpoint coordinates,
 including boundaries, exactly as Java `RegionTable` does. Unmatched links use
 `global`. Overlapping matches raise an error. Built-in polygons are repaired,
-clipped in EPSG:2056 using their previous
-first-region precedence. Shared boundaries still require unambiguous link
+clipped in EPSG:2056 in `DEFAULT_VALUES` row order: each new polygon cuts its
+overlap out of all earlier polygons, keeping its own area intact at that step.
+The current defaults place `France` first among named regions, so later regions
+cut their areas out of France. The `global` row has no geometry and remains the
+fallback. Fully covered regions are omitted; all remaining polygon parts are kept.
+Shared boundaries still require unambiguous link
 midpoints. External overrides must already have non-overlapping interiors.
 Residential road classification retains the lane/speed promotion to tertiary;
 motorway includes trunk and ramps. Values are stored in the network's `penalty`
