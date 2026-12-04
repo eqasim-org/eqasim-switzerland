@@ -13,6 +13,7 @@ def configure(context):
     context.stage("data.osm.traffic_lights")
     context.stage("data.spatial.municipality_types") # used in speed correction
     context.stage("data.spatial.municipalities") # used in speed correction
+    context.stage("data.spatial.city_centers") # endpoint-based penalty features
     context.stage("data.spatial.swiss_border") # used in speed correction and geographic toll exclusion
     context.stage("calibration.road_regions.penalty_calibration")
     context.stage("calibration.road_regions.freespeed_calibration")
@@ -88,7 +89,7 @@ def execute(context):
 def validate(context):
     """Include imported network/geometry helpers in conversion cache validation."""
     digest = hashlib.sha256()
-    for name in ("network_handler.py", "link_geometry.py", "border_crossings.py",
+    for name in ("network_handler.py", "network_attribute_assigner.py", "link_geometry.py", "border_crossings.py",
                  "network_cleaner.py", "cleaning_audit.py", "connectivity.py",
                  "region_parameters.py", "routing_penalty.py", "speed_factors.py"):
         digest.update((Path(__file__).parent / "utils" / name).read_bytes())

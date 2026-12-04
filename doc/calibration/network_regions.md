@@ -68,3 +68,33 @@ Exports and cut scenarios prefer Java's `final_penalty_regions.gpkg` and
 files instead of moving them from simulation caches. Reusing final tables as the
 configured overrides applies those calibrated defaults during the next network
 build as well.
+
+## Penalty implementation: v1 or v2
+
+Select the Java implementation in simulation preparation:
+
+```yaml
+config:
+  network_calibration.disutilities_code_version: v2 # v1 is the default
+```
+
+`matsim.simulation.prepare` writes
+`eqasim:networkParameters.costCalibration.version` before initial routing and
+retains it in the simulation config. V1 keeps the independent road/region factors;
+v2 uses shared road effects, a city-centre effect and per-road regional offsets.
+This requires eqasim-java `cmdp_new_developments` commit `e953d4b` or later.
+
+OSM conversion depends on `data.spatial.city_centers`, which returns a GeoPackage.
+After municipality-type assignment, each link receives integer
+`city_center_score`: the maximum polygon score (1–3) at either endpoint, or zero
+outside all centres. Boundary points count as inside, and overlapping centres
+use the highest score. Scores are refreshed after link simplification to reflect
+its resulting endpoints. No midpoint or line-intersection approximation is used.
+
+Built-in penalty-region tables include zero-valued `v2_road_<road>`,
+`v2_city_center`, `v2_region_offset_<road>` and `v2_fallback_<road>` columns.
+V1 ignores these metadata fields. Supplied tables retain their existing values;
+legacy v1 overrides without metadata use Java's v2 initialization from ordinary
+penalty values. Embedded v2 JSON models in GeoPackage/GeoParquet overrides are
+preserved during conversion into the local GeoPackage, so calibrated models can
+be reused without losing their coefficients or fallback metadata.

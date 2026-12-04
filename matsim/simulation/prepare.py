@@ -86,6 +86,9 @@ def configure(context):
     # network calibration
     context.config("network_calibration.activate", default=True)
     context.config("network_calibration.calibrate_disutilities", default=True)
+    version = context.config("network_calibration.disutilities_code_version", default="v1")
+    if version not in ("v1", "v2"):
+        raise ValueError("network_calibration.disutilities_code_version must be v1 or v2")
     context.config("network_calibration.calibrate_freespeed", default=True)
     context.config("network_calibration.calibrate_agents_ascs", default=True)
     context.config("network_calibration.calibrate_subpopulations", default=True)
@@ -260,6 +263,13 @@ def execute(context):
     config_path = "%sconfig.xml" % context.config("output_prefix")
     local_config_path = os.path.join(context.path(), config_path)
     config_tools.copy_config(context.stage("matsim.config.config"), local_config_path)
+
+    # Select the penalty implementation before routing; retain it in the exported config.
+
+    config_tools.change_params(local_config_path, {
+        "eqasim:networkParameters.costCalibration.version":
+            context.config("network_calibration.disutilities_code_version"),
+    }, create=True)
 
     shared_config.adapt_for_routing(context, local_config_path, local=True)
 

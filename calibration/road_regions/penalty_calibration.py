@@ -1,5 +1,6 @@
 """Build the shared penalties regions for network preparation and eqasim."""
 from io import StringIO
+import sqlite3
 from pathlib import Path
 
 import pandas as pd
@@ -25,6 +26,7 @@ def execute(context):
 
     target = Path(context.path()) / "penalties_regions.gpkg"
     table.to_file(target, layer="regions", driver="GPKG", index=False)
+    copy_v2_model(source, target)
 
     # Return the complete table path.
 
@@ -40,7 +42,58 @@ def defaults(context):
         for suffix in ("", "_min", "_max"):
             column = road + suffix
             table[column] = table.name.map(values[column])
+    # V2 reads global road/centre effects and per-road regional offsets. V1 ignores
+    # these metadata columns; zero coefficients leave the initial penalties neutral.
+    table["v2_city_center"] = 0.0
+    for road in tools.ROADS:
+        for prefix in ("v2_road_", "v2_region_offset_", "v2_fallback_"):
+            table[prefix + road] = 0.0
     return table
+
+
+def copy_v2_model(source, target):
+    """Preserve Java's embedded model when converting supplied region tables."""
+    uri = "https://eqasim.org/network-parameters/penalty-model/v1"
+    if source is None:
+        model = None
+    elif Path(source).suffix.lower() in {".parquet", ".geoparquet"}:
+        import pyarrow.parquet as pq
+        model = (pq.read_metadata(source).metadata or {}).get(b"eqasim:penaltyModel")
+        model = model.decode("utf-8") if model else None
+    else:
+        with sqlite3.connect(Path(source).resolve().as_uri() + "?mode=ro", uri=True) as connection:
+            exists = connection.execute("SELECT 1 FROM sqlite_master WHERE name='gpkg_metadata'").fetchone()
+            row = connection.execute("SELECT metadata FROM gpkg_metadata WHERE md_standard_uri=?", (uri,)).fetchone() if exists else None
+            model = row[0] if row else None
+    with sqlite3.connect(target) as connection:
+        # A debug rerun can overwrite a layer while retaining dataset metadata.
+        exists = connection.execute("SELECT 1 FROM sqlite_master WHERE name='gpkg_metadata'").fetchone()
+        if exists:
+            refs = connection.execute("SELECT 1 FROM sqlite_master WHERE name='gpkg_metadata_reference'").fetchone()
+            if refs:
+                connection.execute("DELETE FROM gpkg_metadata_reference WHERE md_file_id IN "
+                    "(SELECT id FROM gpkg_metadata WHERE md_standard_uri=?)", (uri,))
+            connection.execute("DELETE FROM gpkg_metadata WHERE md_standard_uri=?", (uri,))
+        if model is None:
+            return
+        connection.execute("CREATE TABLE IF NOT EXISTS gpkg_metadata (id INTEGER PRIMARY KEY, "
+            "md_scope TEXT NOT NULL DEFAULT 'dataset', md_standard_uri TEXT NOT NULL, "
+            "mime_type TEXT NOT NULL DEFAULT 'text/xml', metadata TEXT NOT NULL)")
+        connection.execute("CREATE TABLE IF NOT EXISTS gpkg_metadata_reference ("
+            "reference_scope TEXT NOT NULL, table_name TEXT, column_name TEXT, row_id_value INTEGER, "
+            "timestamp DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), "
+            "md_file_id INTEGER NOT NULL, md_parent_id INTEGER)")
+        connection.execute("CREATE TABLE IF NOT EXISTS gpkg_extensions (table_name TEXT, column_name TEXT, "
+            "extension_name TEXT NOT NULL, definition TEXT NOT NULL, scope TEXT NOT NULL)")
+        for table in ("gpkg_metadata", "gpkg_metadata_reference"):
+            connection.execute("INSERT INTO gpkg_extensions(table_name,column_name,extension_name,definition,scope) "
+                "SELECT ?,NULL,'gpkg_metadata','http://www.geopackage.org/spec/#extension_metadata','read-write' "
+                "WHERE NOT EXISTS (SELECT 1 FROM gpkg_extensions WHERE table_name=? AND extension_name='gpkg_metadata')",
+                (table, table))
+        identifier = connection.execute("INSERT INTO gpkg_metadata(md_scope,md_standard_uri,mime_type,metadata) "
+                           "VALUES ('dataset',?,'application/json',?)", (uri, model)).lastrowid
+        connection.execute("INSERT INTO gpkg_metadata_reference(reference_scope,md_file_id) VALUES ('geopackage',?)",
+                           (identifier,))
 
 
 def validate(context):

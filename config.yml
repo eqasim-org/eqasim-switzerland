@@ -63,6 +63,7 @@ config:
     enable_mode_choice: false # Run population mode choice before preparing MATSim.
     mode_choice_calibrate_alphas: true # With mode choice: calibrate shares, route choice and personal car ASCs; false disables all calibration.
     last_iteration: 140 # Final MATSim iteration; smaller values run faster.
+    network_calibration.disutilities_code_version: v1 # Penalty model: v1 (default) or v2 (shared road/city/region effects).
 
     # Optional local inputs
     # cross_border_exclude_shapefiles: [...] # External-population area: extends the network and prevents overlapping survey demand when included.
