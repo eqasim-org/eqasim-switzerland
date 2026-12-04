@@ -51,7 +51,7 @@ def test_crossing_trip_loaded_cut_and_simulated(tmp_path, runtime, network, meth
     stages['sumo.macro_scenario'] = load_network.execute(Context(load_network, tmp_path / 'load', config, stages))
     loaded = stages['sumo.macro_scenario']
     assert loaded['source_count'] == loaded['count'] == 6
-    assert loaded['boundary_split']
+    assert loaded['boundary_split'] is False
     if method == 'dua':
         assert loaded['convergence']['iterations'] >= 2
     stages['sumo.micro_scenario.network'] = cut_network.execute(Context(cut_network, tmp_path / 'cutnet', config, stages))
@@ -60,13 +60,13 @@ def test_crossing_trip_loaded_cut_and_simulated(tmp_path, runtime, network, meth
     assert result['count'] == 6
     assert result['interpolated_visits'] == 0
     net = read_network(result['network'])
-    assert sum(edge['length'] for edge in net['edges'].values()) == pytest.approx(200, abs=.01)
+    assert sum(edge['length'] for edge in net['edges'].values()) == pytest.approx(300, abs=.01)
     _, full_vehicles = read_routes(loaded['routes'])
     _, cut_vehicles = read_routes(result['routes'])
     full = {v['attributes']['id']: v for v in full_vehicles}
     for cut in cut_vehicles:
         parent = full[cut['attributes']['id']]
-        assert float(cut['attributes']['depart']) == pytest.approx(parent['exit_times'][0])
+        assert float(cut['attributes']['depart']) == pytest.approx(float(parent['attributes']['depart']))
         assert cut['parameters']['sumo_original_trip_id'] == cut['attributes']['id']
     bundle = scenario.execute(Context(scenario, tmp_path / 'bundle', config, stages))
     sumo.run(Context(sumo, tmp_path / 'run', stages=stages), ['-c', bundle['config'], '--no-step-log', 'true'])

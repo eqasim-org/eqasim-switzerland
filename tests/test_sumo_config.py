@@ -74,6 +74,12 @@ class Context:
         if name == "sumo.macro_scenario.scaled" and name not in self.stages:
             from sumo.macro_scenario import scaled
             self.stages[name] = scaled.execute(Context(scaled, self.cache / "scaled", self.base, self.stages))
+        if name == "sumo.macro_scenario.assignment_network" and name not in self.stages:
+            from sumo.macro_scenario import assignment_network
+            self.stages[name] = assignment_network.execute(Context(assignment_network, self.cache / "assignment_network", self.base, self.stages))
+        if name == "sumo.macro_scenario.assignment_area" and name not in self.stages:
+            from sumo.macro_scenario import assignment_area
+            self.stages[name] = assignment_area.execute(Context(assignment_area, self.cache / "assignment_area", self.base, self.stages))
         if name in ("sumo.macro_scenario.selected", "sumo.macro_scenario.clipped") and name not in self.stages:
             from sumo.macro_scenario import selected
             from sumo.macro_scenario import clipped
