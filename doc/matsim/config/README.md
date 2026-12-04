@@ -22,7 +22,7 @@ Each consumer copies the config into its own directory before editing it:
 | `matsim.config.pt` | Local network/schedule/vehicles/pricing files and PT parameters; remove population inputs and freight replanning |
 | `mode_choice.routing.eqasim.config` | Copy the prepared PT config, resolve its transit/pricing paths and select fitted cost parameters |
 | Cutter and output stages | Edit their existing cut or simulation-output config using shared tools; preserve fitted scenario settings |
-| `matsim.simulation.run_from_inputs` | Copy the supplied already-adapted config, preserve custom/fitted settings, resolve supporting paths and update local files, sampling and freight strategies |
+| `matsim.simulation.run` with `simulation_inputs_path` | Copy the supplied config into the run cache, resolve its input paths against the source config, preserve sampling/fitted settings and override run output/iteration settings |
 
 `matsim.config.pt` replaces both PT routing and PT pricing config generators.
 PT calibration requests this same stage with `calibrate_pt_routing_params=False`
@@ -36,7 +36,9 @@ helpers in `matsim.config.tools`. Preparation applies simulation settings after
 population routing and validation, keeping calibration inactive during those steps.
 
 `matsim.simulation.prepare` returns the completed config path.
-`matsim.simulation.run` selects the Java runner and its launch switches. The
+`matsim.simulation.run` selects the Java runner and its launch switches. With a
+nonempty `simulation_inputs_path`, it skips the preparation dependency and uses
+the supplied scenario instead. See [simulation stages](../simulation/README.md). The
 waiting-to-enter-traffic option and VDF network-event generation remain Java
 launch switches because the runners require them.
 PT2MATSim converter and mapper templates are different config formats and remain

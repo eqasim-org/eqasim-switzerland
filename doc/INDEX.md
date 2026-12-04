@@ -42,6 +42,7 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [RDA opening-hours comparison and Slurm run](analysis/rda.md)
 - [Cross-border activity timing](data/cross_border/README.md)
 - [Shared MATSim configuration](matsim/config/README.md)
+- [Simulation launcher and preparation helpers](matsim/simulation/README.md)
 - [Final synthetic scenario dataframes and MATSim export](synthesis/prepared/README.md)
 - [Shared cross-border corrections and final road network](synthesis/prepared/crossborder.md)
 - [Official raw BFS projection inputs and scaling](data/statpop/projections.md)
