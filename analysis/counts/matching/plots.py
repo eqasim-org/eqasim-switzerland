@@ -1457,7 +1457,8 @@ class Plotter:
                    cut_network = False,
                    path_color_column=None,
                    path_color_legend=None,
-                   show_construction=True):
+                   show_construction=True,
+                   map_style=None):
         
         point_data_to_show = point_data_to_show or []
 
@@ -1664,6 +1665,11 @@ class Plotter:
 
         # Calculate the view center from all real vertices in the first layer.
         coordinates = [coordinate for path in df[0].path for coordinate in path]
+        if not coordinates:
+            coordinates = [[point.x, point.y] for points in point_gdf
+                           if points is not None for point in points.geometry]
+        if not coordinates:
+            coordinates = [[8.23, 46.8]]
         mean_x = np.mean([coordinate[0] for coordinate in coordinates])
         mean_y = np.mean([coordinate[1] for coordinate in coordinates])
     
@@ -1680,12 +1686,13 @@ class Plotter:
             "style": {"color": "white", "background-color": "black", "padding": "10px"}
         }
     
-        # Use the original Voyager street-map background.
+        # Keep Voyager as the default while allowing another public background.
         r = pdk.Deck(
             layers=layers,
             initial_view_state=view_state,
             tooltip=tooltip,
-            map_style="https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json"
+            map_style=(map_style if map_style is not None
+                       else "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json")
         )
     
         # Save the map as an HTML file and add browser-side controls.

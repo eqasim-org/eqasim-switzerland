@@ -1,8 +1,10 @@
 """Stream regional SUMO outputs into a compact, inspectable quality report."""
 
 import csv
+import gzip
 import json
 import math
+import re
 from collections import Counter
 from html import escape
 from pathlib import Path
@@ -91,6 +93,57 @@ def summary_statistics(path):
     return dict(peak=dict(peak), final=last, series=rows)
 
 
+def teleport_profile(path, total=None, end=0.0, period=900):
+    """Count teleport starts, including repeated events for the same vehicle."""
+    counts = Counter()
+    available = path is not None and Path(path).is_file()
+    last = 0.0
+    if available:
+        opener = gzip.open if str(path).endswith(".gz") else open
+        with opener(path, "rt", errors="replace") as stream:
+            for line in stream:
+                if not re.search(r"\bTeleporting vehicle ['\"]", line):
+                    continue
+                match = re.search(r"\btime=([0-9.eE+:\-]+)", line)
+                if match is None:
+                    continue
+                text = match.group(1).rstrip(".")
+                try:
+                    seconds = (
+                        sum(
+                            float(value) * 60**i
+                            for i, value in enumerate(reversed(text.split(":")))
+                        )
+                        if ":" in text
+                        else float(text)
+                    )
+                except ValueError:
+                    continue
+                if not math.isfinite(seconds) or seconds < 0:
+                    continue
+                counts[int(seconds // period)] += 1
+                last = max(last, seconds + 1e-6)
+    logged = sum(counts.values())
+    complete = (logged == total) if available and total is not None else None
+    rows = (
+        [
+            dict(begin=i * period, end=(i + 1) * period, teleports=counts[i])
+            for i in range(math.ceil(max(end, last) / period))
+        ]
+        if available
+        else []
+    )
+    return dict(
+        available=available,
+        source=str(path) if path is not None else None,
+        period_seconds=period,
+        logged_starts=logged,
+        expected_total=total,
+        matches_total=complete,
+        series=rows,
+    )
+
+
 def edge_statistics(path):
     stats = {}
     for edge in elements(path, ("edge",)):
@@ -168,12 +221,34 @@ def quality_figure(report, edges, network, path):
             label=name,
             color=color,
         )
+    profile = report.get("teleport_profile", {})
+    handles, labels = axes[0, 1].get_legend_handles_labels()
+    if profile.get("available") and profile["series"]:
+        from matplotlib.ticker import MaxNLocator
+
+        secondary = axes[0, 1].twinx()
+        bins = profile["series"]
+        partial = " (partial)" if profile.get("matches_total") is False else ""
+        line = secondary.stairs(
+            [row["teleports"] for row in bins],
+            [bins[0]["begin"] / 3600] + [row["end"] / 3600 for row in bins],
+            color="#b54747",
+            linewidth=1.5,
+            label="Teleport starts / 15 min" + partial,
+        )
+        secondary.set_ylabel("Teleport starts / 15 min", color="#b54747", fontsize=9)
+        secondary.set_ylim(0, max(1, max(row["teleports"] for row in bins)) * 1.15)
+        secondary.yaxis.set_major_locator(MaxNLocator(integer=True))
+        secondary.tick_params(axis="y", labelsize=8, colors="#b54747")
+        secondary.spines["top"].set_visible(False)
+        handles.append(line)
+        labels.append(line.get_label())
     axes[0, 1].set(
-        title="Traffic and insertion queues",
+        title="Queues and teleport profile",
         xlabel="Simulation time · hours",
         ylabel="Vehicles",
     )
-    axes[0, 1].legend(frameon=False)
+    axes[0, 1].legend(handles, labels, frameon=False, fontsize=8)
     worst = edges[:12][::-1]
     axes[1, 0].barh(
         [row["id"] for row in worst],
@@ -234,6 +309,29 @@ def generate_quality(result, destination):
             "These outputs identify symptoms, not the cause of a junction bottleneck.",
         ],
     )
+    # Warning timestamps give events, rather than the summary's teleport state.
+    warnings = result.get("warnings")
+    if warnings is None and result.get("config"):
+        warnings = str(Path(result["config"]).parent / "warnings.log")
+    total = report["statistics"].get("teleports", {}).get("total")
+    end = float(report["summary"]["final"].get("time", 0))
+    profile = report["teleport_profile"] = teleport_profile(warnings, total, end)
+    report["sources"]["warnings"] = warnings
+    report["notes"].append(
+        "Teleport profile counts logged starts in 15-minute bins; endings and reinsertion messages are excluded."
+    )
+    if profile["matches_total"] is False:
+        report["notes"].append(
+            f"Teleport log profile is partial: {profile['logged_starts']} logged starts versus {total:g} total teleports."
+        )
+    if not profile["available"]:
+        report["notes"].append(
+            "Teleport time profile is unavailable because the warnings log is missing."
+        )
+    with (destination / "teleport_profile.csv").open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=["begin", "end", "teleports"])
+        writer.writeheader()
+        writer.writerows(profile["series"])
     fields = list(edges[0]) if edges else ["id", "timeLoss"]
     with (destination / "bottlenecks.csv").open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
@@ -280,7 +378,7 @@ def generate_quality(result, destination):
 <title>SUMO simulation quality</title><style>body{{font:16px system-ui;max-width:1150px;margin:40px auto;color:#203047;padding:0 20px;background:#f6f8fc}} img{{width:100%}}table{{border-collapse:collapse;background:white;width:100%}}td,th{{padding:9px;text-align:left;border-bottom:1px solid #ddd}}a{{color:#137c8b}}</style>
 <h1>SUMO simulation quality</h1><p>{escape(result["model"])} · {state_text}</p>
 <p>Total teleports: <strong>{teleports}</strong>. See <a href="quality.json">all statistics</a> and <a href="bottlenecks.csv">all bottlenecks</a>.</p>
-<p>{events}</p><h2>Completed trips</h2><table><tr><th>Measure</th><th>Mean</th><th>Median</th><th>95th percentile</th></tr>{metrics}</table>
+<p>{events}</p><p>Teleport starts over time are shown on the red right-hand axis in 15-minute bins. <a href="teleport_profile.csv">Download the teleport profile</a>.</p><h2>Completed trips</h2><table><tr><th>Measure</th><th>Mean</th><th>Median</th><th>95th percentile</th></tr>{metrics}</table>
 <img src="quality.png" alt="Vehicle outcomes, traffic queues and road delay map">
 <h2>Largest accumulated delays</h2><table><tr><th>Edge</th><th>Vehicle-hours lost</th><th>Mean speed (km/h)</th><th>Edge teleports</th></tr>{rows}</table><ul>{notes}</ul></html>""")
     return dict(

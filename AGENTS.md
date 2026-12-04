@@ -45,6 +45,10 @@ Run commands from the repository root unless a document explicitly says otherwis
 
 - After imports and module-level constants, define `configure(context)` first
   and `execute(context)` second.
+- All pipeline stages under `mode_choice/` and `sumo/` must decorate
+  `execute(context)` with `@monitored`, imported with
+  `from scripts.monitoring import monitored`. Use this shared decorator for
+  stage timing and memory monitoring, including when adding or moving stages.
 - Import reusable helper functions from the appropriate module. Define helpers
   specific to the stage below `execute(context)`, rather than placing them
   between `configure` and `execute` or before those stage functions.
