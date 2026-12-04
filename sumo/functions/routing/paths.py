@@ -129,14 +129,23 @@ def reusable_routes(path, requests):
 
 
 def completed_routes(path, requests):
-    frame = pl.read_csv(
-        path, schema_overrides={"identifier": pl.String, "route": pl.String}
+    # Ignore unrelated CSV columns: identifiers elsewhere may mix numbers and text.
+    routes = pl.scan_csv(
+        path,
+        infer_schema=False,
+        schema_overrides={
+            "identifier": pl.String,
+            "route": pl.String,
+            "travel_time": pl.Float64,
+            "travel_distance": pl.Float64,
+        },
     )
     required = {"identifier", "route", "travel_time", "travel_distance"}
-    if not required.issubset(frame.columns):
+    if not required.issubset(routes.collect_schema().names()):
         raise ValueError(
             "Java must export actual link itineraries for SUMO routing completion"
         )
+    frame = routes.select(sorted(required)).collect()
     frame = frame.select(
         pl.col("identifier").alias("id"), "route", "travel_time", "travel_distance"
     ).cast(ROUTE_SCHEMA)
