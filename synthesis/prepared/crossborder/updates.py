@@ -18,14 +18,16 @@ def corrected_tables(source, population_path, facilities_path, assignments, copi
             while person.getprevious() is not None:
                 del person.getparent()[0]
     numeric = {int(pid) for pid in affected if pid.isdecimal()}
-    activities = population.activities.copy(deep=False)
+    # Concatenated demand sources can share row labels. Use unique local labels
+    # for scalar updates; person_id/activity_index remain the activity identity.
+    activities = population.activities.reset_index(drop=True)
     activities["destination_id"] = activities.destination_id.astype(object)
     activities["link_id"] = None
     activities["crossborder_corrected"] = False
     selected = activities.person_id.isin(numeric)
     part = activities.loc[selected, ["person_id", "activity_index"]]
     lookup = dict(zip(zip(part.person_id.astype(str), part.activity_index), part.index))
-    background = population.background_crossings.copy() if population.background_crossings is not None else None
+    background = population.background_crossings.reset_index(drop=True) if population.background_crossings is not None else None
     if background is not None:
         background["crossborder_corrected"] = False
     bg_lookup = {} if background is None else dict(zip(background.agent_id.astype(str), background.index))
