@@ -14,7 +14,7 @@ threads: 24
 Native replaces Java car/truck
 routing and MARouter assignment; `use_marouter_in_mode_choice` applies only to
 the Java car backend. PT, walking and cycling retain their independent backend
-choices. Java can still prepare the simulation's facility endpoints or route PT.
+choices. Shared prepared facilities provide reusable endpoints; Java can route PT.
 
 Full link itineraries for candidate cars, fixed road cars, freight and LCVs are
 always written to `car_routes.csv`, including when
@@ -57,7 +57,7 @@ restrictions are enabled by default; set
 Longer prohibited sequences are counted
 and left unsupported; they are never shortened into stronger immediate bans.
 When population route reuse is enabled, endpoints come from the same
-Java-prepared facilities and freight endpoints as the simulation. Otherwise,
+shared assigned facilities and commercial endpoints restored in the simulation. Otherwise,
 coordinates are matched to the nearest permitted link segment; equal-distance
 ties resolve by original arc index. Detailed geometry is not used for snapping.
 

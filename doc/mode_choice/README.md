@@ -6,7 +6,7 @@ Global mode constants **plus residence-canton offsets** enter the base utilities
 population calibration adjusts those constants further by default.
 
 When mode choice is enabled, the default uses native C++ road routing and runs
-mixed share calibration, up to five route-choice/mixed passes, then daily personal
+mixed share calibration, up to 15 speed/route-choice/mixed passes, then daily personal
 car-ASC calibration against counts. Set `mode_choice_calibrate_alphas: false` to
 disable all calibration with one switch. Native and Java road itineraries remain
 available in `car_routes.csv` in either case, including fixed background cars,
@@ -81,7 +81,7 @@ client are implementation helpers, not additional data stages.
 | `routing.eqasim.requests` | Path to the shared Java request CSV |
 | `routing.eqasim.freight` | Freight/LCV requests from the shared prepared trip view |
 | `routing.eqasim.background` | All fixed-mode car/passenger/truck demand, provenance, assignment weights and fleet PCUs |
-| `routing.eqasim.preparation` | Prepared network, facility endpoints and freight endpoints; conditional on route reuse |
+| `data.facilities` | Shared facility links and commercial endpoints; conditional on route reuse |
 | `routing.eqasim.weights` | Trip weights and `canton_weights.parquet` diagnostics; MARouter only |
 | `routing.eqasim.road_requests` | One mixed car/freight/LCV CSV for joint assignment |
 | `routing_variables.car` | `trip_id`, car time and distance |
@@ -329,9 +329,10 @@ route_population_once: true
 mode_choice_car_routing_backend: native
 ```
 
-`routing.eqasim.preparation` runs Java's normal facility placement and freight relocation
-before starting the server, without routing trips. It writes private prepared
-network and endpoint files. `routing.eqasim.requests` joins those facility endpoints and
+`data.facilities` reads `synthesis.prepared.facilities` and the final network directly,
+without Java preparation or an XML round trip. Shared facility assignments are completed
+in `synthesis.prepared.facilities`; commercial endpoints are matched to truck-compatible
+facilities and saved as compact Parquet tables. `routing.eqasim.requests` joins those facility endpoints and
 uses the population writer's whole-second departure times. Requests carry
 `person_id` and the original zero-based `trip_index`, including gaps left by trips
 excluded from mode choice. The server then starts with `--export-routes true`.

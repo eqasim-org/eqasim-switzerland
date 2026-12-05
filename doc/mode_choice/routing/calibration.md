@@ -2,10 +2,14 @@
 
 This calibration is enabled by default and runs after initial mixed mode-share calibration and
 before personal daily car-ASC calibration. Its sequence is
-**mixed → (routing → mixed), up to five times → personal ASCs**. The shared
+**mixed → (speeds → routing → mixed), up to 15 times → personal ASCs**. The shared
 passes retain the latest routing coefficients and global/canton ASCs. The fitted
 routing coefficients then remain fixed during personal ASC calibration; its
 periodic congestion refreshes continue using the same native engine and paths.
+
+Speed factors start at one and are fitted against loaded-network historical travel
+times. See [speed calibration and final network exports](speed_calibration.md) for
+the conditional analytical fit, validation, configuration and artifact schema.
 
 ## Defaults and activation
 
@@ -114,7 +118,7 @@ does not require recomputing their spatial overlays.
    and parking costs stay fixed. The immutable original DMC parameters remain
    the baseline for utility offsets, preventing cumulative double application.
 7. Enrich the route pool at current costs between shared passes. Allow up to
-   five passes by default. Lock the fitted unperturbed link costs, release the
+   15 passes by default. Lock the fitted unperturbed link costs, release the
    alternative pool and run deterministic CCH routing before transferring the
    resulting state to personal ASC calibration. Personal ASCs are not fitted during these passes.
    Small parameter improvement alone does not mark the coupled state converged:
@@ -167,7 +171,7 @@ misalignment and nonfinite weights fail before optimization.
 
 | Option suffix after `mode_choice_routing_` | Default | Meaning |
 |---|---:|---|
-| `calibration_rounds` | 5 | Maximum shared routing/mixed passes before personal ASCs |
+| `calibration_rounds` | 15 | Maximum shared routing/mixed passes before personal ASCs |
 | `calibration_max_evaluations` | 40 | Least-squares function budget per trial; at most three trials per round |
 | `calibration_max_paths` | 10 | Retained paths per trip, maximum 16 |
 | `calibration_random_probes` | 10 | Additional randomized CCH metrics per pool build/refresh; 0 disables |

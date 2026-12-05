@@ -8,6 +8,9 @@ from shapely import contains_xy
 logger = logging.getLogger("synpp")
 
 
+from analysis.travel_times.trips.network import configure_network, source_token
+
+
 def configure(context):
     context.stage("data.spatial.municipalities")
     context.config("num_cities_trips", default=20_000)
@@ -17,12 +20,7 @@ def configure(context):
     context.config("cities_trip_distance_max_m", default=20_000)
     context.config("random_seed")
 
-    stages_to_check = ["matsim.output", "matsim.simulation.run", "matsim.simulation.prepare"]
-    from_prepare = any(stage.__name__ in stages_to_check for stage in context.config_requested_stages)
-    if from_prepare:
-        context.stage("analysis.counts.matching.network_from_prepare", alias="network")
-    else:
-        context.stage("analysis.counts.matching.network", alias="network")
+    configure_network(context)
 
 
 def execute(context):
@@ -104,3 +102,7 @@ def sample_trips(nodes, count, minimum, maximum, municipality_id, rng):
         "destination_x": x[destinations], "destination_y": y[destinations],
         "departure_time": departures,
     })
+
+
+def validate(context):
+    return source_token()

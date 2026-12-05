@@ -5,7 +5,7 @@ from matsim.config.tools import read_config
 
 def attach(context, requests):
     """Reuse the authoritative facility IDs from the complete prepared trip view."""
-    prepared = context.stage("mode_choice.routing.eqasim.preparation")
+    prepared = context.stage("mode_choice.data.facilities")
     facilities = pl.read_parquet(prepared["facilities"])
     dtype = requests.schema["person_id"]
     keys = context.stage("synthesis.prepared.trips").select(
@@ -39,7 +39,7 @@ def compatible_requests(context, source, target, mode):
     network_modes = {value.strip() for value in parameter.get("value").split(",")} if parameter is not None else {"car", "bike"}
     if mode is not None and mode not in network_modes | {"car", "truck"}:
         return source
-    links = pl.scan_parquet(context.stage("mode_choice.routing.eqasim.preparation")["links"])
+    links = pl.scan_parquet(context.stage("mode_choice.data.facilities")["links"])
     rows = pl.scan_csv(source, schema_overrides={"person_id": pl.String, "identifier": pl.String,
                                                 "origin_link_id": pl.String, "destination_link_id": pl.String})
     road_mode = (pl.lit(mode) if mode is not None else pl.col("mode")).replace("car_passenger", "car")
@@ -52,8 +52,8 @@ def compatible_requests(context, source, target, mode):
 
 
 def attach_background(context, trips):
-    """Match fixed passenger facilities and reuse Java-prepared freight endpoints."""
-    prepared = context.stage("mode_choice.routing.eqasim.preparation")
+    """Match fixed passenger facilities and reuse shared freight endpoints."""
+    prepared = context.stage("mode_choice.data.facilities")
     facilities = pl.read_parquet(prepared["facilities"])
     freight = pl.read_parquet(prepared["freight"])
     commercial = pl.col("population_kind").is_in(["freight", "lcv"])

@@ -74,6 +74,7 @@ def prepare(context, model, original, calibrated, target_paths, manifest, networ
     static = context.stage('mode_choice.calibration.routing_calibration.preprocessing')
     feedback = MemoryAssignmentFeedback(inputs, context.stage('mode_choice.routing.native.runtime'), root, context.config('threads'))
     started = perf_counter()
+    speed = None
     try:
         with np.load(static['counts'], allow_pickle=False) as source:
             arrays = {name: source[name] for name in source.files}
@@ -90,12 +91,23 @@ def prepare(context, model, original, calibrated, target_paths, manifest, networ
         choices.build(variants(initial, bounds))
         choices.assign(initial)
         utilities.refresh(model, feedback.engine, feedback.indices)
+        from mode_choice.calibration.speed_calibration.settings import Settings as SpeedSettings
+        from mode_choice.calibration.speed_calibration.model import SpeedCalibration
+        speed_settings = SpeedSettings.from_context(context)
+        if speed_settings.enabled:
+            speed = SpeedCalibration(feedback.engine, inputs['graph'],
+                context.stage('mode_choice.calibration.speed_calibration.preprocessing'),
+                root / 'settings.txt', root / 'speed_calibration', speed_settings)
         history, share_evaluations, total_evaluations = [], 0, 0
         radius = settings.calibration_trust_radius
         stop = 'round_budget'
         last_coupled = None
         completed_passes = 0
         for iteration in range(settings.calibration_rounds):
+
+            # Fit times on fixed paths, then validate with congestion and new probe paths.
+
+            speed_result = speed.step(choices) if speed is not None else None
             objective = RouteObjective(choices, arrays, initial, settings)
             point = choices.theta.copy()
             baseline = objective.evaluate(point)[2]
@@ -153,16 +165,20 @@ def prepare(context, model, original, calibrated, target_paths, manifest, networ
             coupled = RouteObjective(choices, arrays, initial, settings).evaluate(choices.theta)[2]
             total_evaluations += 1
             if history:
-                history[-1].update(mixed=shares, after_mixed=coupled, mean_car_probability_change=probability_change)
+                history[-1].update(mixed=shares, after_mixed=coupled, mean_car_probability_change=probability_change,
+                                   speed=speed_result)
             stable = (last_coupled is not None and abs(last_coupled - coupled['objective'])
                       <= settings.calibration_tolerance * max(1e-12, last_coupled))
             last_coupled = coupled['objective']
             settled = choices.statistics()['assignment_residual'] <= settings.calibration_assignment_tolerance
-            stop = ('stable_coupled_state' if stable and shares['converged'] and settled else 'pass_budget')
+            speed_stable = (speed_result is None or not speed_result['accepted'] or
+                speed_result['relative_mse_before'] - speed_result['relative_mse_after']
+                <= settings.calibration_tolerance * max(1e-12, speed_result['relative_mse_before']))
+            stop = ('stable_coupled_state' if stable and speed_stable and shares['converged'] and settled else 'pass_budget')
             completed_passes = iteration + 1
             if stop == 'stable_coupled_state':
                 logger.info('Routing calibration stopped after %d/%d passes: count objective stable, '
-                            'mode shares converged and assignment settled', completed_passes, settings.calibration_rounds)
+                            'speed updates stable, mode shares converged and assignment settled', completed_passes, settings.calibration_rounds)
                 break
             if iteration + 1 < settings.calibration_rounds:
                 # Each requested shared pass keeps the latest coefficients and ASCs.
@@ -189,11 +205,19 @@ def prepare(context, model, original, calibrated, target_paths, manifest, networ
                   'personal_asc_updates': 0, 'count_loss_function': 'mse',
                   'seconds': perf_counter() - started, 'final': coupled, **pool_statistics,
                   'personal_route_selection': 'deterministic CCH minimum generalized cost'}
+        if speed is not None:
+            import polars as pl
+            speed.save(pl.read_parquet(Path(inputs['graph']) / 'links.parquet'))
+            report['speed_calibration'] = str(speed.root / 'calibration.json')
+        report['seconds'] = perf_counter() - started
         (root / 'calibration.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
         return RoutingWarmStart(feedback, utilities, builder, state, report)
     except BaseException:
         feedback.close()
         raise
+    finally:
+        if speed is not None:
+            speed.close()
 
 
 def solve_coefficients(objective, point, lower, upper, bounds, settings):

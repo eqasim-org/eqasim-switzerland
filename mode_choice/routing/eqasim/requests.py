@@ -12,7 +12,7 @@ def configure(context):
     context.stage("mode_choice.data.prepare")
     context.stage("mode_choice.defaults")
     if context.config("route_population_once"):
-        context.stage("mode_choice.routing.eqasim.preparation")
+        context.stage("mode_choice.data.facilities")
         context.stage("mode_choice.routing.eqasim.config")
         context.stage("synthesis.prepared.trips")
 

@@ -22,7 +22,13 @@ public:
         persistent_metric=std::make_unique<CustomizableContractionHierarchyMetric>(cch,routing_weights());
     }
 
-    void refresh_memory() {
+    void rescale_times(const std::vector<double>& ratios) {
+        #pragma omp parallel for num_threads(s.threads) schedule(static)
+        for (size_t i=0;i<hourly.size();++i) hourly[i]*=ratios[i%ratios.size()];
+        cached_class=invalid_id; ++time_version;
+    }
+    void time_only() { route_parameters.fill(0.); preference_cost.clear(); cached_class=invalid_id; ++time_version; }
+    void refresh_memory(bool loaded_assignment=true) {
         auto total=Clock::now();
         arcs.clear(); std::fill(statistics.begin(),statistics.end(),0);
         size_t cursor=0;
@@ -31,15 +37,16 @@ public:
             auto started=Clock::now();
             std::vector<size_t> ids;
             while (cursor<d.origin.size() && d.hour[cursor]==hour) ids.push_back(cursor++);
+            if (!loaded_assignment && ids.empty()) continue;
             std::copy(hourly.begin()+hour*time.size(),hourly.begin()+(hour+1)*time.size(),time.begin());
             std::fill(flow.begin(),flow.end(),0);
             cached_class=invalid_id; ++time_version;
             std::vector<Path> paths(ids.size());
             auto stamp=Clock::now();
-            size_t assigned=reroute(ids,paths,metric,0);
+            size_t assigned=reroute(ids,paths,metric,0,false,!loaded_assignment);
             double routing_seconds=seconds(stamp);
-            stamp=Clock::now(); double residual=refresh(), vdf_seconds=seconds(stamp);
-            stamp=Clock::now(); size_t alternatives=reroute(ids,paths,metric,0,true,true);
+            stamp=Clock::now(); double residual=loaded_assignment ? refresh() : 0., vdf_seconds=seconds(stamp);
+            stamp=Clock::now(); size_t alternatives=loaded_assignment ? reroute(ids,paths,metric,0,true,true) : 0;
             double probe_seconds=seconds(stamp);
             stamp=Clock::now();
             for (size_t j=0;j<ids.size();++j) {
@@ -141,8 +148,9 @@ namespace native_routing {
 struct MemoryEngine {
     Graph graph; Demand demand; Settings settings; MemoryAssignment assignment;
     std::unique_ptr<RouteChoice> choices;
+    std::vector<double> baseline_free_time, speed_factors;
     MemoryEngine(const char* g,const char* d,const char* s,const double* initial)
-      : graph(g),demand(d),settings(s),assignment(graph,demand,settings,initial) {}
+      : graph(g),demand(d),settings(s),assignment(graph,demand,settings,initial), baseline_free_time(graph.free_time), speed_factors(graph.tail.size(),1.) {}
 };
 thread_local std::string memory_error;
 }
@@ -170,6 +178,46 @@ const void* nr_data(void* handle,int field) {
         case 6:return a.edge_offsets.data(); case 7:return a.edge_rows.data(); case 8:return a.edge_links.data();
         case 9:return a.multiplicities.data(); case 10:return a.statistics.data(); default:return nullptr;
     }
+}
+int nr_speeds(void* handle,const double* factors,uint64_t count) {
+    try {
+        auto& e=*static_cast<native_routing::MemoryEngine*>(handle);
+        native_routing::require(count==e.graph.tail.size(),"Misaligned speed factors");
+        std::vector<double> ratios(count);
+        for(size_t i=0;i<count;++i) native_routing::require(std::isfinite(factors[i]) && factors[i]>0,"Invalid speed factor");
+        for(size_t i=0;i<count;++i) {
+            ratios[i]=e.speed_factors[i]/factors[i];
+            e.graph.free_time[i]=e.baseline_free_time[i]/factors[i]; e.speed_factors[i]=factors[i];
+        }
+        e.assignment.rescale_times(ratios); return 0;
+    } catch(const std::exception& e) {native_routing::memory_error=e.what();return 1;}
+}
+int nr_probe(void* handle,const double* times,uint64_t count) {
+    try {
+        auto& e=*static_cast<native_routing::MemoryEngine*>(handle);
+        native_routing::require(count==e.assignment.hourly.size(),"Misaligned probe state");
+        for(size_t i=0;i<count;++i) native_routing::require(std::isfinite(times[i]) && times[i]>=0,"Invalid probe time");
+        std::copy(times,times+count,e.assignment.hourly.begin());
+        std::fill(e.graph.toll.begin(),e.graph.toll.end(),0.);
+        std::fill(e.graph.border.begin(),e.graph.border.end(),0.);
+        e.assignment.time_only(); e.assignment.refresh_memory(false); return 0;
+    } catch(const std::exception& e) {native_routing::memory_error=e.what();return 1;}
+}
+int nr_probe_exposures(void* handle,const unsigned* groups,unsigned n,const double* factors,double* output) {
+    try {
+        auto& e=*static_cast<native_routing::MemoryEngine*>(handle);auto& a=e.assignment;
+        native_routing::require(n>0,"No speed groups");
+        for(unsigned k=0;k<n;++k) native_routing::require(std::isfinite(factors[k]) && factors[k]>0,"Invalid speed group factor");
+        for(size_t k=0;k<e.graph.tail.size();++k) native_routing::require(groups[k]<n,"Invalid speed group");
+        std::fill(output,output+e.demand.origin.size()*n,0.);
+        #pragma omp parallel for num_threads(e.settings.threads) schedule(static)
+        for(size_t i=0;i<e.demand.origin.size();++i)
+            for(uint64_t j=a.offsets[i];j<a.offsets[i+1];++j) {
+                unsigned arc=a.arcs[j],g=groups[arc];
+                output[i*n+g]+=a.hourly[e.demand.hour[i]*e.graph.tail.size()+arc]*factors[g];
+            }
+        return 0;
+    } catch(const std::exception& e) {native_routing::memory_error=e.what();return 1;}
 }
 int nr_refresh(void* handle,const double* weights,uint64_t count) {
     try {

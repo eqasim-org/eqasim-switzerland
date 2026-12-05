@@ -57,6 +57,7 @@ def configure(context):
         routing_options.configure(context)
         if context.config("route_population_once"):
             routing_exports.configure(context)
+            context.stage("mode_choice.data.facilities")
     context.config("include_cross_border", default=False)
     context.stage("synthesis.prepared.facilities")
     context.stage("synthesis.prepared.crossborder")
@@ -181,8 +182,16 @@ def execute(context):
         assigned = facilities.loc[facilities.link_id.notna()]
         links = dict(zip(assigned.facility_id.astype(str), assigned.link_id.astype(str)))
         _patch_facilities_xml(Path(context.path()) / facilities_output_path, links)
+        freight_endpoints = None
+        if context.config("enable_mode_choice") and context.config("route_population_once"):
+            import polars as pl
+            columns = ["person_id", *[end + suffix for end in ("origin", "destination")
+                for suffix in ("_facility_id", "_link_id", "_x", "_y")]]
+            freight = pl.read_parquet(context.stage("mode_choice.data.facilities")["freight"], columns=columns)
+            freight_endpoints = {row["person_id"]: row for row in freight.iter_rows(named=True)}
         restore_population(Path(context.path()) / population_prepared_path, links,
-                           context.stage("synthesis.prepared.crossborder")["population"])
+                           context.stage("synthesis.prepared.crossborder")["population"],
+                           freight_endpoints=freight_endpoints)
     boundary_endpoint_count = len(final_network["terminals"])
 
     # Export the shared correction audit alongside the usual prepared files.

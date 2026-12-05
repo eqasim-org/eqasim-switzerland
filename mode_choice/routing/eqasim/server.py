@@ -29,8 +29,6 @@ def configure(context):
     context.config("input_downsampling")
     context.config("mode_choice_marouter_iterations", 3)
     context.config("mode_choice_use_rust_pt_router", False)
-    if context.config("route_population_once"):
-        context.stage("mode_choice.routing.eqasim.preparation")
 
 
 @monitored
@@ -82,8 +80,7 @@ def execute(context):
 
     # Start asynchronously; routing stages wait for readiness when needed.
 
-    network = (context.stage("mode_choice.routing.eqasim.preparation")["network"] if context.config("route_population_once")
-               else context.stage("matsim.scenario.network.final")["network"])
+    network = context.stage("matsim.scenario.network.final")["network"]
     command = [binary, "-cp", jar, "-Xmx" + xmx, "-Xms" + xms, "-XX:+UseParallelGC",
                "-Djava.io.tmpdir=" + str(temporary), "-Dmatsim.useLocalDtds=true", "-Djava.awt.headless=true",
                ROUTER_SERVER_CLASS, "--network-path", str(network),

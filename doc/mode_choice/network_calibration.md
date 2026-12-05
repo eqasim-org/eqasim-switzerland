@@ -80,7 +80,8 @@ are errors. This prevents an omitted result from silently disappearing from
 routing diagnostics. Missing routes cannot contribute fabricated link passages.
 
 When route reuse is enabled, fixed passenger endpoints use the same prepared
-facilities and commercial endpoints use Java's prepared freight locations.
+facilities; commercial endpoints are matched directly to truck-compatible facilities.
+The simulation restores these stored endpoints after generic Java preparation.
 Road exports retain fixed plans' original modes and matching person/trip keys.
 This change requires fresh road routing/background preparation before a new
 count calibration; the earlier eligible-only route cache cannot supply the

@@ -10,7 +10,8 @@ import pandas as pd
 from lxml import etree
 
 
-def restore_population(path, facility_links, population):
+def restore_population(path, facility_links, population, *, freight_endpoints=None):
+    freight_endpoints = {} if freight_endpoints is None else freight_endpoints
     changes = {}
     background = {}
     if population is not None:
@@ -42,12 +43,25 @@ def restore_population(path, facility_links, population):
                                 act.set("link", link)
                         pid = person.get("id")
                         plan = person.find("plan")
+                        if plan is not None and pid in freight_endpoints:
+                            row = freight_endpoints[pid]
+                            acts = plan.findall("activity")
+                            if len(acts) != 2:
+                                raise ValueError(f"Expected one commercial trip for {pid}")
+                            for act, end in zip(acts, ("origin", "destination")):
+                                act.set("facility", str(row[end + "_facility_id"]))
+                                act.set("link", str(row[end + "_link_id"]))
+                                act.set("x", str(row[end + "_x"]))
+                                act.set("y", str(row[end + "_y"]))
+                            for leg in plan.findall("leg"):
+                                for route in leg.findall("route"):
+                                    leg.remove(route)
                         if plan is not None and pid in changes:
                             acts, legs = plan.findall("activity"), plan.findall("leg")
                             for index, row in changes[pid].items():
                                 act = acts[int(index)]
                                 act.set("facility", str(row["destination_id"]))
-                                act.set("link", str(row["link_id"]))
+                                act.set("link", facility_links.get(str(row["destination_id"]), str(row["link_id"])))
                                 act.set("x", str(row["geometry"].x))
                                 act.set("y", str(row["geometry"].y))
                                 act.attrib.pop("max_dur", None)

@@ -10,7 +10,7 @@ PREFIX = 'mode_choice_routing_'
 @dataclass(frozen=True)
 class Settings:
     calibration_enabled: bool = True
-    calibration_rounds: int = 5
+    calibration_rounds: int = 15
     calibration_max_evaluations: int = 40
     calibration_tolerance: float = .001
     calibration_prior: float = .01

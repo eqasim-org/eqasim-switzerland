@@ -12,7 +12,7 @@ def configure(context):
     if context.config("use_marouter_in_mode_choice"):
         context.stage("mode_choice.routing.eqasim.weights")
     if context.config("route_population_once"):
-        context.stage("mode_choice.routing.eqasim.preparation")
+        context.stage("mode_choice.data.facilities")
 
 
 @monitored

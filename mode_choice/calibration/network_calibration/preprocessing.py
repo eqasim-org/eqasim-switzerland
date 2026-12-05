@@ -18,8 +18,6 @@ def configure(context):
     context.stage("mode_choice.routing.eqasim.background")
     if context.config('mode_choice_car_routing_backend') not in ('java', 'native'):
         raise ValueError('Network calibration requires Java or native car routing and its link itineraries')
-    if context.config('route_population_once'):
-        context.stage('mode_choice.routing.eqasim.preparation')
 
 
 @monitored
@@ -35,8 +33,7 @@ def execute(context):
     from matsim.readers import read_network
     from mode_choice.calibration.network_calibration.preparation import NetworkPreprocessor, capacity_period
 
-    network_path = (context.stage('mode_choice.routing.eqasim.preparation')['network']
-                    if context.config('route_population_once') else context.stage('matsim.scenario.network.final')['network'])
+    network_path = context.stage('matsim.scenario.network.final')['network']
     network = read_network(network_path, context=context)
     links = network.links[['link_id', 'permlanes', 'capacity']]
 

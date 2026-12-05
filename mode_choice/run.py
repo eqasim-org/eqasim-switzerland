@@ -18,7 +18,10 @@ logger = logging.getLogger(__name__)
 
 def configure(context):
     from mode_choice.calibration.routing_calibration.settings import Settings as RoutingSettings
+    from mode_choice.calibration.speed_calibration.settings import Settings as SpeedSettings
+    from mode_choice.routing.outputs import configure as configure_outputs
 
+    configure_outputs(context)
     context.stage("mode_choice.defaults")
     context.stage("synthesis.population.trips_with_departures")
     context.stage("mode_choice.tours.batches")
@@ -60,6 +63,8 @@ def configure(context):
                     raise ValueError('Routing calibration requires expected shares and expected network calibration '
                                      'with mode_choice_network_reroute=true and reroute_storage=memory')
                 context.stage('mode_choice.calibration.routing_calibration.preprocessing')
+                if SpeedSettings.configure(context).enabled:
+                    context.stage('mode_choice.calibration.speed_calibration.preprocessing')
             if settings.reroute:
                 context.config('mode_choice_car_routing_backend', ROUTING_DEFAULTS['mode_choice_car_routing_backend'])
                 if context.config('mode_choice_car_routing_backend') != 'native':
@@ -146,6 +151,11 @@ def run_mode_choice(context):
 
     choices.write_parquet(Path(context.path()) / "choices.parquet")
 
+    # Publish complete road demand and reusable calibrated network parameters.
+
+    from mode_choice.routing.outputs import publish
+    publish(context)
+
     # Load source trips only for the final merge, after releasing selection arrays.
 
     from mode_choice.data.trips import index_source_trips
@@ -163,12 +173,13 @@ def run_mode_choice(context):
 
 def validate(context):
     """Invalidate calibrated choices when their counting or fitting helpers change."""
-    if context.config('mode_choice_calibrate_alphas'):
-        import hashlib
+    import hashlib
 
-        implementation = hashlib.sha256()
-        root = Path(__file__).parent
-        paths = [*sorted((root / 'calibration').glob('*.py')),
+    implementation = hashlib.sha256()
+    root = Path(__file__).parent
+    paths = [root / 'routing' / 'outputs.py']
+    if context.config('mode_choice_calibrate_alphas'):
+        paths += [*sorted((root / 'calibration').glob('*.py')),
                  root / 'selection' / 'mode_choice.py', root / 'tours' / 'prepared.py']
         if context.config('mode_choice_calibration_level') == 'network':
             paths.extend(sorted((root / 'calibration' / 'network_calibration').glob('*.py')))
@@ -176,8 +187,9 @@ def validate(context):
             paths.append(root / 'selection' / 'expectations.py')
             paths.append(root / 'routing' / 'native' / 'memory.py')
             paths.extend(sorted((root / 'calibration' / 'routing_calibration').glob('*.py')))
+            paths.extend(sorted((root / 'calibration' / 'speed_calibration').glob('*.py')))
             paths.append(root / 'routing' / 'native' / 'route_choice.py')
-        for path in paths:
-            implementation.update(str(path.relative_to(root)).encode())
-            implementation.update(path.read_bytes())
-        return implementation.hexdigest()
+    for path in paths:
+        implementation.update(str(path.relative_to(root)).encode())
+        implementation.update(path.read_bytes())
+    return implementation.hexdigest()

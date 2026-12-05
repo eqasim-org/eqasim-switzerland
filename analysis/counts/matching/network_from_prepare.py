@@ -16,7 +16,7 @@ def configure(context):
 
 def execute(context):
     mapped = context.stage("matsim.scenario.network.final")
-    network_file = mapped["road_network"]
+    network_file = mapped["network"]
     network_geometry_file = mapped["geometry"]
 
     logger.info("\t LOADING NETWORK FROM: %s" % network_file)

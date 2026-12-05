@@ -26,7 +26,7 @@ def configure_mode(context, mode):
         context.stage("mode_choice.routing.eqasim.server")
         context.stage("mode_choice.routing.eqasim.requests")
     if context.config("route_population_once"):
-        context.stage("mode_choice.routing.eqasim.preparation")
+        context.stage("mode_choice.data.facilities")
         context.stage("mode_choice.routing.eqasim.config")
     if mode == "car" and car_backend(context) == 'java':
         context.stage("mode_choice.routing.eqasim.road_requests")

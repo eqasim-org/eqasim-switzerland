@@ -22,7 +22,7 @@ def configure(context):
     context.stage('data.microcensus.shares')
     context.config('route_population_once', False)
     if context.config('route_population_once'):
-        context.stage('mode_choice.routing.eqasim.preparation')
+        context.stage('mode_choice.data.facilities')
         context.stage('synthesis.prepared.trips')
 
 
