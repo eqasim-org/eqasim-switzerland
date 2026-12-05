@@ -323,3 +323,19 @@ sumo_micro_options:
 
 File destinations remain managed by the pipeline so execution outputs remain
 inside the consuming stage. All profiles use the configured `random_seed`.
+
+## Submitting and resuming the full pipeline
+
+From the repository root, use `sbatch run_sumo.sh`. The script defaults to
+`config_dib_sumo.yml`, independent of the Slurm job name, with 48 CPUs, 8 GiB per
+CPU and a three-day limit. An alternative configuration can be supplied as the
+first argument: `sbatch run_sumo.sh /path/to/config.yml`. Reruns use the existing
+Synpp working directory normally; the script does not clear caches or enable
+debug mode.
+
+Travel-time calibration probes use the pipeline's prepared final MATSim network
+and matching detailed geometry during SUMO construction. They do not require a
+previous MATSim export in the SUMO output directory. Standalone travel-time
+analysis continues to use the simulation export by default. The shared
+`travel_times_network_source` option accepts `auto` (default), `prepared`, or
+`simulation` to make this choice explicit.
