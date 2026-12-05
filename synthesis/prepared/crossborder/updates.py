@@ -136,8 +136,19 @@ def apply_copies(source, copies):
     members = replicate(households.members, "person_id", copies,
                         lambda row, old, new: row.update(household_id=int(new))).sort_values(["household_id", "person_id"]).reset_index(drop=True)
     homes = replicate(households.households, "household_id", copies).sort_values("household_id").reset_index(drop=True)
-    if people.person_id.duplicated().any() or fleet.vehicle_id.duplicated().any() or homes.household_id.duplicated().any():
+    # Home activity IDs follow household IDs, so cloned households need matching
+    # facility records with the donor's coordinates, options and assigned link.
+    facilities = source["facilities"]
+    home_copies = {"home" + old: ["home" + new for new in identifiers] for old, identifiers in copies.items()}
+    available = set(facilities.facilities.facility_id.astype(str))
+    missing = [home for home, identifiers in home_copies.items() if identifiers and home not in available]
+    if missing:
+        raise ValueError(f"Missing donor home facilities for cross-border copies: {missing[:10]}")
+    sites = replicate(facilities.facilities, "facility_id", home_copies)
+    if (people.person_id.duplicated().any() or fleet.vehicle_id.duplicated().any()
+            or homes.household_id.duplicated().any() or sites.facility_id.duplicated().any()):
         raise ValueError("Cross-border balancing generated conflicting identifiers")
     return dict(source, population=replace(population, persons=people, activities=activities, vehicles=owned),
                 households=replace(households, households=homes, members=members),
+                facilities=replace(facilities, facilities=sites),
                 vehicles=replace(source["vehicles"], vehicles=fleet))

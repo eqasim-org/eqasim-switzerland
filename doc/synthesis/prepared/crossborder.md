@@ -56,9 +56,15 @@ The shared correction stage then:
    Routes used for balancing are exported for import during final MATSim routing;
    clones retain donor paths, as in the former post-routing XML clone operation.
    These fixed-demand routes take precedence over later mode-choice route probes.
+   Each exported route spans a pair of real activities, preserving access/egress
+   walks and facility-less car interaction activities inside the itinerary.
+   Trip indices count real activities, and planned departures retain their
+   pre-routing precision.
 6. Applies the resulting plan changes and whole-person additions/removals to
-   shared tables. Household memberships and both owned/export vehicle tables are
-   updated together; donor attributes and vehicle types are retained.
+   shared tables. Household memberships, home facilities and both owned/export
+   vehicle tables are updated together. Cloned home facilities use the new
+   household ID and retain the donor's coordinates, activity options and link;
+   donor attributes and vehicle types are retained.
 
 The temporary XML is an adapter for the established Java algorithms, not the
 public demand contract. The shared results retain facility IDs, directional link

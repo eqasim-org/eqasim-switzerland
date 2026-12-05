@@ -28,7 +28,8 @@ def export_routes(directory, copies):
     # original precise planned departures, which final preparation restores.
     departures = {}
     for person in elements(directory / "population.xml.gz", "person"):
-        for index, act in enumerate(person.findall("plan/activity")[:-1]):
+        for index, act in enumerate(a for a in person.findall("plan/activity") if not a.get("type", "").endswith(" interaction")):
+            # Only departures from original activities define trip indices.
             if act.get("end_time") is not None:
                 departures[person.get("id"), index] = _seconds(act.get("end_time"))
     target = directory / "reference_routes.csv"
@@ -38,42 +39,85 @@ def export_routes(directory, copies):
         for person in elements(directory / "routed_population.xml.gz", "person"):
             pid = person.get("id")
             plan = person.find("plan")
-            acts = plan.findall("activity")
-            legs = plan.findall("leg")
-            if len(legs) != len(acts)-1:
-                raise ValueError("Reference road routing must retain one leg per activity pair")
-            for index, leg in enumerate(legs):
-                if leg.get("mode") != "car":
+            for index, (origin_act, destination_act, elements_) in enumerate(trips(plan)):
+                legs = [item for item in elements_ if item.tag == "leg"]
+                if not any(leg.get("mode") == "car" for leg in legs):
                     continue
-                route = leg.find("route")
-                if route is None or route.get("type") != "links":
-                    raise ValueError(f"Missing routed car path for {pid}/{index}")
-                sequence = (route.text or "").split()
-                start, end = route.get("start_link"), route.get("end_link")
-                if not sequence or sequence[0] != start:
-                    sequence.insert(0, start)
-                if sequence[-1] != end:
-                    sequence.append(end)
-                # MATSim may serialize the same endpoint twice for a zero-
-                # intermediate-link route; ReusableRoute represents it once.
-                if start == end and sequence == [start, start]:
-                    sequence = [start]
                 departure = departures[pid, index]
-                travel_time = _seconds(leg.get("trav_time"))
-                distance = float(route.get("distance"))
-                itinerary = dict(version=1, mode="car", departureTime=departure, parts=[
-                    dict(kind="leg", mode="car", routingMode="car", departureTime=departure,
-                         travelTime=travel_time,
-                         route=dict(type="links", startLink=start, endLink=end, description=" ".join(sequence),
-                                    distance=distance, travelTime=_seconds(route.get("trav_time", leg.get("trav_time"))),
-                                    links=sequence))])
-                origin, destination = (locations[act.get("facility")] for act in (acts[index], acts[index+1]))
+                parts = [route_part(item) for item in elements_]
+                first_departure = parts[0]["departureTime"]
+                shift = departure - first_departure
+                travel_time = parts[-1]["departureTime"] + parts[-1]["travelTime"] - first_departure
+                distance = sum(part["route"]["distance"] for part in parts if part["kind"] == "leg")
+                for part in parts:
+                    for field in ("departureTime", "startTime", "endTime"):
+                        if part.get(field) is not None:
+                            part[field] += shift
+                itinerary = dict(version=1, mode="car", departureTime=departure, parts=parts)
+                origin, destination = (activity_location(act, locations) for act in (origin_act, destination_act))
                 for new in copies.get(pid, [pid]):
                     writer.writerow(dict(person_id=new, trip_index=index, mode="car", origin_x=origin[0], origin_y=origin[1],
                                          destination_x=destination[0], destination_y=destination[1], departure_time=departure,
                                          travel_time=travel_time, travel_distance=distance,
                                          route=json.dumps(itinerary, separators=(",", ":"), allow_nan=False)))
     return str(target)
+
+
+def trips(plan):
+    """Group access/egress legs and stage activities between real activities."""
+    if plan is None:
+        raise ValueError("Reference population needs a selected plan")
+    origin, parts = None, []
+    for item in plan:
+        if item.tag == "activity" and not item.get("type", "").endswith(" interaction"):
+            if origin is not None:
+                if not parts or parts[0].tag != "leg" or parts[-1].tag != "leg":
+                    raise ValueError("Reference trip must start and end with a leg")
+                yield origin, item, parts
+            origin, parts = item, []
+        elif item.tag in {"leg", "activity"} and origin is not None:
+            parts.append(item)
+
+
+def activity_location(activity, locations):
+    facility = activity.get("facility")
+    if facility in locations:
+        return locations[facility]
+    return float(activity.get("x")), float(activity.get("y"))
+
+
+def route_part(item):
+    """Match the runtime's ReusableRoute v1 leg and stage-activity schema."""
+    if item.tag == "activity":
+        part = dict(kind="activity", mode=item.get("type"), link=item.get("link"), facility=item.get("facility"))
+        for field, attribute, convert in (("x", "x", float), ("y", "y", float),
+                ("startTime", "start_time", _seconds), ("endTime", "end_time", _seconds),
+                ("maximumDuration", "max_dur", _seconds)):
+            value = item.get(attribute)
+            if value not in (None, "undefined"):
+                part[field] = convert(value)
+        return part
+    route = item.find("route")
+    if route is None:
+        raise ValueError("Missing route on reference trip leg")
+    sequence = None
+    start, end = route.get("start_link"), route.get("end_link")
+    if route.get("type") == "links":
+        sequence = (route.text or "").split()
+        if not sequence or sequence[0] != start:
+            sequence.insert(0, start)
+        if sequence[-1] != end:
+            sequence.append(end)
+        if start == end and sequence == [start, start]:
+            sequence = [start]
+    travel_time = _seconds(item.get("trav_time"))
+    return dict(kind="leg", mode=item.get("mode"),
+                routingMode=item.findtext("attributes/attribute[@name='routingMode']") or "car",
+                departureTime=_seconds(item.get("dep_time")), travelTime=travel_time,
+                route=dict(type=route.get("type"), startLink=start, endLink=end,
+                           description=" ".join(sequence) if sequence is not None else (route.text or ""),
+                           distance=float(route.get("distance")),
+                           travelTime=_seconds(route.get("trav_time", item.get("trav_time"))), links=sequence))
 
 
 def merge_routes(shared, mode_choice, target):
