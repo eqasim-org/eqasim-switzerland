@@ -26,6 +26,7 @@ def configure(context):
     context.stage("matsim.runtime.eqasim")
     context.stage("matsim.runtime.java")
     context.stage("data.spatial.swiss_border")
+    context.stage("data.spatial.simulation_region")
     context.stage("data.external_population.constants")
     context.config("java_memory", "50G", volatile=True)
 

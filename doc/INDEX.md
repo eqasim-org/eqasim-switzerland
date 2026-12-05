@@ -90,6 +90,7 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [Bus route corrections using GTFS shapes](matsim/scenario/network/pt_route_corrections.md)
 - [NPVM freight demand and source selection](synthesis/freight/npvm/README.md)
 - [Swiss-border network links and freight crossing export](matsim/scenario/network/border_crossings.md)
+- [Concurrent access to the shared elevation cache](matsim/scenario/network/elevation_cache.md)
 - [NPVM versus legacy freight comparison](analysis/freight/compare.md)
 - [NPVM network versus interview-place crossings](analysis/freight/compare_crossing_sources.md)
 - [Foreign freight regions and selected border anchors](analysis/freight/border_crossings.md)
