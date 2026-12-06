@@ -191,6 +191,7 @@ def execute(context):
             freight_endpoints = {row["person_id"]: row for row in freight.iter_rows(named=True)}
         restore_population(Path(context.path()) / population_prepared_path, links,
                            context.stage("synthesis.prepared.crossborder")["population"],
+                           facilities_path=Path(context.path()) / facilities_output_path,
                            freight_endpoints=freight_endpoints)
     boundary_endpoint_count = len(final_network["terminals"])
 

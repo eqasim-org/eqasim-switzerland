@@ -71,6 +71,9 @@ public demand contract. The shared results retain facility IDs, directional link
 IDs, precise terminal coordinates and fractional planned times. MATSim's generic
 placement can overwrite link IDs and round times; its final preparation only
 restores those stored fields via `crossborder.serialization.restore_population`.
+Restored activities take their coordinates from the exported facilities XML,
+so they exactly match its serialized precision, as required by MATSim validation.
+The shared geometry and fractional planned times retain their original precision.
 It does not choose crossings or balance demand again. The core network and
 already-corrected tables remain read-only in their upstream caches.
 

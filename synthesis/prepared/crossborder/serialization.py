@@ -10,7 +10,7 @@ import pandas as pd
 from lxml import etree
 
 
-def restore_population(path, facility_links, population, *, freight_endpoints=None):
+def restore_population(path, facility_links, population, *, facilities_path, freight_endpoints=None):
     freight_endpoints = {} if freight_endpoints is None else freight_endpoints
     changes = {}
     background = {}
@@ -24,6 +24,15 @@ def restore_population(path, facility_links, population, *, freight_endpoints=No
         if frame is not None and "crossborder_corrected" in frame:
             frame = frame.loc[frame.crossborder_corrected.fillna(False)]
             background = frame.set_index("agent_id").to_dict("index")
+
+    # Use the exported facility coordinates, whose XML precision can differ
+    # from the stored geometry. MATSim requires exact coordinate equality.
+    identifiers = {str(row["destination_id"]) for rows in changes.values() for row in rows.values()}
+    identifiers.update(str(row["border_facility"]) for row in background.values())
+    identifiers.update(str(row[end + "_facility_id"]) for row in freight_endpoints.values()
+                       for end in ("origin", "destination"))
+    coordinates = _facility_coordinates(facilities_path, identifiers)
+
     temporary = str(path) + ".shared.tmp"
     with gzip.open(path, "rb") as source, gzip.open(temporary, "wb", compresslevel=1) as target:
         parser = etree.iterparse(source, events=("start", "end"), no_network=True, resolve_entities=False)
@@ -37,10 +46,6 @@ def restore_population(path, facility_links, population, *, freight_endpoints=No
                     if event != "end" or person.getparent() is not root:
                         continue
                     if person.tag == "person":
-                        for act in person.iter("activity"):
-                            link = facility_links.get(act.get("facility"))
-                            if link is not None:
-                                act.set("link", link)
                         pid = person.get("id")
                         plan = person.find("plan")
                         if plan is not None and pid in freight_endpoints:
@@ -51,8 +56,6 @@ def restore_population(path, facility_links, population, *, freight_endpoints=No
                             for act, end in zip(acts, ("origin", "destination")):
                                 act.set("facility", str(row[end + "_facility_id"]))
                                 act.set("link", str(row[end + "_link_id"]))
-                                act.set("x", str(row[end + "_x"]))
-                                act.set("y", str(row[end + "_y"]))
                             for leg in plan.findall("leg"):
                                 for route in leg.findall("route"):
                                     leg.remove(route)
@@ -62,8 +65,6 @@ def restore_population(path, facility_links, population, *, freight_endpoints=No
                                 act = acts[int(index)]
                                 act.set("facility", str(row["destination_id"]))
                                 act.set("link", facility_links.get(str(row["destination_id"]), str(row["link_id"])))
-                                act.set("x", str(row["geometry"].x))
-                                act.set("y", str(row["geometry"].y))
                                 act.attrib.pop("max_dur", None)
                                 for name in ("start_time", "end_time"):
                                     if pd.notna(row[name]):
@@ -80,10 +81,37 @@ def restore_population(path, facility_links, population, *, freight_endpoints=No
                             for act in plan.findall("activity"):
                                 if act.get("type")=="border":
                                     act.set("facility", str(row["border_facility"]))
-                                    act.set("x", str(row["border_crossing_point"].x))
-                                    act.set("y", str(row["border_crossing_point"].y))
+                        for act in person.iter("activity"):
+                            facility = act.get("facility")
+                            link = facility_links.get(facility)
+                            if link is not None:
+                                act.set("link", link)
+                            if facility in coordinates:
+                                x, y = coordinates[facility]
+                                act.set("x", x)
+                                act.set("y", y)
                     writer.write(person)
                     person.clear()
                     while person.getprevious() is not None:
                         del root[0]
     os.replace(temporary, path)
+
+
+def _facility_coordinates(path, identifiers):
+    """Read only restored facilities into memory, preserving serialized values."""
+    coordinates = {}
+    if not identifiers:
+        return coordinates
+    with gzip.open(path, "rb") as stream:
+        for _, facility in etree.iterparse(stream, events=("end",), tag="facility",
+                                           no_network=True, resolve_entities=False):
+            identifier = facility.get("id")
+            if identifier in identifiers:
+                coordinates[identifier] = facility.attrib["x"], facility.attrib["y"]
+            facility.clear()
+            while facility.getprevious() is not None:
+                del facility.getparent()[0]
+    missing = identifiers - coordinates.keys()
+    if missing:
+        raise ValueError(f"Missing facilities for restored activities: {sorted(missing)[:10]}")
+    return coordinates
