@@ -47,22 +47,25 @@ in their respective stages; they use the same shared XML helpers.
 ## Default PT routing preferences
 
 With `calibrate_pt_routing_params: false` (the default), the parameter stage uses
-the fixed preferences integrated from `cmdp_new_version_locations`:
+the following fixed preferences:
 
 | Parameter | Value |
 | --- | ---: |
 | Rail travel time, utility/hour | -1.00 |
-| Bus and other travel time, utility/hour | -1.29 |
-| Tram and subway travel time, utility/hour | -0.95 |
+| Bus travel time, utility/hour | -1.14784 |
+| Other travel time, utility/hour | -1.21536 |
+| Tram and subway travel time, utility/hour | -0.90333 |
 | Waiting time, utility/hour | -1.29 |
 | Walking time, utility/hour | -1.35 |
 | Generic per-transfer utility | 0.00 |
-| Rail/non-rail transfer penalty | 0.16 |
-| Rail/rail transfer penalty | 0.07 |
-| Other transfer penalty | 0.12 |
+| Rail/non-rail transfer penalty | 0.1216 |
+| Rail/rail transfer penalty | 0.11352 |
+| Other transfer penalty | 0.09696 |
 
-These settings reduce the previous penalties for walking, waiting, bus travel
-and transfers; the rail travel-time coefficient stays unchanged. They affect
+These settings reduce the previous transfer penalties by 20%, bus travel-time
+disutility by 15%, and tram/subway and other travel-time disutility by 10%.
+Rail, waiting and walking coefficients retain their previous values. The shared
+XML writer rounds the coefficients to three decimal places. These settings affect
 PT route selection and are not new discrete mode-choice coefficients. Their
 effect on route choice and passenger counts still requires simulation validation.
 Setting `calibrate_pt_routing_params: true` continues to use the calibration

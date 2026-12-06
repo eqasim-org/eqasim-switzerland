@@ -47,6 +47,10 @@ def execute(context):
                 + args_walking_speed_parameters(context)
                  )
 
+    # Declare the CRS used by network coordinates and calibration geometries.
+
+    tools.change_params(path, {"global.coordinateSystem": "EPSG:2056"}, create=True)
+
     if not tools.parse_boolean(context.config("useScheduleBasedTransport")):
         tools.add_SBBPT_module(path)
     tools.add_ptZones_module(path)

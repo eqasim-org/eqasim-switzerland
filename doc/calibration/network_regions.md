@@ -69,6 +69,9 @@ retain their names. This requires eqasim-java's named-region contract (commit
 `ed70ab617` or later); older JARs/config modules are incompatible. Java geospatial
 I/O requires GeoPandas and PyArrow in its `regionIoPython` interpreter (default
 `python`, supplied by the pipeline's uv environment).
+The shared MATSim config sets `global.coordinateSystem` to `EPSG:2056`, matching
+network coordinates. Java uses this CRS to reproject the region polygons;
+MATSim's placeholder `Atlantis` is not a valid projection for this reader.
 
 Exports and cut scenarios prefer Java's `final_penalty_regions.gpkg` and
 `final_freespeed_regions.gpkg`, retaining calibrated values and bounds. They copy
