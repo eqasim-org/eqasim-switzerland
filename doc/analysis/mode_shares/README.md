@@ -90,8 +90,9 @@ interactive spatial queries are separate outputs and do not use these intervals.
 
 The stage reuses `ModeShareAnalyzer.get_observations()` to obtain exactly the
 filtered trips used by the target, with respondent IDs, modes, weights and the
-requested grouping variable. `compute_confidence_interval()` at the end of the
-stage computes weighted trip-share estimates and percentile bootstrap bounds.
+requested grouping variable. The shared `data.microcensus.bootstrap.compute_confidence_interval()`
+computes weighted trip-share estimates and percentile bootstrap bounds; it is also
+importable from the analysis interval stage as before.
 The default options are:
 
 ```yaml
@@ -101,7 +102,8 @@ analysis.mode_shares.bootstrap_samples: 1000
 ```
 
 With the switch omitted or false, the run does not register or load the interval
-stage, perform resampling, draw confidence bars, or export interval CSVs. Existing
+stage, draw confidence bars, or export its interval CSVs. The independent cantonal
+PT-upper-bound calibration option below can still request bootstrap calculations. Existing
 interval artifacts from earlier enabled runs are not deleted.
 
 Resampling uses `random_seed`. A draw samples respondents with replacement,
@@ -216,3 +218,34 @@ Survey shares use `trip_weight` and crow-fly `DOIB` distance, with Swiss endpoin
 identified from survey zone country labels. Simulation shares use equal trip
 weights and Euclidean distance. Both use the same distance bins; empty bins
 remain undefined. Survey curves are solid and simulation curves dashed.
+
+## Using an upper confidence bound as a cantonal PT calibration target
+
+`data.microcensus.shares` accepts a semicolon-separated list of English canton
+names (case-insensitive):
+
+```yaml
+use_pt_shares_upper_bound_for_cantons: "geneva;vaud" # Default.
+# use_pt_shares_upper_bound_for_cantons: "" # Disable target adjustments and their bootstrap.
+```
+
+For these cantons, the stage replaces the PT target with the upper endpoint of
+its respondent-cluster bootstrap interval (default two-sided 95%, 1,000 draws,
+using `random_seed`). The calculations use the same cleaned trips, original
+person weights and canton pooling as the ordinary target. Selecting a member of
+an existing pooled canton group adjusts all its members together.
+
+Car-driver and bike targets stay at their existing published values. Walk and
+car-passenger shares divide the remaining probability in proportion to their
+original shares. Adjusted rows retain the precision needed to sum to one rather
+than rounding the PT bound back to three decimals. National shares, unselected
+cantons, French survey shares and the underlying observations are unchanged.
+The stage exports `pt_upper_bound_adjustments.csv` alongside its target CSVs.
+An unknown canton, undefined interval or PT bound that cannot be funded from
+walk/car passengers raises an error instead of changing car or bike.
+
+This is a deliberate calibration-target assumption, not a revised empirical
+point estimate. It is independent of `mode_shares.use_confidence_intervals`, which
+controls plotting. Both features use `analysis.mode_shares.confidence_level` and
+`analysis.mode_shares.bootstrap_samples`. The upper endpoint defaults to the
+97.5th percentile, not a one-sided 95% bound.
