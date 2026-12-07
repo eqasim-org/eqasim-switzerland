@@ -1,6 +1,8 @@
 """Convert final prepared scenario tables at the SUMO/Polars boundary."""
 
 import polars as pl
+from synthesis.prepared.identifiers import commercial_person_ids
+from synthesis.prepared.trips import loop_mode
 
 from sumo.functions.scenario.population.tools import (
     combine_populations,
@@ -80,6 +82,8 @@ def vehicles(bundle, selected):
             continue
         frame = as_polars(table)
         require_columns(frame, ["agent_id", "departure_time", *COORDINATES], name)
+        if "mode" in frame.columns:
+            frame = frame.filter(~loop_mode())
         frame = frame.with_columns(
             id_expression("agent_id", frame.schema["agent_id"]),
             pl.lit(mode).alias("mode"),
@@ -90,7 +94,7 @@ def vehicles(bundle, selected):
             frame.select(
                 pl.concat_str(pl.lit(prefix), pl.col("agent_id")).alias("id"),
                 pl.col("agent_id").alias("source_id"),
-                pl.col("agent_id").alias("person_id"),
+                commercial_person_ids("agent_id", name.removesuffix("_trips")).alias("person_id"),
                 pl.lit(0, dtype=pl.Int64).alias("trip_index"),
                 *[
                     pl.col(column).cast(pl.Float64, strict=False)
@@ -178,3 +182,38 @@ def airport_people(bundle):
         pl.col("trip_id"),
     )
     return persons, pl.concat([origin, destination], how="vertical_relaxed")
+
+
+def passenger_trips(trips, choices, selected, exclude_external):
+    """Use the exact prepared endpoints and clocks sent to mode-choice routing."""
+    from pyproj import Transformer
+    from sumo.functions.scenario.population.vehicle_tools import SCHEMA
+
+    trips = trips.filter(~pl.col("population_kind").is_in(["freight", "lcv"]) & ~loop_mode())
+    if exclude_external:
+        trips = trips.filter(pl.col("population_kind") != "external")
+    choices = as_polars(choices).select(
+        pl.col("person_id").cast(pl.String), pl.col("trip_index").cast(pl.Int64),
+        pl.col("mode").alias("chosen_mode"))
+    trips = trips.join(choices, on=["person_id", "trip_index"], how="left", validate="1:1", maintain_order="left")
+    if trips.filter(pl.col("mode_choice_eligible") & pl.col("chosen_mode").is_null()).height:
+        raise ValueError("SUMO demand requires mode-choice results for every eligible prepared trip")
+    trips = trips.with_columns(
+        pl.when(pl.col("mode_choice_eligible")).then(pl.col("chosen_mode")).otherwise(pl.col("mode")).alias("mode"),
+        pl.when(pl.col("mode_choice_eligible")).then(pl.col("departure_time").cast(pl.Int64).cast(pl.Float64))
+        .otherwise(pl.col("departure_time")).alias("departure_time"))
+    trips = trips.filter(~loop_mode())
+    if selected is not None:
+        trips = trips.filter(pl.col("mode").is_in(list(selected)))
+    transform = Transformer.from_crs(2056, 4326, always_xy=True)
+    for end in ("origin", "destination"):
+        lon, lat = transform.transform(trips[end + "_x"].to_numpy(), trips[end + "_y"].to_numpy(), errcheck=True)
+        trips = trips.with_columns(pl.Series(end, [f"{x:.10f},{y:.10f}" for x, y in zip(lon, lat)]))
+    return trips.select(
+        pl.concat_str(pl.lit("person_"), "person_id", pl.lit("_"), pl.col("trip_index").cast(pl.String)).alias("id"),
+        pl.col("departure_time").alias("depart"), "origin", "destination", "person_id",
+        pl.col("trip_index").cast(pl.String), pl.col("trip_id").alias("source_trip_id"), "mode",
+        pl.when(pl.col("arrival_time") >= pl.col("departure_time"))
+        .then(pl.col("arrival_time") - pl.col("departure_time")).otherwise(None).alias("reference"),
+        pl.col("mode").is_in(["car", "taxi"]).alias("loads_network"),
+    ).cast(SCHEMA)

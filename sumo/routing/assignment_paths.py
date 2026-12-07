@@ -12,7 +12,7 @@ def configure(context):
 @monitored
 def execute(context):
 
-    # Complete paths for original trips before either spatial cut or upsampling.
+    # Validate complete saved paths before either spatial cut or upsampling.
 
     return prepare_paths(context, context.stage("sumo.macro_scenario.selected")["table"])
 

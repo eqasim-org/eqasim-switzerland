@@ -1,4 +1,4 @@
-"""Complete selected SUMO road paths without changing anyone's mode choice."""
+"""Require complete saved mode-choice itineraries before cutting SUMO demand."""
 
 import logging
 import json
@@ -10,8 +10,6 @@ from mode_choice.routing.eqasim.exports import road_routes_path
 import polars as pl
 from pyproj import Transformer
 
-from sumo.functions.routing.java import SERVER_STAGE, RoutingServer
-from sumo.functions.routing.network import attach_road_endpoints
 
 logger = logging.getLogger("synpp")
 
@@ -49,7 +47,6 @@ def trip_requests(path):
             pl.col("trip_index").cast(pl.Int64),
             pl.when(
                 pl.col("mode")
-                .str.strip_suffix("_loop")
                 .is_in(["truck", "lcv", "delivery"])
             )
             .then(pl.lit("truck"))
@@ -80,11 +77,7 @@ def trip_requests(path):
 def reusable_routes(path, requests):
     if not path.is_file():
         return pl.DataFrame(schema=ROUTE_SCHEMA).lazy()
-    columns = (
-        pl.read_csv_schema(path)
-        if hasattr(pl, "read_csv_schema")
-        else pl.scan_csv(path).collect_schema()
-    )
+    columns = pl.scan_csv(path, infer_schema=False).collect_schema()
     required = {
         "person_id",
         "trip_index",
@@ -98,6 +91,8 @@ def reusable_routes(path, requests):
         "destination_y",
         "departure_time",
     }
+    endpoint_links = [end + "_link_id" for end in ("origin", "destination") if end + "_link_id" in requests.columns]
+    required.update(endpoint_links)
     if not required.issubset(columns):
         return pl.DataFrame(schema=ROUTE_SCHEMA).lazy()
     routes = pl.scan_csv(
@@ -107,6 +102,8 @@ def reusable_routes(path, requests):
             "trip_index": pl.Int64,
             "route": pl.String,
             "mode": pl.String,
+            **{name: pl.Float64 for name in ("travel_time", "travel_distance", "departure_time", "origin_x", "origin_y", "destination_x", "destination_y")},
+            **{name: pl.String for name in endpoint_links},
         },
     )
     routes = routes.select(*required).rename({"mode": "router_mode"})
@@ -124,6 +121,8 @@ def reusable_routes(path, requests):
             (pl.col(prefix + "_x") - pl.col(prefix + "_x_requested")).pow(2)
             + (pl.col(prefix + "_y") - pl.col(prefix + "_y_requested")).pow(2)
         ) <= 4
+    for column in endpoint_links:
+        valid &= pl.col(column) == pl.col(column + "_requested")
     valid &= (pl.col("departure_time") - pl.col("departure_time_requested")).abs() <= 1
     return joined.filter(valid.fill_null(False)).select(*ROUTE_SCHEMA)
 
@@ -170,21 +169,6 @@ def completed_routes(path, requests):
     return valid
 
 
-def start_completion_server(settings):
-    command = list(settings["command"])
-    for key, value in (("--export-routes", "true"), ("--marouter", "false")):
-        if key in command:
-            command[command.index(key) + 1] = value
-        else:
-            command.extend([key, value])
-    updated = {**settings, "command": command}
-    # Mode choice normally stops its server on completion; a cache-only choice
-    # may leave an asynchronously started server owned by this Python process.
-    if RoutingServer.is_server_running() and RoutingServer._settings != updated:
-        RoutingServer.stop_server()
-    RoutingServer.run_server_if_not_running(updated)
-
-
 def configure_paths(context, source):
     options.configure(context)
     context.config("enable_mode_choice", False)
@@ -195,9 +179,9 @@ def configure_paths(context, source):
             "SUMO route reuse requires java or native car routing"
         )
     context.stage(source)
+    context.stage("synthesis.prepared.trips")
     context.stage("mode_choice.routing_variables.car")
     context.stage('mode_choice.run')
-    context.stage(SERVER_STAGE)
     context.stage("matsim.scenario.network.final")
     context.stage("sumo.routing.network")
 
@@ -207,6 +191,12 @@ def prepare_paths(context, table):
 
     cache = Path(context.path()).resolve()
     requests = trip_requests(table)
+    endpoints = context.stage("synthesis.prepared.trips").select(
+        "person_id", "trip_index", "origin_link_id", "destination_link_id")
+    requests = requests.join(endpoints, on=["person_id", "trip_index"], how="left",
+                             validate="m:1", maintain_order="left")
+    if requests.filter(pl.any_horizontal(pl.col("origin_link_id", "destination_link_id").is_null())).height:
+        raise ValueError("SUMO trips must reference canonical prepared facility links")
     reused_path = cache / "reused.arrow"
     source = road_routes_path(context)
     reused = reusable_routes(source, requests)
@@ -216,45 +206,22 @@ def prepare_paths(context, table):
         raise ValueError("Duplicate reusable mode-choice paths for the same SUMO trip")
     missing = requests.join(reused_ids, on="id", how="anti")
 
-    # Route only gaps, using the same extended network and Java road router.
+    # Missing or changed routes are upstream contract errors; never rematch endpoints.
 
-    settings = context.stage(SERVER_STAGE)
-    network = settings["command"][settings["command"].index("--network-path") + 1]
-    additions = cache / "additional_routes.arrow"
-    try:
-        if missing.height:
-            logger.info(
-                "SUMO paths: reusing %d; routing %d missing/changed road trips.",
-                reused_ids.height,
-                missing.height,
-            )
-            request_file = cache / "additional_requests.csv"
-            routable = attach_road_endpoints(
-                missing, context.stage("sumo.routing.network")["links"]
-            )
-            routable.rename({"id": "identifier", "router_mode": "mode"}).write_csv(
-                request_file
-            )
-            output = cache / "additional_routes.csv"
-            start_completion_server(settings)
-            RoutingServer.route_csv(request_file, output, None, compute_cost=False)
-            extra = completed_routes(output, missing)
-        else:
-            extra = pl.DataFrame(schema=ROUTE_SCHEMA)
-        extra.write_ipc(additions, compression="uncompressed")
-    finally:
-        RoutingServer.stop_server()
+    if missing.height:
+        diagnostic = cache / "missing_itineraries.parquet"
+        missing.write_parquet(diagnostic)
+        raise ValueError(
+            f"Mode-choice road export does not cover {missing.height} SUMO trips. "
+            f"Fix the upstream routing or prepared-trip contract; details: {diagnostic}"
+        )
+    network = context.stage("sumo.routing.network")["network"]
+    target = reused_path
 
-    # Publish small manifests and Arrow paths; do not pickle itinerary tables.
-
-    target = cache / "road_routes.arrow"
-    pl.concat([pl.scan_ipc(reused_path), pl.scan_ipc(additions)]).sink_ipc(
-        target, compression="uncompressed"
-    )
     report = {
         "requested": requests.height,
         "reused": reused_ids.height,
-        "routed": missing.height,
+        "routed": 0,
     }
     (cache / "routing_report.json").write_text(json.dumps(report, indent=2) + "\n")
     logger.info("SUMO path preparation: %s", report)

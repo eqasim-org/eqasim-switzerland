@@ -1,5 +1,8 @@
 """Shared scenario mode selection; truck includes freight and light commercials."""
 
+from synthesis.prepared.trips import loop_mode
+
+
 SUPPORTED = {
     "car",
     "truck",
@@ -48,9 +51,9 @@ def selected(value):
 
 
 def includes(mode, modes):
-    if modes is None:
-        return True
-    return mode.removesuffix("_loop") in modes
+    if not isinstance(mode, str) or "loop" in mode.lower():
+        return False
+    return modes is None or mode in modes
 
 
 def vehicle_mode(vehicle_class):
@@ -81,7 +84,7 @@ def vehicle_classes(modes):
 
 def plan_segments(activities, modes):
     """Keep contiguous selected legs without connecting across omitted movements."""
-    if modes is None:
+    if modes is None and len(activities) <= 1:
         return [activities]
     segments, start = [], None
     for index, activity in enumerate(activities[:-1]):

@@ -11,6 +11,7 @@ import shapely
 
 from sumo.functions.scenario.population.tools import lonlat_transformer, scalar_text
 from sumo.functions.tables import as_polars, id_expression
+from synthesis.prepared.trips import loop_mode
 
 logger = logging.getLogger("synpp")
 CACHE_FILENAME = "vehicle_trips.arrow"
@@ -78,11 +79,12 @@ def population_trip_batches(population, crs, selected, batch_size=BATCH_SIZE):
         )
         if (same & mode.is_null().to_numpy()).any():
             raise ValueError("Missing source mode in SUMO activity chain")
-        base = mode.str.strip_suffix("_loop")
+        base = mode
+        ordinary = ~pl.DataFrame({"mode": mode}).select(loop_mode())["mode"].to_numpy()
         keep = (
-            same
+            same & ordinary
             if selected is None
-            else same & base.is_in(list(selected)).fill_null(False).to_numpy()
+            else same & ordinary & base.is_in(list(selected)).fill_null(False).to_numpy()
         )
         positions = np.flatnonzero(keep)
         if not len(positions):

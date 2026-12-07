@@ -12,7 +12,6 @@ from matsim.scenario.network.utils.link_geometry import (
     attach_link_geometries,
 )
 from scripts.monitoring import monitored
-from sumo.functions.routing.java import SERVER_STAGE
 from sumo.functions.routing.network import (
     attach_road_endpoints as attach_road_endpoints,
 )
@@ -20,7 +19,6 @@ from sumo.functions.source import source_digest
 
 
 def configure(context):
-    context.stage(SERVER_STAGE)
     context.stage("matsim.scenario.network.final")
     context.stage("sumo.macro_scenario.border")
     context.config("sumo_matsim_crs", "EPSG:2056")
@@ -31,8 +29,7 @@ def execute(context):
 
     # Read the same network used by Java, reusing MATSim's binary reader cache.
 
-    command = context.stage(SERVER_STAGE)["command"]
-    path = command[command.index("--network-path") + 1]
+    path = context.stage("matsim.scenario.network.final")["network"]
     network = read_network(path, context=context)
     links = network.links
     road = (

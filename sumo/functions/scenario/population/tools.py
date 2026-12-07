@@ -242,7 +242,7 @@ def coalesce_external_activities(activities):
         expressions.append(
             pl.col("following_mode")
             .cast(pl.String)
-            .str.strip_suffix("_loop")
+            .filter(~pl.col("following_mode").cast(pl.String).str.to_lowercase().str.contains("loop", literal=True).fill_null(False))
             .n_unique()
             .alias("_modes")
         )
@@ -255,6 +255,11 @@ def coalesce_external_activities(activities):
         raise ValueError(
             "Duplicate person_id/activity_index in external SUMO activities with conflicting activity data or transport modes"
         )
+    if "following_mode" in activities.columns:
+        activities = activities.with_columns(
+            pl.col("following_mode").cast(pl.String).str.to_lowercase()
+            .str.contains("loop", literal=True).fill_null(False).alias("_loop_mode")
+        ).sort("_loop_mode", maintain_order=True).drop("_loop_mode")
     result = activities.unique(subset=ACTIVITY_KEY, keep="first", maintain_order=True)
     logger.info(
         "Collapsed %d equivalent external activity rows across %d keys for SUMO.",

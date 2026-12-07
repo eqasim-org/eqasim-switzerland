@@ -79,7 +79,7 @@ def validate(context):
     fingerprint = hashlib.sha256()
     from sumo.functions.scenario import demand_tools, tools
 
-    for module in (demand_tools, tools):
+    for module in (demand_tools, tools, modes):
         fingerprint.update(Path(module.__file__).read_bytes())
     fingerprint.update(
         (

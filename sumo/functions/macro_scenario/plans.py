@@ -66,7 +66,7 @@ def _write_person(writer, person, activities, transformer, day_end, passenger_mo
                 raise ValueError(
                     f"Missing mode for person {person['person_id']}, activity {activity['activity_index']}"
                 )
-            base_mode = mode.removesuffix("_loop")
+            base_mode = mode
             trip_index = activity.get("trip_index")
             if scalar_text(trip_index) is None:
                 trip_index = activity["activity_index"]

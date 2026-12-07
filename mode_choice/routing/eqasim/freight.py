@@ -1,6 +1,7 @@
 """Freight and LCV requests with the identifiers used by the population writer."""
 import polars as pl
 from scripts.monitoring import monitored
+from synthesis.prepared.identifiers import commercial_person_ids
 
 REQUEST_SCHEMA = {
     "identifier": pl.String, "person_id": pl.String, "trip_index": pl.Int64,
@@ -25,8 +26,8 @@ def execute(context):
 
 def requests(source, kind):
     frame = source if isinstance(source, pl.DataFrame) else pl.from_pandas(source)
-    key = "agent_id" if kind == "freight" else "trip_id"
-    person = pl.concat_str(pl.lit(kind + "_"), pl.col(key).cast(pl.String))
+    key = "agent_id" if "agent_id" in frame.columns else "trip_id"
+    person = commercial_person_ids(key, kind)
     result = frame.select(
         person.alias("identifier"), person.alias("person_id"), pl.lit(0).alias("trip_index"),
         "origin_x", "origin_y", "destination_x", "destination_y", "departure_time",

@@ -162,7 +162,7 @@ class RoutedBorderClipper:
                 last_log = time.monotonic()
             road_mode = (
                 "truck"
-                if row["mode"].removesuffix("_loop") in {"truck", "lcv", "delivery"}
+                if row["mode"] in {"truck", "lcv", "delivery"}
                 else "car"
             )
             try:

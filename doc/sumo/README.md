@@ -34,7 +34,7 @@ sumo/
 ├── micro_scenario/     regional network, routed visits and final demand
 ├── config/             standalone configuration stages
 ├── native/             cached native build stages
-├── routing/            reuse/completion of mode-choice road paths
+├── routing/            validation/reuse of saved mode-choice road paths
 ├── runtime/            isolated SUMO installation stage
 ├── simulation/         microscopic and mesoscopic execution stages
 ├── monitoring.py       simulation quality report stage

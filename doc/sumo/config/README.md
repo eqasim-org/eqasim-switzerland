@@ -47,7 +47,8 @@ sumo_assignment_buffer: 50000  # Metres beyond sumo_region_geometry.
 
 `sumo.macro_scenario.assignment_region` buffers the configured polygon in
 EPSG:2056. `sumo.routing.assignment_paths` reuses saved mode-choice itineraries
-and completes only missing or changed routes, using the existing road router.
+and requires a valid saved itinerary for every selected original road trip.
+It validates permanent facility links and never rematches or reroutes gaps.
 `sumo.macro_scenario.assignment_area` clips original car/truck/LCV trips after
 the original Swiss endpoint selection and before upsampling. When Swiss clipping
 is enabled, the routed cut uses the intersection of Switzerland and the buffer

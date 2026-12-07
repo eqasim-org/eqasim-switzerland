@@ -7,7 +7,6 @@ from scripts.monitoring import monitored
 from sumo.functions.scenario import modes, prepared
 from sumo.functions.scenario.population.vehicle_tools import (
     CACHE_FILENAME,
-    write_trip_cache,
 )
 from sumo.functions.tables import write_table
 
@@ -16,6 +15,8 @@ def configure(context):
     modes.require_mode_choice(context)
     modes.configure(context)
     context.stage("synthesis.prepared.population")
+    context.stage("synthesis.prepared.trips")
+    context.stage("mode_choice.choices")
     context.config("exlude_external_population_in_sumo", True)
     context.config("sumo_population_crs", "EPSG:2056")
 
@@ -37,11 +38,11 @@ def execute(context):
     return {
         "persons": write_table(population["persons"], cache / "persons.arrow"),
         "activities": write_table(population["activities"], cache / "activities.arrow"),
-        "vehicle_trips": write_trip_cache(
-            population,
+        "vehicle_trips": write_table(
+            prepared.passenger_trips(
+                context.stage("synthesis.prepared.trips"), context.stage("mode_choice.choices"),
+                selected, context.config("exlude_external_population_in_sumo")),
             cache / CACHE_FILENAME,
-            context.config("sumo_population_crs"),
-            selected,
         ),
         "commercial_trips": write_table(
             prepared.vehicles(bundle, selected), cache / "commercial.arrow"
@@ -53,7 +54,9 @@ def validate(context):
     from sumo.functions import tables
     from sumo.functions.scenario.population import tools, vehicle_tools
 
+    from synthesis.prepared import identifiers, trips
+
     return [
         hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
-        for module in (prepared, tools, vehicle_tools, tables)
+        for module in (prepared, tools, vehicle_tools, tables, modes, identifiers, trips)
     ]

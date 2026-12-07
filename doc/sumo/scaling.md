@@ -102,8 +102,8 @@ The stage returns paths to `demand.arrow`, vehicle types, `replication.arrow`
 and its report. It does not write intermediate trip XML. The consuming demand
 stage performs the global departure sort and uses the existing native writer.
 At small source fractions, expansion substantially increases the routing work
-and cache volume: SUMO assignment processes full demand, while extended-network route completion
-and border clipping process only the original cross-border sample. No timing speedup is promised for that larger workload.
+and cache volume: SUMO assignment processes full demand, while saved-itinerary validation
+and border clipping process only the original sample. No timing speedup is promised for that larger workload.
 
 ## Regional simulation defaults
 

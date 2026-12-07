@@ -54,6 +54,9 @@ affected SUMO caches; running processes must be restarted to use the changes.
 ## Mode selection and validation
 
 Exports use `sumo_modes: [car, truck]` by default; `truck` also selects LCV.
+Any mode whose name contains `loop` (case-insensitive) is excluded from both
+mode-choice demand and SUMO exports, including with `sumo_modes: null`. Loop
+legs are omitted without joining the activities on either side.
 Unselected legs are omitted and mixed chains split into contiguous selected
 segments, with `source_person_id` retaining the original person key. No movement
 is invented across an omitted leg. `sumo_modes: null` exports all original modes;
@@ -97,7 +100,8 @@ uv run -m synpp config_dib_10.yml \
 
 The stage reads the compact commercial IPC file produced by the prepared
 adapter. `use_freight` and `use_lcv` control inclusion upstream; `sumo_modes`
-selects exports. IDs are `freight_<agent_id>` and `lcv_<agent_id>`, where prepared
+selects exports. Trip IDs and person IDs are `freight_<agent_id>` and `lcv_<agent_id>`,
+matching the canonical prepared trips used by mode choice and MATSim. Prepared
 LCV IDs have already been normalized. Source identifiers remain parameters.
 Vehicle classes are `truck` and `delivery`; no freight passengers are invented.
 Airport access trips use the population adapter instead of being exported twice.
@@ -189,11 +193,12 @@ clip_trips_to_border_in_sumo: true
 `prepare_sumo` defaults to `false` in the mode-choice package. Setting it to
 `true` makes the existing Java routing pass export itineraries. MATSim preparation
 automatically reuses available compatible itineraries.
-Without pre-exported paths, SUMO preparation completes the missing routes; it
-cannot recover paths from aggregate costs alone. Ordinary non-SUMO runs retain
-their current defaults. External-population exclusion remains independent of
-cross-border inclusion: disabling it adds the external source without changing
-anyone's mode choice.
+SUMO requires a valid saved itinerary for every selected original road trip.
+Demand comes from `synthesis.prepared.trips` and the final mode choices, using
+exactly the facility coordinates, permanent link IDs and departure clocks used
+by mode-choice routing. Fixed cross-border, airport, freight and LCV demand is
+included in that routing pass; loop-labelled modes remain excluded.
+External-population exclusion is applied independently when selecting SUMO demand.
 
 The preparation stages are:
 
@@ -201,7 +206,7 @@ The preparation stages are:
 | --- | --- |
 | `sumo.macro_scenario.trips` | Sorted selected demand in `demand.arrow`, plus vehicle-type definitions; no XML trip export yet |
 | `sumo.routing.network` | Directed MATSim road shapes, modes, lengths and speeds in `road_links.arrow` |
-| `sumo.routing.paths` | Reused/completed itineraries in `road_routes.arrow`, plus `routing_report.json` |
+| `sumo.routing.paths` | Validated saved itineraries in `reused.arrow`, plus `routing_report.json` |
 | `sumo.macro_scenario.border` | Swiss polygon in LV95 WKB |
 | `sumo.macro_scenario.selected` | Original domestic and crossing partitions; outside-to-outside trips removed |
 | `sumo.macro_scenario.clipped` | Clipped originals, fixed border anchors and `border_clipping.json` |
@@ -214,14 +219,13 @@ sample: domestic trips pass through, outside-to-outside trips are dropped
 `sumo.macro_scenario.clipped` clips these originals before `sumo.macro_scenario.scaled`
 expands the retained demand. Boundary anchors stay fixed during expansion.
 
-Mode-choice paths are matched by person ID, trip index, car/truck mode and
-endpoints/departure (2 m and 1 s tolerances). Missing or changed requests are
-routed together by the same Java router on its extended network, including
-selected cross-border/external trips and commercial demand. This completion
-pass performs road routing only, with macroscopic reassignment disabled; it does
-not run mode choice again or modify source modes. Its router process is stopped
-before SUMO preparation continues. The shared network reader cache is used and
-corresponding directed detailed curves are retained.
+Mode-choice paths are matched by person ID, trip index and car/truck mode,
+with checks on permanent endpoint link IDs, coordinates and departure time.
+`sumo.routing.assignment_paths` verifies complete coverage before cutting.
+There is no secondary Java routing or endpoint rematching in SUMO preparation.
+A missing, invalid or inconsistent itinerary stops preparation and writes
+`missing_itineraries.parquet` in that stage's cache for diagnosis at the source.
+The itinerary index and cuts use the same final physical MATSim network.
 
 For inbound/outbound originals, the national cutter uses actual link paths and
 the precomputed border-link intersection fractions. Domestic visits are retained;

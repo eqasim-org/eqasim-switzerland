@@ -3,6 +3,7 @@ from numbers import Real
 import pandas as pd
 import polars as pl
 from .schema import PRIMARY_HOME_PURPOSE
+from .identifiers import commercial_person_ids
 ROAD_MODES = ("car", "car_passenger", "truck")
 TRIP_SCHEMA = {
     "trip_id": pl.String, "person_id": pl.String, "trip_index": pl.Int64,
@@ -64,10 +65,15 @@ def get_all_trips(population):
     )
 
 
+def loop_mode(column="mode"):
+    """Identify source loop labels without interpreting them as ordinary trips."""
+    return pl.col(column).cast(pl.String).str.to_lowercase().str.contains("loop", literal=True).fill_null(False)
+
+
 def fixed_mode(column="mode"):
     """Identify modes whose original legs must survive mode choice unchanged."""
     mode = pl.col(column).cast(pl.String).str.to_lowercase()
-    return (mode.str.contains("loop", literal=True) | mode.eq("remote_walk")).fill_null(False)
+    return (loop_mode(column) | mode.eq("remote_walk")).fill_null(False)
 
 
 def fixed_tour_leg():
@@ -83,8 +89,8 @@ def activity_trips(population):
     attributes = source[columns].copy()
     attributes["destination_id"] = attributes.destination_id.map(facility_identifier)
     frame = pl.from_pandas(attributes).with_columns(
-        pl.Series("x", [point.x if precise else int(point.x) for point, precise in zip(source.geometry, source.get("crossborder_corrected", pd.Series(False, index=source.index)))]),
-        pl.Series("y", [point.y if precise else int(point.y) for point, precise in zip(source.geometry, source.get("crossborder_corrected", pd.Series(False, index=source.index)))]),
+        pl.Series("x", [point.x if precise else int(point.x) for point, precise in zip(source.geometry, source.get("crossborder_corrected", pd.Series(False, index=source.index)))], dtype=pl.Float64),
+        pl.Series("y", [point.y if precise else int(point.y) for point, precise in zip(source.geometry, source.get("crossborder_corrected", pd.Series(False, index=source.index)))], dtype=pl.Float64),
         pl.col("person_id").cast(pl.String))
     people = pl.from_pandas(population.persons[["person_id", "person_type", "household_id", "home_x", "home_y"]]).with_columns(
         pl.col("person_id").cast(pl.String))
@@ -118,7 +124,7 @@ def activity_trips(population):
 def single_leg_trips(source, kind, fleet):
     frame = pl.from_pandas(source)
     person = (pl.col("agent_id").cast(pl.String) if kind == "airport" else
-              pl.concat_str(pl.lit(kind + "_"), pl.col("agent_id").cast(pl.String)))
+              commercial_person_ids("agent_id", kind))
     frame = frame.with_columns(person.alias("person_id"))
     if kind in ("freight", "lcv"):
         vehicles = pl.from_pandas(fleet[["owner_id", "mode", "vehicle_id"]]).with_columns(
@@ -146,9 +152,17 @@ def crossing_trips(source, residents):
         raise ValueError("A fixed Swiss crossing has no resident in the prepared scenario")
     for column in ("home_x", "home_y", "household_id"):
         source[column] = source.person_id.map(people[column])
-    frame = pl.from_pandas(source.drop(columns="border_crossing_point")).with_columns(
-        pl.Series("border_x", [point.x if precise else int(point.x) for point, precise in zip(source.border_crossing_point, source.get("crossborder_corrected", pd.Series(False, index=source.index)))]),
-        pl.Series("border_y", [point.y if precise else int(point.y) for point, precise in zip(source.border_crossing_point, source.get("crossborder_corrected", pd.Series(False, index=source.index)))]))
+    # Correction metadata may contain additional Shapely geometries. Convert only
+    # the scalar fields consumed below; coordinates are extracted separately.
+    columns = ["agent_id", "departure_time", "arrival_time", "preceding_purpose",
+               "following_purpose", "mode", "border_facility", "vehicle_id",
+               "home_x", "home_y", "household_id"]
+    attributes = source[columns].copy()
+    for column in ("agent_id", "border_facility", "vehicle_id"):
+        attributes[column] = attributes[column].map(facility_identifier)
+    frame = pl.from_pandas(attributes).with_columns(
+        pl.Series("border_x", [point.x if precise else int(point.x) for point, precise in zip(source.border_crossing_point, source.get("crossborder_corrected", pd.Series(False, index=source.index)))], dtype=pl.Float64),
+        pl.Series("border_y", [point.y if precise else int(point.y) for point, precise in zip(source.border_crossing_point, source.get("crossborder_corrected", pd.Series(False, index=source.index)))], dtype=pl.Float64))
     leaving = pl.col("following_purpose") == "border"
     home = pl.concat_str(pl.lit("home"), pl.col("household_id").cast(pl.Int64).cast(pl.String))
     return frame.select(
@@ -167,8 +181,8 @@ def crossing_trips(source, residents):
 
 def validate(context):
     from .tables import implementation_token
-    from . import facility_matching
-    return implementation_token(__file__, facility_matching.__file__)
+    from . import identifiers, facility_matching
+    return implementation_token(__file__, identifiers.__file__, facility_matching.__file__)
 
 
 def facility_identifier(value):

@@ -24,6 +24,7 @@ from .schema import (
 
 # Preserve the existing helper import for external callers.
 from synthesis.prepared.population import snap_to_shared_facilities
+from synthesis.prepared.identifiers import commercial_person_id
 
 logger = logging.getLogger("synpp")
 
@@ -457,7 +458,7 @@ class FreightWriter:
 
     def __init__(self, freight_agent, is_lcv=False):
         self.freight_agent = freight_agent
-        self.prefix = "lcv_" if is_lcv else "freight_"
+        self.kind = "lcv" if is_lcv else "freight"
         self.vehicles = []
 
     def add_vehicles(self, vehicles):
@@ -465,7 +466,7 @@ class FreightWriter:
 
     def write(self, writer, truck=True):
         trip = self.freight_agent
-        writer.start_person(self.prefix + str(trip.agent_id))
+        writer.start_person(commercial_person_id(trip.agent_id, self.kind))
         writer.start_attributes()
         writer.add_attribute("isFreight", "java.lang.Boolean", writer.true_false(True))
         writer.add_attribute("type", "java.lang.String", trip.mode)
@@ -496,3 +497,10 @@ class FreightWriter:
         writer.end_activity()
         writer.end_plan()
         writer.end_person()
+
+
+def validate(context):
+    from synthesis.prepared import identifiers
+    import hashlib
+    from pathlib import Path
+    return hashlib.sha256(Path(identifiers.__file__).read_bytes()).hexdigest()

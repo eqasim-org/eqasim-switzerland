@@ -11,6 +11,7 @@ from lxml import etree
 from sumo.functions.scenario.population.vehicle_tools import SCHEMA, trip_records
 from sumo.functions.scenario.tools import trip_element, write_serialized_trips
 from sumo.functions.tables import as_polars, write_table
+from sumo.functions.scenario import modes
 
 logger = logging.getLogger("synpp")
 DEMAND_SCHEMA = {**SCHEMA, "xml": pl.Binary}
@@ -48,7 +49,7 @@ class TripSpool:
         self.pending.clear()
 
     def add_population(self, frame, all_as_car=False):
-        frame = as_polars(frame)
+        frame = as_polars(frame).filter(~modes.loop_mode())
         if self.clipper is not None:
             frame = self.clipper(frame)
         if all_as_car:
@@ -65,6 +66,8 @@ class TripSpool:
         self.loading_count += int(frame["loads_network"].sum() or 0)
 
     def append(self, record):
+        if not modes.includes(record["parameters"].get("mode", "car"), None):
+            return
         record = {
             **record,
             "parameters": {

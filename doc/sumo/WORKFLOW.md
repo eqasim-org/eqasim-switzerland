@@ -32,7 +32,7 @@ flowchart TB
     AINDEX --> AREA
     BUFFER["macro_scenario.assignment_region\nRegion + 50 km by default"] --> AREA
     AREA --> CLIP["macro_scenario.clipped\nSwiss cut, or reuse buffered cut"]
-    PATHS["routing.paths\nReuse or complete road paths"] --> CLIP
+    PATHS["routing.paths\nValidate saved road paths"] --> CLIP
     SELECT --> PATHS
     JAVA[/"Mode-choice road router and saved paths"/] --> PATHS
     SWISS[/"Swiss boundary"/] --> SELECT
@@ -105,7 +105,7 @@ sumo/
   simulation/     run_microscopic, run_mesoscopic and execution helpers
   scenario/       shared tables, writers, metrics and demand helpers
   cutter/         shared spatial and route-cutting functions
-  routing/        reuse/completion of mode-choice road paths for Swiss clipping
+  routing/        validation/reuse of saved mode-choice road paths for Swiss clipping
   native/         C++ XML writer, route clocks/cutting/filter, CCH marouter build
   config/         shared simulation/assignment configuration writers
   runtime/        private SUMO installation and executable launcher

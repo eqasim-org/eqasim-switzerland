@@ -25,7 +25,7 @@ trips do not create additional cars. `sumo_modes: null` retains the previous
 all-mode export/query behavior; it does not create a transit fleet.
 
 Demand preparation defaults to `exlude_external_population_in_sumo: true` and
-`clip_trips_to_border_in_sumo: true`. The latter reuses/completes mode-choice road paths before
+`clip_trips_to_border_in_sumo: true`. The latter validates/reuses saved mode-choice road paths before
 loading and cuts their actual crossings, with estimated border-entry times. See [Swiss-border demand clipping](../population/README.md#road-route-reuse-and-swiss-border-demand-clipping).
 The routed regional cutter below still follows assigned roads and loaded times.
 

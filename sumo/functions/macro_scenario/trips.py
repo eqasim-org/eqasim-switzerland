@@ -77,12 +77,14 @@ def _read_vehicle_trips(filename, types, records, selected=None):
             )
             if not modes.includes(modes.vehicle_mode(vehicle_class), selected):
                 continue
-            attributes["id"] = identifier(attributes["id"])
-            attributes["depart"] = str(seconds(attributes["depart"]))
             parameters = {
                 param.get("key"): param.get("value")
                 for param in element.findall("param")
             }
+            if not modes.includes(parameters.get("mode", modes.vehicle_mode(vehicle_class)), selected):
+                continue
+            attributes["id"] = identifier(attributes["id"])
+            attributes["depart"] = str(seconds(attributes["depart"]))
             parameters.setdefault("source_trip_id", attributes["id"])
             parameters.setdefault("mode", modes.vehicle_mode(vehicle_class))
             records.append(
