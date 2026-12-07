@@ -75,7 +75,7 @@ def execute(context):
     network_path = context.stage("matsim.scenario.network.final")["source_network"]
     assignments = build_crossing_link_assignments(
         points, network_path, border, liechtenstein,
-        geometry_path=context.stage("matsim.scenario.network.final")["core_geometry"], context=context)
+        geometry_path=context.stage("matsim.scenario.network.final")["geometry"], context=context)
     checked = assignments[assignments["facility_id"].isin(reviewed["border_crossing_point_id"] + "_exit")]
     if (checked["facility_id"].nunique() != reviewed["border_crossing_point_id"].nunique()
             or not (checked["from_inside_ch"] & ~checked["to_inside_ch"]).all()):

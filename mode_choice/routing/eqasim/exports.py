@@ -5,6 +5,7 @@ from pathlib import Path
 import polars as pl
 
 from mode_choice.defaults import ACTIVE_ROUTING_DEFAULTS
+from mode_choice.routing import options
 
 EXPORT_SCHEMA = {
     "person_id": pl.String, "trip_index": pl.Int64, "mode": pl.String,
@@ -16,6 +17,7 @@ EXPORT_SCHEMA = {
 
 
 def configure(context):
+    options.configure_pt(context)
     context.stage('mode_choice.run')
     context.stage("mode_choice.choices")
     context.stage("synthesis.prepared.trips")
@@ -46,6 +48,10 @@ def population_routes(context):
         .otherwise(pl.col("mode")).alias("chosen_mode"))
     sources = []
     for mode in ("car", "pt", "walk", "bike"):
+        if mode == "car" and context.config("mode_choice_car_routing_backend") == "pandana":
+            continue
+        if mode == "pt" and options.pt_backend(context) != "java":
+            continue
         if mode in ("walk", "bike") and context.config(f"mode_choice_{mode}_routing_backend") != "java":
             continue
         stage = f"mode_choice.routing_variables.{mode}"

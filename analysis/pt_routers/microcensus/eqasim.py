@@ -38,7 +38,7 @@ def execute(context, rust):
     settings = server_settings(context, scenario, directory, rust)
     view = ExecuteView(context, {'mode_choice.data.prepare': trips, 'mode_choice.routing.eqasim.server': settings,
                                 'mode_choice.routing.eqasim.requests': str(source)},
-                       {'route_population_once': False, 'use_marouter_in_mode_choice': False,
+                       {'use_marouter_in_mode_choice': False,
                         'mode_choice_pt_routing_backend': 'java', 'mode_choice_pt_price_backend': 'python'})
     repeats = context.config('pt_microcensus_repeats')
     if isinstance(repeats, bool) or not isinstance(repeats, int) or repeats < 1:

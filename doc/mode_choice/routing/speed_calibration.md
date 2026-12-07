@@ -14,8 +14,7 @@ Initial driving and parking costs remain fixed.
 ## Preparation and execution
 
 All mode-choice routing reads `matsim.scenario.network.final["network"]` directly,
-including when `route_population_once: true`. That option prepares endpoints and
-reuses itineraries; it does not select another network. Speed calibration changes
+using the permanent facility links. Speed calibration changes
 its private native arrays and never edits the final-network stage's cached files.
 
 The monitored `preprocessing` stage snaps each observation to the native graph

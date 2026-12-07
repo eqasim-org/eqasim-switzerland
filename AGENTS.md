@@ -121,12 +121,18 @@ def execute(context):
   IDs directly, without reconstructing old merged-link fragments.
 - The mapper feeds optional `matsim.scenario.network.corrected`, followed by
   `matsim.scenario.network.pt` and then `matsim.scenario.network.final`. Final-network
-  consumers use the latter's network, matching geometry and schedule. Its physical
-  core/source paths are only for algorithms explicitly preserving pre-terminal semantics.
+  consumers use the latter's network, matching geometry and schedule. Its source
+  path is only for survey algorithms explicitly preserving pre-adjustment
+  lengths. The final stage adds no boundary nodes or links.
 - Shared cross-border demand corrections belong in `synthesis.prepared.crossborder`.
   Population, trips, facilities, households and vehicles must consume the same
-  corrected bundle. MATSim preparation only restores stored assignments after
-  Java placement; it must not choose crossings or rebalance demand again. See
+  corrected bundle. Prepared facilities own permanent link IDs, including
+  directional border source/sink
+  facilities one metre to the right of their real directed road links. Preserve
+  these assignments in routing and XML (`facility.linkId`, `activity.link`). Java
+  preparation fills missing assignments and must retain existing valid IDs.
+  MATSim preparation copies these inputs; it must not rematch crossings, restore
+  assignments or rebalance demand again. See
   [cross-border preparation](doc/synthesis/prepared/crossborder.md).
 - Preserve turn restrictions, `old_osm_id` provenance, toll boundaries and summed
   tolls when merging links. Maintain car and truck connectivity; disconnected

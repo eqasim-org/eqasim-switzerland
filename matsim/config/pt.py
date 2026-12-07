@@ -89,8 +89,6 @@ def execute(context):
 
     shared_config.adapt_for_routing(context, config_path)
     config_tools.disable_population_inputs(config_path)
-    if not context.stage("matsim.scenario.network.final")["terminals"].empty:
-        config_tools.change_params(config_path, {"routing.networkRouteConsistencyCheck": "disable"}, create=True)
 
     return "%s/%sconfig.xml" % (context.path(), context.config("output_prefix"))
 

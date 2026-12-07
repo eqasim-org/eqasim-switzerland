@@ -320,12 +320,11 @@ assignment multipliers, with a warning that the target exceeds available trips.
 Calibration reuses these weighted routes; it does not reassign roads for each ASC
 iteration. This is a target-based congestion approximation before final choices.
 
-Set `route_population_once: true` (default false) to reuse native/Java itineraries:
+Available native/Java itineraries are reused automatically during MATSim preparation:
 
 ```yaml
 enable_mode_choice: true
 use_marouter_in_mode_choice: true
-route_population_once: true
 mode_choice_car_routing_backend: native
 ```
 
@@ -352,7 +351,7 @@ receive the normal unavailable-route times; missing truck exports fall back to
 population routing.
 
 Pandana requires both `use_marouter_in_mode_choice: false` and
-`route_population_once: false`. Invalid combinations fail during graph setup.
+the Java population router for final itineraries. Invalid combinations fail during graph setup.
 
 Car passengers always reuse the car route. `costs.parking` uses complete person
 chains, the existing charging window and destination-specific rates/search times.
@@ -402,7 +401,7 @@ and distance, separate in-vehicle time/distance, access/egress walking, transfer
 walking/waiting, initial waiting, transfers and optional fare/itinerary data.
 `routing.eqasim.pt` reads the numerical components directly, using minutes and km.
 Initial waiting remains separate from transfer waiting, as required by DMC.
-`route_population_once` controls itinerary reuse, not component availability.
+Itinerary reuse does not affect component availability.
 There is no supplemental `RunBatchPublicTransportRouter` call in Java mode-choice
 routing. Java or Python pricing remains selectable independently. Missing or
 invalid components invalidate the alternative using the normal high-time sentinel.
@@ -599,7 +598,6 @@ are declared and checked by `routing.options.configure(context)`:
 ```yaml
 mode_choice_car_routing_backend: native
 use_marouter_in_mode_choice: true
-route_population_once: false
 mode_choice_person_batch_size: 15000
 mode_choice_sampling_method: gumbel  # Default; probability is also available.
 mode_choice_sampling_backend: jax  # default; numpy disables JIT sampling
@@ -662,8 +660,7 @@ bottleneck is separate from routing or mode-choice computation.
 ## Preparing road paths for SUMO
 
 Set `prepare_sumo: true` with the Java car backend to save road itineraries during
-normal mode-choice routing. This does not require `route_population_once` and
-does not alter mode choices. SUMO's `sumo.scenario.selected` supplies only
+normal mode-choice routing without altering mode choices. SUMO's `sumo.scenario.selected` supplies only
 original trips with exactly one endpoint in Switzerland to `sumo.routing.paths`, which reuses matching paths and
 routes missing/changed trips, including selected external/cross-border and
 commercial trips. These additional routing-only trips never enter the choice

@@ -187,8 +187,8 @@ clip_trips_to_border_in_sumo: true
 ```
 
 `prepare_sumo` defaults to `false` in the mode-choice package. Setting it to
-`true` makes the existing Java routing pass export itineraries, independently of
-`route_population_once` (which still controls MATSim facility/route reuse).
+`true` makes the existing Java routing pass export itineraries. MATSim preparation
+automatically reuses available compatible itineraries.
 Without pre-exported paths, SUMO preparation completes the missing routes; it
 cannot recover paths from aggregate costs alone. Ordinary non-SUMO runs retain
 their current defaults. External-population exclusion remains independent of

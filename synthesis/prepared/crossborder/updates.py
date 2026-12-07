@@ -5,7 +5,7 @@ import gzip
 import pandas as pd
 from shapely.geometry import Point
 from lxml import etree
-from matsim.simulation.border_endpoints import _seconds
+from synthesis.prepared.crossborder.endpoints import _seconds
 
 
 def corrected_tables(source, population_path, facilities_path, assignments, copies):
@@ -72,7 +72,8 @@ def corrected_tables(source, population_path, facilities_path, assignments, copi
 
     facilities = source["facilities"].facilities.copy()
     facilities["facility_id"] = facilities.facility_id.astype(str)
-    facilities["link_id"] = facilities.facility_id.map(assignments)
+    facilities["link_id"] = facilities.facility_id.map(assignments).combine_first(
+        facilities.get("link_id", pd.Series(None, index=facilities.index, dtype=object)))
     corrected = []
     with gzip.open(facilities_path, "rb") as stream:
         for _, item in etree.iterparse(stream, events=("end",), tag="facility"):

@@ -2,6 +2,7 @@
 from pathlib import Path
 import numpy as np
 import polars as pl
+import shapely
 from mode_choice.routing.native.demand import prepare_demand
 from mode_choice.calibration.speed_calibration.settings import Settings
 from scripts.monitoring import monitored
@@ -38,13 +39,31 @@ def execute(context):
 
     target = target.with_columns(pl.col('identifier').alias('person_id'), pl.lit(0).alias('trip_index'),
         pl.lit('car').alias('mode'), pl.lit(0.).alias('weight'), pl.lit(1.).alias('pcu'))
-    requests = prepare_demand(target, links, pl.read_parquet(Path(graph['directory']) / 'nodes.parquet'), root / 'demand')
+    nodes = pl.read_parquet(Path(graph['directory']) / 'nodes.parquet')
+    target = observation_links(target, links, nodes)
+    requests = prepare_demand(target, links, nodes, root / 'demand')
     requests.select('identifier', 'travel_time', 'traveled_distance').write_parquet(root / 'targets.parquet')
     np.save(root / 'groups.npy', groups, allow_pickle=False)
 
     # Return immutable static artifacts for the calibration's persistent probe engine.
 
     return {'demand': str(root / 'demand'), 'targets': str(root / 'targets.parquet'), 'groups': str(root / 'groups.npy')}
+
+
+def observation_links(observations, links, nodes):
+    """Geocode historical measurements, which have no synthetic activity facility."""
+    allowed = links.filter((pl.col('allowed') & 1) != 0).sort('arc')
+    if allowed.is_empty():
+        raise ValueError('Historical probes require a car network')
+    xy = nodes.sort('node').select('x', 'y').to_numpy()
+    geometry = shapely.linestrings(np.stack([xy[allowed['tail'].to_numpy()], xy[allowed['head'].to_numpy()]], axis=1))
+    tree = shapely.STRtree(geometry)
+    for end in ('origin', 'destination'):
+        matches = tree.query_nearest(shapely.points(observations.select(end + '_x', end + '_y').to_numpy()), all_matches=True)
+        best = np.full(observations.height, allowed.height, dtype=np.int64)
+        np.minimum.at(best, matches[0], matches[1])
+        observations = observations.with_columns(allowed['link_id'][best].alias(end + '_link_id'))
+    return observations
 
 
 def validate(context):

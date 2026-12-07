@@ -25,9 +25,9 @@ def configure_mode(context, mode):
     if car_backend(context) == "java" or mode == "pt":
         context.stage("mode_choice.routing.eqasim.server")
         context.stage("mode_choice.routing.eqasim.requests")
-    if context.config("route_population_once"):
-        context.stage("mode_choice.data.facilities")
-        context.stage("mode_choice.routing.eqasim.config")
+    context.stage("mode_choice.data.facilities")
+    context.stage("mode_choice.routing.eqasim.config")
+    context.stage("synthesis.prepared.trips")
     if mode == "car" and car_backend(context) == 'java':
         context.stage("mode_choice.routing.eqasim.road_requests")
 
@@ -64,7 +64,7 @@ def route_mode(context, mode, *, compute_cost=None):
         # Fixed road traffic needs itineraries even without calibration or assignment.
         mixed = mode == "car"
         source = context.stage("mode_choice.routing.eqasim.road_requests" if mixed else "mode_choice.routing.eqasim.requests")
-        if context.config("route_population_once") and mode != "pt":
+        if mode != "pt":
             source = endpoints.compatible_requests(context, source, Path(context.path()) / "routable_requests.csv", None if mixed else mode)
         RoutingServer.route_csv(source, output, None if mixed else mode, compute_cost=compute_cost)
         # Non-drivers carry passenger-only results. Ownership availability still

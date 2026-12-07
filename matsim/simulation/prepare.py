@@ -1,12 +1,9 @@
 import shutil
 import os.path
-import hashlib
 from pathlib import Path
 
 import matsim.runtime.eqasim as eqasim
 from matsim.config import config as shared_config
-from matsim.simulation.cross_border_links import _patch_facilities_xml
-from synthesis.prepared.crossborder.serialization import restore_population
 
 import matsim.config.tools as config_tools
 from mode_choice.routing import options as routing_options
@@ -55,11 +52,8 @@ def configure(context):
     context.config("enable_mode_choice", False)
     if context.config("enable_mode_choice"):
         routing_options.configure(context)
-        if context.config("route_population_once"):
-            routing_exports.configure(context)
-            context.stage("mode_choice.data.facilities")
+        routing_exports.configure(context)
     context.config("include_cross_border", default=False)
-    context.stage("synthesis.prepared.facilities")
     context.stage("synthesis.prepared.crossborder")
 
     # network calibration
@@ -154,46 +148,14 @@ def execute(context):
     population_input_path = context.stage("matsim.scenario.population")
     population_prepared_path = "prepared_population.xml.gz"
     
-    network_input_path = context.stage("matsim.scenario.network.final")["core_network"]
+    network_input_path = context.stage("matsim.scenario.network.final")["network"]
     network_output_path = "%snetwork.xml.gz" % context.config("output_prefix")
 
-    # Call the basic preparation script
+    # The shared demand already contains final facilities, links and coordinates.
 
-    eqasim.run(context, "org.eqasim.core.scenario.preparation.RunPreparation", [
-        "--input-facilities-path", facilities_input_path,
-        "--output-facilities-path", facilities_output_path,
-        "--input-population-path", population_input_path,
-        "--output-population-path", population_prepared_path,
-        "--input-network-path", network_input_path,
-        "--output-network-path", network_output_path,
-        "--threads", context.config("threads")
-    ])
-    
-    assert os.path.exists("%s/%sfacilities.xml.gz" % (context.path(), context.config("output_prefix")))
-    assert os.path.exists("%s/prepared_population.xml.gz" % context.path())
-    assert os.path.exists("%s/%snetwork.xml.gz" % (context.path(), context.config("output_prefix")))
-
-    # Use the final network and restore shared facility assignments after Java snapping.
-
-    final_network = context.stage("matsim.scenario.network.final")
-    shutil.copyfile(final_network["network"], Path(context.path()) / network_output_path)
-    facilities = context.stage("synthesis.prepared.facilities").facilities
-    if "link_id" in facilities:
-        assigned = facilities.loc[facilities.link_id.notna()]
-        links = dict(zip(assigned.facility_id.astype(str), assigned.link_id.astype(str)))
-        _patch_facilities_xml(Path(context.path()) / facilities_output_path, links)
-        freight_endpoints = None
-        if context.config("enable_mode_choice") and context.config("route_population_once"):
-            import polars as pl
-            columns = ["person_id", *[end + suffix for end in ("origin", "destination")
-                for suffix in ("_facility_id", "_link_id", "_x", "_y")]]
-            freight = pl.read_parquet(context.stage("mode_choice.data.facilities")["freight"], columns=columns)
-            freight_endpoints = {row["person_id"]: row for row in freight.iter_rows(named=True)}
-        restore_population(Path(context.path()) / population_prepared_path, links,
-                           context.stage("synthesis.prepared.crossborder")["population"],
-                           facilities_path=Path(context.path()) / facilities_output_path,
-                           freight_endpoints=freight_endpoints)
-    boundary_endpoint_count = len(final_network["terminals"])
+    shutil.copyfile(facilities_input_path, Path(context.path()) / facilities_output_path)
+    shutil.copyfile(population_input_path, Path(context.path()) / population_prepared_path)
+    shutil.copyfile(network_input_path, Path(context.path()) / network_output_path)
 
     # Export the shared correction audit alongside the usual prepared files.
 
@@ -239,14 +201,6 @@ def execute(context):
     assert os.path.exists("%s/%stransit_schedule.xml.gz" % (context.path(), context.config("output_prefix")))
 
 
-    # The real road network was checked before adding the boundary terminals.
-    # MATSim's default check would remove these intentional one-way sources and
-    # sinks, then abort. Keep this setting in the exported simulation config too.
-    if boundary_endpoint_count:
-        config_tools.change_params(local_config_path,
-                                   {"routing.networkRouteConsistencyCheck": "disable"}, create=True)
-
-
     # Route the population
 
     population_output_path = "%s/%spopulation.xml.gz" % (context.path(), context.config("output_prefix"))
@@ -259,7 +213,7 @@ def execute(context):
         "--eqasim-configurator", "org.eqasim.switzerland.ch_cmdp.SwitzerlandConfigurator"
     ]
     routes = None
-    if context.config("enable_mode_choice") and context.config("route_population_once"):
+    if context.config("enable_mode_choice"):
         routes = routing_exports.population_routes(context)
     shared_routes = context.stage("synthesis.prepared.crossborder").get("routes")
     if shared_routes:
@@ -286,9 +240,3 @@ def execute(context):
     os.remove("%s/prepared_population.xml.gz" % context.path())
 
     return config_path
-
-
-def validate(context):
-    # Serializer-only link restoration must invalidate preparation when its helper changes.
-    import inspect
-    return hashlib.sha256(Path(inspect.getfile(restore_population)).read_bytes()).hexdigest()

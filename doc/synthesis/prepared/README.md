@@ -33,7 +33,7 @@ for the final-network contract, correction order and equivalence checks.
 and returns a Polars view of every exported leg. It pairs prepared activities
 and uses the same normalized optional demand tables as the population writer.
 The view includes stable `trip_id`, MATSim `person_id`, `trip_index`, endpoint
-coordinates/facility IDs, departure/arrival times, mode and vehicle identity.
+coordinates, facility/link IDs, departure/arrival times, mode and vehicle identity.
 Freight/LCV keep their existing prefixed request identifiers.
 
 Each trip has `population_kind`, `tour_index`, `mode_choice_eligible`, and
@@ -69,9 +69,11 @@ Shared population-field lists and the home-destination sentinel live in
 `matsim/scenario/schema.py`; existing `population.HOME_DESTINATION_ID` imports
 remain supported, and upstream stages import the generic sentinel directly.
 
-- **Facilities:** `facilities`, with `facility_id`, integer `x`/`y`, and
+- **Facilities:** `facilities`, with `facility_id`, `x`/`y`, permanent `link_id` and
   `activity_options` (tuple of purposes). Includes business sites, resident homes,
-  optional cross-border homes/through endpoints and imported external facilities.
+  optional cross-border homes/through endpoints, directional boundary source/sink
+  facilities and imported external facilities. Boundary coordinates retain their
+  one-metre right-side offset from the directed physical road.
   Identical ID definitions are deduplicated; conflicting coordinates or activity
   definitions fail during preparation. IDs are compared in their serialized
   string representation.

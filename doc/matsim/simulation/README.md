@@ -45,16 +45,18 @@ applies to the run stage's preparation dependency.
 
 | File | Role |
 | --- | --- |
-| `prepare.py` | Copy corrected shared demand and the final network, restore stored link/terminal fields after Java placement, add pricing/config settings, and route/validate the population. |
+| `prepare.py` | Copy corrected shared demand and the final network, add pricing/config settings, and route/validate the population. |
 | `run.py` | Select pipeline or existing-scenario inputs and launch QSim, DSim or VDF through the configured eqasim runtime. |
-| `cross_border_links.py` | Match Swiss-resident and foreign-resident border activities/facilities to directionally suitable car links; patch local population and facility copies. |
+| `cross_border_links.py` | Match Swiss-resident and foreign-resident border activities/facilities to directionally suitable car links. |
 | `border_road_matching.py` | Follow a survey point's road corridor to the border and obtain an appropriate directional crossing/capacity, using detailed road geometry. |
 | `border_route_choice.py` | Repair crossing choices within grouped survey interview places using route feasibility and journey times while preserving survey weights and Swiss destinations. |
 | `BorderRouteQueries.java` | Batch car-route queries for those repairs using the configured JAR's router and turn restrictions; does not write the scenario network. |
-| `border_endpoints.py` | Add directional foreign entry/exit terminals and patch foreign visitors/transit plans; validate car/truck routing connectivity. |
 | `gotthard_transit.py` | Optionally adjust whole foreign transit journeys to a Gotthard daily passage target while respecting gateway controls; keep population, household and vehicle copies aligned. |
 
-Only `prepare.py` and `run.py` are Synpp stages. The other files are reused by `synthesis.prepared.crossborder` and the final
-network stage, rather than applying demand corrections inside simulation preparation.
+Only `prepare.py` and `run.py` are Synpp stages. The other files are reused by `synthesis.prepared.crossborder` during shared demand preparation, rather than applying demand corrections inside simulation preparation.
 They are not additional simulation launchers. Their algorithms and stage
 contracts must keep upstream caches read-only.
+
+Directional source/sink facilities are implemented in
+`synthesis.prepared.crossborder.endpoints`. MATSim preparation consumes their
+permanent link assignments directly.

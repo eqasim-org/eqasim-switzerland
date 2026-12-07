@@ -1,4 +1,5 @@
-"""Deterministic numerical equivalents of eqasim's facility placement rules."""
+"""Assign authoritative facility links and commercial endpoints once."""
+from dataclasses import replace
 import numpy as np
 import polars as pl
 from scipy.spatial import cKDTree
@@ -24,6 +25,9 @@ class NearestPoints:
         output = np.empty(len(coordinates), dtype=np.int64)
         for start in range(0, len(coordinates), 65536):
             points = coordinates[start:start + 65536]
+            if len(self.rows) == 1:
+                output[start:start + len(points)] = self.rows[0]
+                continue
             distances, indices = self.tree.query(points, k=2, workers=self.threads)
             nearest = self.rows[indices[:, 0]]
             tied = np.flatnonzero(distances[:, 0] == distances[:, 1])
@@ -36,7 +40,7 @@ class NearestPoints:
         return output
 
 
-def road_links(network, terminals=None):
+def road_links(network):
     """Use link midpoints, as MATSim Link.getCoord(), rather than line distance."""
     links = pl.from_pandas(network.links[['link_id', 'from_node', 'to_node', 'modes']])
     links = links.with_columns(pl.col('link_id').cast(pl.String),
@@ -54,11 +58,9 @@ def road_links(network, terminals=None):
         links = links.join(values, on='link_id', how='left', validate='1:1', maintain_order='left')
     else:
         links = links.with_columns(pl.lit(None, dtype=pl.String).alias('highway'))
-    terminal_ids = [] if terminals is None or len(terminals) == 0 else list(terminals['link_id'])
     return links.select('link_id', 'allowed_modes', 'highway',
         ((pl.col('from_x') + pl.col('to_x')) / 2).alias('x'),
-        ((pl.col('from_y') + pl.col('to_y')) / 2).alias('y'),
-        pl.col('link_id').is_in(terminal_ids).alias('terminal')).sort('link_id')
+        ((pl.col('from_y') + pl.col('to_y')) / 2).alias('y')).sort('link_id')
 
 
 def assign_facilities(facilities, links, threads=1):
@@ -74,9 +76,12 @@ def assign_facilities(facilities, links, threads=1):
         raise ValueError('Facilities require unique IDs and finite coordinates')
     valid = links.filter(pl.col('allowed_modes').list.contains('car'))['link_id']
     retained = frame['link_id'].is_in(valid.implode()).fill_null(False).to_numpy()
+    invalid = frame.filter(pl.col('link_id').is_not_null() & ~pl.col('link_id').is_in(valid.implode()))
+    if invalid.height:
+        raise ValueError(f"Facilities reference absent or forbidden car links: {invalid.head(10).to_dicts()}")
     if retained.all():
         return frame
-    candidates = links.filter(pl.col('allowed_modes').list.contains('car') & ~pl.col('terminal')
+    candidates = links.filter(pl.col('allowed_modes').list.contains('car')
         & ~pl.col('highway').fill_null('').str.contains('motorway|trunk|_link'))
     car = links.filter(pl.col('allowed_modes').list.contains('car'))
     if car['highway'].null_count() == car.height:
@@ -90,22 +95,65 @@ def assign_facilities(facilities, links, threads=1):
 
 
 def assign_freight(trips, facilities, links, threads=1):
-    """Place commercial activities at facilities indexed by their road midpoint.
-
-    Unlike Java's unrestricted freight lookup, use truck-compatible facilities.
-    Stored endpoints are restored after Java preparation when itineraries are reused.
-    """
-    eligible = links.filter(pl.col('allowed_modes').list.contains('truck') & ~pl.col('terminal'))
-    candidates = facilities.select('facility_id', pl.col('x').alias('facility_x'),
+    """Fill missing commercial endpoints using truck-compatible ordinary facilities."""
+    eligible = links.filter(pl.col('allowed_modes').list.contains('truck'))
+    candidates = facilities.filter(~pl.col('facility_id').str.starts_with('borderEndpoint:')).select('facility_id', pl.col('x').alias('facility_x'),
         pl.col('y').alias('facility_y'), 'link_id').join(
         eligible.select('link_id', 'x', 'y'), on='link_id', how='inner', validate='m:1').sort('facility_id')
     result = trips
     if not trips.is_empty():
         index = NearestPoints(candidates.select('x', 'y').to_numpy(), threads)
     for end in ('origin', 'destination'):
-        selected = (candidates[index.query(trips.select(end + '_x', end + '_y').to_numpy())]
-                    if not trips.is_empty() else candidates.head(0))
+        key = end + '_facility_id'
+        identifiers = trips[key].to_numpy().copy() if key in trips.columns else np.full(trips.height, None, dtype=object)
+        missing = np.array([value is None for value in identifiers])
+        if missing.any():
+            identifiers[missing] = candidates['facility_id'].to_numpy()[
+                index.query(trips.filter(pl.Series(missing)).select(end + '_x', end + '_y').to_numpy())]
+        selected = pl.DataFrame({'facility_id': identifiers}, schema={'facility_id': pl.String}).join(
+            candidates, on='facility_id', how='left', validate='m:1', maintain_order='left')
+        if selected['link_id'].null_count():
+            raise ValueError('Commercial activity references an absent or truck-incompatible facility')
         result = result.with_columns(selected['facility_id'].alias(end + '_facility_id'),
             selected['facility_x'].alias(end + '_x'), selected['facility_y'].alias(end + '_y'),
             selected['link_id'].alias(end + '_link_id'))
     return result
+
+
+def assign_population(population, facilities, links, threads=1):
+    """Expose the same facility/link assignments to every demand exporter."""
+    from numbers import Real
+
+    sites = facilities.set_index('facility_id')
+    activities = population.activities.reset_index(drop=True)
+    ids = activities.destination_id.map(lambda value: str(int(value)) if isinstance(value, Real) else str(value))
+    home = ids.eq('-1')
+    households = population.persons.set_index('person_id').household_id
+    ids.loc[home] = activities.loc[home, 'person_id'].map(households).map(lambda value: f'home{int(value)}')
+    activities['link_id'] = ids.map(sites.link_id)
+    if activities.link_id.isna().any():
+        raise ValueError('Prepared activities reference missing or unassigned facilities')
+
+    updates = {'activities': activities}
+    for kind in ('freight', 'lcv'):
+        trips = getattr(population, kind + '_trips')
+        if trips is None:
+            continue
+        matched = assign_freight(pl.from_pandas(trips), pl.from_pandas(facilities[['facility_id', 'x', 'y', 'link_id']]),
+                                links, threads)
+        updates[kind + '_trips'] = matched.to_pandas()
+    return replace(population, **updates)
+
+
+def trip_endpoints(trips, facilities):
+    """Join canonical facility coordinates and links without doing any matching."""
+    for end in ('origin', 'destination'):
+        columns = [end + suffix for suffix in ('_x', '_y', '_link_id')]
+        lookup = facilities.select(pl.col('facility_id').alias(end + '_facility_id'),
+            pl.col('x').alias(end + '_x'), pl.col('y').alias(end + '_y'),
+            pl.col('link_id').alias(end + '_link_id'))
+        trips = trips.drop([column for column in columns if column in trips.columns]).join(
+            lookup, on=end + '_facility_id', how='left', validate='m:1', maintain_order='left')
+    if trips.filter(pl.any_horizontal(pl.col('origin_link_id', 'destination_link_id').is_null())).height:
+        raise ValueError('Trips require valid prepared facility endpoints')
+    return trips

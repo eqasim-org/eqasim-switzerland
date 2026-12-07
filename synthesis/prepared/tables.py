@@ -10,7 +10,7 @@ import pandas as pd
 
 @dataclass(frozen=True)
 class Facilities:
-    """Facility IDs, coordinates/options and optional shared directional link_id."""
+    """Facility IDs, coordinates/options and permanent final-network link_id."""
 
     facilities: pd.DataFrame
 

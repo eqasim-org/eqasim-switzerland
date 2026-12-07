@@ -2,6 +2,7 @@
 from pathlib import Path
 import polars as pl
 from mode_choice.routing import options
+from mode_choice.routing.eqasim import endpoints
 from scripts.monitoring import monitored
 
 
@@ -11,19 +12,16 @@ def configure(context):
     context.stage("mode_choice.routing.eqasim.background")
     if context.config("use_marouter_in_mode_choice"):
         context.stage("mode_choice.routing.eqasim.weights")
-    if context.config("route_population_once"):
-        context.stage("mode_choice.data.facilities")
+    context.stage("mode_choice.data.facilities")
 
 
 @monitored
 def execute(context):
 
-    # Match fixed passenger facilities and commercial endpoints when reusing routes.
+    # Reuse shared passenger and commercial facility endpoints.
 
     fixed = context.stage("mode_choice.routing.eqasim.background")
-    if context.config("route_population_once"):
-        from mode_choice.routing.eqasim.endpoints import attach_background
-        fixed = attach_background(context, fixed)
+    fixed = endpoints.attach_background(context, fixed)
     cars = pl.scan_csv(context.stage("mode_choice.routing.eqasim.requests"),
                        schema_overrides={"identifier": pl.String, "person_id": pl.String})
 
@@ -40,3 +38,8 @@ def execute(context):
     path = Path(context.path()) / "road_requests.csv"
     pl.concat([cars, fixed.lazy()], how="diagonal_relaxed").sink_csv(path)
     return str(path)
+
+
+def validate(context):
+    from synthesis.prepared.tables import implementation_token
+    return implementation_token(__file__, endpoints.__file__)

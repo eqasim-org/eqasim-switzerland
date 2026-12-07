@@ -20,8 +20,7 @@ Full link itineraries for candidate cars, fixed road cars, freight and LCVs are
 always written to `car_routes.csv`, including when
 `mode_choice_calibrate_alphas: false`. Network calibration retains final paths in
 its checkpoint; `routing.eqasim.exports.road_routes_path(context)` selects those
-when available. Saving paths is independent of `route_population_once`, which
-controls their reuse by the downstream MATSim population router. Pandana remains
+when available. The downstream MATSim population router reuses available paths. Pandana remains
 a travel-time/distance backend and does not produce full link itineraries.
 
 ## Stages and runtime

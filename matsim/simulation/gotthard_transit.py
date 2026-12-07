@@ -62,7 +62,7 @@ def inventory(population, metadata, links, chiasso_links):
         if (row["label"] == "From-To" and row["status"] == "patched"
                 and row["entry_interview_point_id"].removesuffix("_entry")
                 == row["exit_interview_point_id"].removesuffix("_exit")):
-            entry, exit_ = terminals(row)
+            entry, exit_ = gateway_links(row)
             sites.union(entry, exit_)
     if chiasso_links:
         sites.union(*sorted(chiasso_links))
@@ -115,10 +115,10 @@ def inventory(population, metadata, links, chiasso_links):
                 count += sum(link in links for link in sequence)
             total += count
         if row and row["status"] == "patched":
-            ends = terminals(row)
+            ends = gateway_links(row)
             if (activities[0].get("link"), activities[-1].get("link")) != (
-                    row["entry_terminal"], row["exit_terminal"]) or not all(car_trips):
-                raise ValueError(f"Assigned terminals disagree with routed driver {pid}")
+                    row["source_link"], row["sink_link"]) or not all(car_trips):
+                raise ValueError(f"Assigned boundary links disagree with routed driver {pid}")
         else:
             ends = [a.get("link") for i, a in enumerate(activities)
                     if a.get("type") == "border" and any(car_trips[max(0, i - 1):i + 1])]
@@ -137,8 +137,8 @@ def inventory(population, metadata, links, chiasso_links):
     return gateways, journeys, total, largest_id, chiasso
 
 
-def terminals(row):
-    return tuple(row[field].split(":", 2)[2] for field in ("entry_terminal", "exit_terminal"))
+def gateway_links(row):
+    return tuple(row[field] for field in ("entry_link", "exit_link"))
 
 
 def balance(before, journeys, total, goal, chiasso, chiasso_goal):

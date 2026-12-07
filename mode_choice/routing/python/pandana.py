@@ -1,7 +1,6 @@
 """Directed car routing using free-flow or departure-hour linkstats times."""
 import numpy as np
 import polars as pl
-from scipy.spatial import cKDTree
 from mode_choice.routing.options import input_path
 from mode_choice.routing.python.congestion import departure_hours, read_linkstats, hourly_links
 
@@ -41,6 +40,8 @@ class CarRouter:
                        on="to_node", how="left", validate="m:1"))
         if links["source"].null_count() or links["target"].null_count():
             raise ValueError("Car link references a missing MATSim node")
+        self.endpoints = {row['link_id']: row for row in links.select(
+            'link_id', 'source', 'target', 'length', 'travel_time').iter_rows(named=True)}
         # Paths contain nodes, not link IDs. Pick the fastest parallel link
         # deterministically before graph construction; break ties by length/ID.
         links = (links.sort("travel_time", "length", "link_id")
@@ -50,7 +51,6 @@ class CarRouter:
         self.edge_keys = (links["source"].cast(pl.Int64) * self.node_count + links["target"]).to_numpy()
         self.lengths = links["length"].to_numpy()
         self.times = links["travel_time"].to_numpy()
-        self.tree = cKDTree(coordinates)
         self.graph = pandana.Network(
             nodes["x"].to_pandas(), nodes["y"].to_pandas(),
             links["source"].to_pandas(), links["target"].to_pandas(),
@@ -62,12 +62,14 @@ class CarRouter:
             raise ValueError("mode_choice_routing_batch_size must be a positive integer")
         outputs = []
         for batch in trips.iter_slices(batch_size):
-            origins = batch.select("origin_x", "origin_y").to_numpy()
-            destinations = batch.select("destination_x", "destination_y").to_numpy()
-            if not np.isfinite(origins).all() or not np.isfinite(destinations).all():
-                raise ValueError("Non-finite car trip coordinates")
-            sources = self.tree.query(origins)[1]
-            targets = self.tree.query(destinations)[1]
+            try:
+                origins = [self.endpoints[value] for value in batch['origin_link_id']]
+                destinations = [self.endpoints[value] for value in batch['destination_link_id']]
+            except (KeyError, pl.exceptions.ColumnNotFoundError) as error:
+                raise ValueError('Pandana routing requires valid prepared facility links') from error
+            sources = np.array([row['target'] for row in origins])
+            targets = np.array([row['source'] for row in destinations])
+            same = batch['origin_link_id'].eq(batch['destination_link_id']).to_numpy()
             # Repeated snapped OD pairs share a single routing query per batch.
             pairs, inverse = np.unique(np.column_stack([sources, targets]), axis=0, return_inverse=True)
             paths = self.graph.shortest_paths(pairs[:, 0], pairs[:, 1], imp_name="travel_time")
@@ -85,9 +87,12 @@ class CarRouter:
                 times = np.bincount(owners, weights=self.times[indices], minlength=len(pairs))
                 distances = np.bincount(owners, weights=self.lengths[indices], minlength=len(pairs))
             times[~valid], distances[~valid] = np.nan, np.nan
+            duration = times[inverse] + np.array([row['travel_time'] for row in destinations])
+            length = distances[inverse] + np.array([row['length'] for row in destinations])
+            duration[same], length[same] = 0., 0.
             outputs.append(batch.select("identifier").with_columns(
-                pl.Series("car_travel_time_min", times[inverse] / 60).fill_nan(None),
-                pl.Series("car_distance_km", distances[inverse] / 1000).fill_nan(None),
+                pl.Series("car_travel_time_min", duration / 60).fill_nan(None),
+                pl.Series("car_distance_km", length / 1000).fill_nan(None),
             ))
         if not outputs:
             return trips.select("identifier").with_columns(
@@ -120,7 +125,7 @@ def route_hourly(nodes, links, trips, batch_size, stats, hours=None):
     if hours is None:
         hours = departure_hours(trips)
     outputs = []
-    requests = trips.select("identifier", "origin_x", "origin_y", "destination_x", "destination_y").with_columns(hours)
+    requests = trips.select("identifier", "origin_link_id", "destination_link_id").with_columns(hours)
     for (hour,), group in requests.partition_by("departure_hour", as_dict=True).items():
         router = CarRouter(nodes, hourly_links(links, stats, hour))
         outputs.append(router.route(group, batch_size))

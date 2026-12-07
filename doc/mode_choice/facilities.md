@@ -1,38 +1,32 @@
 # Shared facility endpoints
 
-Mode choice uses `synthesis.prepared.facilities` and
-`matsim.scenario.network.final`. It does not run Java preparation, write a dummy
-population or read MATSim facilities XML to obtain endpoint links.
+`synthesis.prepared.facilities` exposes permanent facility IDs, coordinates,
+activity options and `link_id` from the corrected prepared-demand bundle. Missing
+ordinary assignments use the nearest eligible car-link midpoint; motorways,
+trunks and ramps are excluded. Existing assignments are retained and validated.
+Directional border facilities use legal exterior approaches/continuations of
+reviewed inbound/outbound crossings and lie one
+metre to their right, following the detailed directed geometry.
 
-`synthesis.prepared.facilities` preserves valid existing car-link assignments,
-including directional border terminals. Missing or obsolete assignments are
-matched to the final network using the cached runtime's `FacilityPlacement`
-rule: nearest **link midpoint**, restricted to car links and excluding motorway,
-trunk and ramp OSM classes. New matches exclude synthetic border terminals;
-explicit terminal assignments remain valid. Facility coordinates do not move.
+Freight/LCV endpoints are matched in the shared preparation bundle to ordinary
+truck-compatible facilities. They retain the resulting facility IDs and links in
+all demand views, regardless of mode-choice activation. Source/sink facilities
+cannot be selected as ordinary freight endpoints.
 
-A SciPy cKDTree performs batched parallel queries using configured `threads`.
-Coincident candidates are collapsed; equal distances resolve by lexical link ID.
-The Java quadtree does not specify an equivalent tie order, so sharing the stored
-assignments avoids inconsistencies at these ties. Inputs and network caches stay
-read-only. Helper changes participate in Synpp validation.
+The monitored `mode_choice.data.facilities` stage writes `facilities.parquet` and
+`links.parquet`. It does no matching. Passenger and commercial requests join the
+same shared facility table. Java, native and Pandana road routing use explicit
+link endpoints; forbidden alternatives never resnap to a different direction.
+Historical travel-time calibration observations have no synthetic facility, so
+only those observations are geocoded before becoming explicit link requests.
 
-When `route_population_once` is enabled, the monitored `mode_choice.data.facilities`
-stage writes `facilities.parquet`, `freight.parquet` and `links.parquet` in its cache.
-Passenger requests use their authoritative prepared facility IDs. Freight/LCV
-endpoints follow Java's two-step placement: find a nearby facility using its
-assigned link midpoint, then use that facility's coordinates and assigned link.
-Commercial candidates additionally require truck access and exclude synthetic
-terminals. This prevents selecting a nearby facility attached to a truck ban.
-Facility IDs, coordinates and link IDs are persisted for both trip endpoints.
+MATSim XML contains `linkId` on each facility and `link` on its activities, with
+identical coordinates. Java preparation keeps assigned links and freight facility
+identities, fills only missing assignments, and rejects conflicting references.
+Python preparation copies the assigned inputs directly and performs no restoration.
+Available Java/native itineraries are reused during final population routing;
+backends without MATSim itineraries leave that routing to Java.
 
-During MATSim preparation, generic Java placement may select different endpoints.
-The existing restoration pass reapplies all shared facility-link assignments and,
-when route reuse is enabled, the saved commercial facility IDs, coordinates and
-link IDs. It only restores stored values; it performs no further matching,
-crossing selection or demand corrections. This preserves itinerary endpoints
-without a second facility preparation run inside mode choice.
-
-When reuse is disabled, routing continues to snap trip coordinates directly to
-permitted road links. The shared facility table still has complete link IDs for
-other scenario consumers. Routing always uses the final network.
+Facility matching uses a SciPy cKDTree with configured threads and deterministic
+lexical-ID ties. Inputs and network caches remain read-only, and helper changes
+participate in cache validation. See [cross-border preparation](../synthesis/prepared/crossborder.md).

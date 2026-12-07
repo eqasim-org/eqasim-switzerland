@@ -1,25 +1,30 @@
 """Run established cross-border algorithms once and expose their table results."""
 from pathlib import Path
+from dataclasses import replace
 import csv
 import gzip
 import json
 import shutil
 
 import pandas as pd
+import shapely
 from lxml import etree
 
 from data.cross_border.count_assignment_inputs import assigned_reference
 from matsim.config import tools, config as shared_config
 from matsim.runtime import eqasim
-from matsim.simulation import cross_border_links, border_endpoints, border_route_choice, gotthard_transit
-from . import bridge, updates, route_export
+from matsim.simulation import cross_border_links, border_route_choice, gotthard_transit
+from matsim.readers import read_network
+from matsim.scenario.network.utils.link_geometry import attach_link_geometries
+from synthesis.prepared.facility_matching import assign_facilities, assign_population, road_links
+from . import bridge, updates, route_export, endpoints
 
 
 def process(context, source):
     directory = Path(context.path())
     final = context.stage("matsim.scenario.network.final")
-    core = final["core_network"]
-    geometry = final["core_geometry"]
+    core = final["network"]
+    geometry = final["geometry"]
     destinations = context.stage("data.cross_border.destinations") if context.config("include_cross_border") else None
     assignments = cross_border_links.build_directional_border_link_table(
         destinations, assigned_reference(context), core,
@@ -29,26 +34,20 @@ def process(context, source):
         import geopandas as gpd
         assignments["link_geometry"] = gpd.GeoSeries(assignments.link_geometry, crs=2056)
         assignments.to_parquet(directory / "directional_assignments.parquet", index=False)
+    # Assign all facilities before writing plans; retain these links throughout.
+    network = read_network(core, context=context)
+    roads = road_links(network)
+    facilities = source["facilities"].facilities.copy()
+    previous = facilities.get("link_id", pd.Series(None, index=facilities.index, dtype=object))
+    facilities["link_id"] = facilities.facility_id.astype(str).map(links).combine_first(previous)
+    facilities["link_id"] = assign_facilities(facilities, roads, context.config("threads"))["link_id"].to_numpy()
+    source = dict(source, facilities=replace(source["facilities"], facilities=facilities))
     population_path, facilities_path = bridge.write_inputs(context, source, directory)
     with gzip.open(population_path, "rb") as stream:
         has_people = any(True for _ in etree.iterparse(stream, events=("end",), tag="person"))
     if not has_people:
-        facilities = source["facilities"].facilities.copy()
-        facilities["link_id"] = facilities.facility_id.astype(str).map(links)
-        from dataclasses import replace
-        return dict(source, facilities=replace(source["facilities"], facilities=facilities), assignments=assignments, routes=None)
-
-    # Assign interior activity links exactly as the previous MATSim preparation did.
-    eqasim.run(context, "org.eqasim.core.scenario.preparation.RunPreparation", [
-        "--input-facilities-path", str(facilities_path), "--output-facilities-path", "facilities.xml.gz",
-        "--input-population-path", str(population_path), "--output-population-path", "population.xml.gz",
-        "--input-network-path", core, "--output-network-path", "core_network.xml.gz",
-        "--threads", context.config("threads")])
-    (directory / "core_network.xml.gz").unlink()
-    population_path = directory / "population.xml.gz"
-    facilities_path = directory / "facilities.xml.gz"
-    cross_border_links._patch_facilities_xml(facilities_path, links)
-    cross_border_links._patch_population_xml(population_path, links)
+        population = assign_population(source["population"], facilities, roads, context.config("threads"))
+        return dict(source, population=population, assignments=assignments, routes=None)
 
     # Preserve grouped-crossing repairs and their turn-aware Java route queries.
     if context.config("cross_border_route_repair"):
@@ -56,23 +55,22 @@ def process(context, source):
             context, core, population_path, facilities_path,
             geometry, links, destinations=destinations if context.config("cross_border_boundary_endpoints") else None)
 
-    # Apply the same endpoint/time patches, selecting prebuilt final-network terminals.
+    # Replace foreign approaches by facilities on the reviewed directed roads.
     if context.config("include_cross_border") and context.config("cross_border_boundary_endpoints"):
-        selected = border_endpoints.select_visitors(destinations,
+        selected = endpoints.select_visitors(destinations,
             context.stage("data.cross_border.population"),
             context.stage("data.cross_border.generate_cross_border_traffic")[0],
             context.stage("data.cross_border.through_crossings"))
-        terminals = {}
-        for row in final["terminals"].to_dict("records"):
-            direction = "in" if row["link_id"].startswith("borderEndpoint:in:") else "out"
-            terminals[direction, row["reference_link"]] = row
-        errors = {(row.direction, row.link_id): row.reason for row in final["terminal_errors"].itertuples(index=False)}
-        report, used = border_endpoints._patch_population(population_path, selected, terminals, errors, links)
+        attach_link_geometries(network, geometry)
+        border = context.stage("data.spatial.swiss_border").to_crs(2056).geometry.union_all()
+        shapely.prepare(border)
+        boundary_facilities = endpoints.create_endpoints(network, links, selected, border)
+        report, used = endpoints._patch_population(population_path, selected, boundary_facilities, links)
         report.to_csv(directory / "border_endpoints_persons.csv", index=False)
         pd.DataFrame([{**row, "activity_types": ";".join(sorted(row["activity_types"]))}
-                      for row in used]).to_csv(directory / "border_endpoints_links.csv", index=False)
+                      for row in used]).to_csv(directory / "border_endpoints_facilities.csv", index=False)
         if used:
-            border_endpoints._append_facilities(facilities_path, used)
+            endpoints._append_facilities(facilities_path, used)
 
     # Route only the relevant car plans for optional whole-journey Gotthard balancing.
     copies = {}
@@ -80,6 +78,8 @@ def process(context, source):
         route(context, source, directory, final, population_path, facilities_path)
         copies = balance(context, source["population"], directory, links, final["network"])
     result = updates.corrected_tables(source, population_path, facilities_path, links, copies)
+    result["population"] = assign_population(result["population"], result["facilities"].facilities,
+                                             roads, context.config("threads"))
     result["assignments"] = assignments
     result["routes"] = route_export.export_routes(directory, copies) if context.config("cross_border_gotthard_transit_target") is not None else None
     return result
@@ -99,7 +99,7 @@ def route(context, source, directory, final, population, facilities):
         "plans.inputPlansFile": str(population), "facilities.inputFacilitiesFile": str(facilities),
         "network.inputNetworkFile": final["network"], "households.inputFile": households,
         "vehicles.vehiclesFile": vehicles, "transit.transitScheduleFile": final["schedule"],
-        "transit.vehiclesFile": final["vehicles"], "routing.networkRouteConsistencyCheck": "disable",
+        "transit.vehiclesFile": final["vehicles"],
         "eqasim:alphaCalibration.activate": False, "eqasim:calibration.activate": False,
         "eqasim:calibration.runCalibration": False,
         "eqasim:networkParameters.costCalibration.version": context.config("network_calibration.disutilities_code_version"),

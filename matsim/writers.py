@@ -59,13 +59,13 @@ class XmlWriter:
         seconds = (time % 60)
         return sign + "%02d:%02d:%02d" % (hours, minutes, seconds)
 
-    def location(self, x, y, facility_id = None):
+    def location(self, x, y, facility_id=None, link_id=None):
         try:
             missing_facility = bool(pd.isna(facility_id))
         except (TypeError, ValueError):
             missing_facility = False
 
-        return (x, y, None if missing_facility else facility_id)
+        return (x, y, None if missing_facility else facility_id, link_id)
     
     @staticmethod
     def get_java_type(python_type: type):
@@ -101,8 +101,23 @@ class PopulationWriter(XmlWriter):
     ATTRIBUTES_SCOPE = 4
     ACTIVITY_SCOPE = 5
 
-    def __init__(self, writer):
+    def __init__(self, writer, facilities=None):
         XmlWriter.__init__(self, writer)
+        self.facilities = None if facilities is None else {
+            str(row.facility_id): (float(row.x), float(row.y), str(row.link_id))
+            for row in facilities.itertuples(index=False)
+        }
+
+    def location(self, x, y, facility_id=None, link_id=None):
+        if self.facilities is not None:
+            identifier = str(facility_id)
+            if identifier not in self.facilities:
+                raise ValueError(f'Activity references missing prepared facility {identifier}')
+            x, y, assigned = self.facilities[identifier]
+            if link_id is not None and str(link_id) != assigned:
+                raise ValueError(f'Activity and facility links disagree for {identifier}')
+            link_id = assigned
+        return super().location(x, y, facility_id, link_id)
 
     def start_population(self):
         self._require_scope(None)
@@ -158,8 +173,10 @@ class PopulationWriter(XmlWriter):
         self._write_indent()
         self._write('<activity ')
         self._write('type="%s" ' % type)
-        self._write('x="%f" y="%f" ' % (location[0], location[1]))
+        self._write('x="%s" y="%s" ' % (float(location[0]), float(location[1])))
         if location[2] is not None: self._write('facility="%s" ' % str(location[2]))
+        if len(location) > 3 and location[3] is not None:
+            self._write('link="%s" ' % escape(str(location[3]), {'"': '&quot;'}))
         if start_time is not None: self._write('start_time="%s" ' % self.time(start_time))
         if end_time is not None: self._write('end_time="%s" ' % self.time(end_time))
 
@@ -271,10 +288,11 @@ class FacilitiesWriter(XmlWriter):
         self._write_line('</facilities>')
         self._pop_scope()
 
-    def start_facility(self, facility_id, x, y):
+    def start_facility(self, facility_id, x, y, link_id=None):
         self._require_scope(self.FACILITIES_SCOPE)
-        self._write_line('<facility id="%s" x="%f" y="%f">' % (
-            str(facility_id), x, y
+        link = '' if link_id is None else ' linkId="%s"' % escape(str(link_id), {'"': '&quot;'})
+        self._write_line('<facility id="%s" x="%s" y="%s"%s>' % (
+            escape(str(facility_id), {'"': '&quot;'}), float(x), float(y), link
         ))
         self._push_scope(self.FACILITY_SCOPE)
 

@@ -17,7 +17,7 @@ from lxml import etree as ET
 
 from data.cross_border.count_assignment_inputs import assigned_reference
 from matsim.runtime import eqasim
-from matsim.simulation.border_endpoints import select_visitors
+from synthesis.prepared.crossborder.endpoints import select_visitors
 
 logger = logging.getLogger("synpp")
 FOREIGN_SNAP_DISTANCE = 1000.0

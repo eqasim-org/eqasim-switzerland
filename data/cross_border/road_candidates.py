@@ -33,7 +33,7 @@ def execute(context):
     )
     assignments = build_directional_border_link_table(
         facilities, None, network["source_network"], context.stage("data.spatial.swiss_border"),
-        geometry_path=network["core_geometry"], context=context)
+        geometry_path=network["geometry"], context=context)
 
     # Collapse aliases only within each interview group, never across survey totals.
 

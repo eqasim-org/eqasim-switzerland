@@ -94,8 +94,8 @@ The optional Synpp stage
 `mode_choice.calibration.network_calibration.preprocessing` depends on completed
 tour batches, Java or native CCH car routes, `analysis.counts.target`, and the routing network.
 This target stage uses the pre-simulation network and does not require simulation
-results. Network calibration enables route export independently of
-`route_population_once` and `prepare_sumo`; Pandana car routing is rejected.
+results. Network calibration retains road itineraries independently of SUMO
+export; Pandana car routing is rejected.
 Freight/LCV are included in the mixed road request even without MARouter.
 
 The package separates the following responsibilities:

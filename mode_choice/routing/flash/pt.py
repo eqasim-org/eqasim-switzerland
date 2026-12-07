@@ -20,8 +20,8 @@ def configure(context):
     context.config('flash_tb_max_access_distance_m', 1500.)
     context.config('flash_tb_walk_speed_m_per_s', 1.3)
     context.config('flash_tb_walk_detour_factor', 1.3)
-    if context.config('route_population_once') or context.config('prepare_sumo'):
-        raise ValueError('FLASH-TB cannot yet export MATSim/SUMO itineraries; disable route_population_once and prepare_sumo')
+    if context.config('prepare_sumo'):
+        raise ValueError('FLASH-TB cannot yet export MATSim/SUMO itineraries; disable prepare_sumo')
 
 
 @monitored

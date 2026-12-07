@@ -46,8 +46,9 @@ def execute(context):
     # Otherwise, pandana routing
 
     from mode_choice.routing.python.pandana import route
+    from mode_choice.routing.eqasim.endpoints import attach
 
-    trips = context.stage("mode_choice.data.prepare").rename({"trip_id": "identifier"})
+    trips = attach(context, context.stage("mode_choice.data.prepare")).rename({"trip_id": "identifier"})
     if trips.is_empty():
         raise ValueError("No trips eligible for mode choice")
 

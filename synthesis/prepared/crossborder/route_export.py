@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from lxml import etree
-from matsim.simulation.border_endpoints import _seconds
+from synthesis.prepared.crossborder.endpoints import _seconds
 
 FIELDS = ("person_id", "trip_index", "mode", "origin_x", "origin_y", "destination_x", "destination_y",
           "departure_time", "travel_time", "travel_distance", "route")

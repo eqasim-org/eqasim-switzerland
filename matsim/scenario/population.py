@@ -30,6 +30,7 @@ logger = logging.getLogger("synpp")
 
 def configure(context):
     context.stage("synthesis.prepared.population")
+    context.stage("synthesis.prepared.facilities")
     context.config("population_compresslevel", default=1)
     context.config("population_use_pigz", default=True)
     context.config("population_pigz_threads", default=8)
@@ -55,7 +56,8 @@ def execute(context):
 
     with open_file(output, "wb", **options) as stream:
         with io.BufferedWriter(stream, buffer_size=2 * 1024**3) as buffered:
-            writer = matsim.writers.PopulationWriter(buffered)
+            writer = matsim.writers.PopulationWriter(
+                buffered, context.stage("synthesis.prepared.facilities").facilities)
             writer.start_population()
             _write_persons(context, writer, data)
             if data.background_crossings is not None:
@@ -81,6 +83,11 @@ def execute(context):
             ["pigz", "-f", "-p", str(threads), "-" + str(level), xml_path], check=True
         )
     return gzip_path
+
+
+def validate(context):
+    from synthesis.prepared.tables import implementation_token
+    return implementation_token(__file__, matsim.writers.__file__)
 
 
 def _write_persons(context, writer, data):
@@ -472,8 +479,8 @@ class FreightWriter:
         )
         writer.end_attributes()
         writer.start_plan(selected=True)
-        origin = writer.location(trip.origin_x, trip.origin_y, None)
-        destination = writer.location(trip.destination_x, trip.destination_y, None)
+        origin = writer.location(trip.origin_x, trip.origin_y, trip.origin_facility_id, trip.origin_link_id)
+        destination = writer.location(trip.destination_x, trip.destination_y, trip.destination_facility_id, trip.destination_link_id)
         writer.start_activity("freight_loading", origin, 0, trip.departure_time)
         writer.start_attributes()
         writer.end_attributes()

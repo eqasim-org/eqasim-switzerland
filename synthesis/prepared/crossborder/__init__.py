@@ -53,20 +53,21 @@ def execute(context):
     source = {name: context.stage(f"synthesis.prepared.crossborder.source_{name}")
               for name in ("population", "facilities", "households", "vehicles")}
 
-    # Apply the established matching, Java route checks, terminals and balancing.
+    # Assign facility links, correct crossings and balance complete journeys.
 
     from .processing import process
     return dict(process(context, source), diagnostics=context.path())
 
 
 def validate(context):
-    from matsim.simulation import cross_border_links, border_endpoints, border_route_choice, border_road_matching, gotthard_transit
+    from matsim.simulation import cross_border_links, border_route_choice, border_road_matching, gotthard_transit
+    from synthesis.prepared import facility_matching
     from matsim.scenario import population as population_writer, households as household_writer, vehicles as vehicle_writer
     import matsim.writers as xml_writers
     from matsim.config import config as shared_config, tools
-    from . import processing, bridge, updates, route_export
+    from . import processing, bridge, updates, route_export, endpoints
     digest = hashlib.sha256()
-    for module in (processing, bridge, updates, route_export, cross_border_links, border_endpoints,
+    for module in (processing, bridge, updates, route_export, cross_border_links, endpoints, facility_matching,
                    border_route_choice, border_road_matching, gotthard_transit, population_writer,
                    household_writer, vehicle_writer, xml_writers, shared_config, tools):
         digest.update(Path(module.__file__).read_bytes())

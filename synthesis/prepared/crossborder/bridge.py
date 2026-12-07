@@ -37,9 +37,9 @@ def write_inputs(context, source, directory):
                      vehicles=population.vehicles.loc[population.vehicles.owner_id.isin(selected)],
                      freight_trips=None, lcv_trips=None, airport_trips=None,
                      background_crossings=background)
-    path = directory / "input_population.xml.gz"
+    path = directory / "population.xml.gz"
     with gzip.open(path, "wb", compresslevel=1) as stream:
-        writer = matsim.writers.PopulationWriter(stream)
+        writer = matsim.writers.PopulationWriter(stream, source["facilities"].facilities)
         writer.start_population()
         _write_persons(context, writer, subset)
         if background is not None:
@@ -60,12 +60,12 @@ def write_inputs(context, source, directory):
     missing = ids - set(facilities.facility_id.astype(str))
     if missing:
         raise ValueError(f"Missing shared facilities for crossing plans: {sorted(missing)[:10]}")
-    facility_path = directory / "input_facilities.xml.gz"
+    facility_path = directory / "facilities.xml.gz"
     with gzip.open(facility_path, "wb", compresslevel=1) as stream:
         writer = matsim.writers.FacilitiesWriter(stream)
         writer.start_facilities()
         for row in facilities.itertuples(index=False):
-            writer.start_facility(row.facility_id, row.x, row.y)
+            writer.start_facility(row.facility_id, row.x, row.y, row.link_id)
             for purpose in row.activity_options:
                 writer.add_activity(purpose)
             writer.end_facility()

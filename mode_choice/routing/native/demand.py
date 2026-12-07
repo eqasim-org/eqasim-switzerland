@@ -5,7 +5,6 @@ import logging
 
 import numpy as np
 import polars as pl
-import shapely
 from scripts.monitoring import monitored
 
 from mode_choice.routing.weights import car_weights
@@ -20,10 +19,8 @@ def configure(context):
     context.stage('mode_choice.data.prepare')
     context.stage('mode_choice.routing.eqasim.background')
     context.stage('data.microcensus.shares')
-    context.config('route_population_once', False)
-    if context.config('route_population_once'):
-        context.stage('mode_choice.data.facilities')
-        context.stage('synthesis.prepared.trips')
+    context.stage('mode_choice.data.facilities')
+    context.stage('synthesis.prepared.trips')
 
 
 @monitored
@@ -34,16 +31,14 @@ def execute(context):
     trips = context.stage('mode_choice.data.prepare')
     _, targets = context.stage('data.microcensus.shares')
     weights, summary = car_weights(trips, load_canton_targets(targets))
-    if context.config('route_population_once'):
-        trips = endpoints.attach(context, trips)
+    trips = endpoints.attach(context, trips)
     columns = ['trip_id', 'person_id', 'trip_index', 'origin_x', 'origin_y', 'destination_x',
                'destination_y', 'departure_time']
     columns += [c for c in ('origin_link_id', 'destination_link_id') if c in trips.columns]
     cars = trips.select(columns).rename({'trip_id': 'identifier'}).join(weights, on='identifier', validate='1:1').with_columns(
         pl.col('person_id').cast(pl.String), pl.lit(1.0).alias('pcu'))
     fixed = context.stage('mode_choice.routing.eqasim.background')
-    if context.config('route_population_once'):
-        fixed = endpoints.attach_background(context, fixed)
+    fixed = endpoints.attach_background(context, fixed)
     demand = pl.concat([cars, fixed], how='diagonal_relaxed')
     directory = Path(context.path()).resolve()
     summary.write_parquet(directory / 'canton_weights.parquet')
@@ -77,7 +72,10 @@ def prepare_demand(demand, links, nodes, directory):
     invalid = np.iinfo(np.uint32).max
     origins = np.full(demand.height, invalid, dtype=np.uint32)
     destinations = origins.copy()
-    xy = nodes.sort('node').select('x', 'y').to_numpy()
+    for end in ('origin', 'destination'):
+        column = end + '_link_id'
+        if column not in demand.columns or demand[column].null_count():
+            raise ValueError('Native routing requires assigned origin and destination facility links')
     for cls, mask in [(0, 1), (1, 2)]:
         indices = np.flatnonzero(demand['vehicle_class'].to_numpy() == cls)
         if not len(indices):
@@ -85,29 +83,10 @@ def prepare_demand(demand, links, nodes, directory):
         allowed = links.filter((pl.col('allowed') & mask) != 0).sort('arc')
         if allowed.is_empty():
             continue
-        arcs = allowed['arc'].to_numpy()
-        geometry = shapely.linestrings(np.stack([xy[allowed['tail'].to_numpy()], xy[allowed['head'].to_numpy()]], axis=1))
-        tree = shapely.STRtree(geometry)
-        lookup = dict(zip(allowed['link_id'], arcs))
+        lookup = dict(zip(allowed['link_id'], allowed['arc']))
         for end, output in [('origin', origins), ('destination', destinations)]:
-            if end + '_link_id' in demand.columns:
-                ids = demand[end + '_link_id'].to_list()
-                explicit = np.array([ids[i] is not None for i in indices])
-                output[indices[explicit]] = [lookup.get(ids[i], invalid) for i in indices[explicit]]
-            else:
-                explicit = np.zeros(len(indices), dtype=bool)
-            missing = indices[~explicit]
-            for left in range(0, len(missing), 65536):
-                rows = missing[left:left + 65536]
-                coordinates = demand[rows].select(end + '_x', end + '_y').to_numpy()
-                good = np.isfinite(coordinates).all(axis=1)
-                if not good.any():
-                    continue
-                # All exact-distance ties resolve to the smallest original arc index.
-                matches = tree.query_nearest(shapely.points(coordinates[good]), all_matches=True)
-                best = np.full(good.sum(), invalid, dtype=np.uint32)
-                np.minimum.at(best, matches[0], arcs[matches[1]])
-                output[rows[good]] = best
+            ids = demand[end + '_link_id'].to_list()
+            output[indices] = [lookup.get(ids[i], invalid) for i in indices]
     demand = demand.with_columns(pl.Series('origin_arc', origins), pl.Series('destination_arc', destinations))
     demand.write_parquet(directory / 'requests.parquet')
     metadata = demand.select('identifier', 'person_id', 'trip_index', 'mode', 'origin_x', 'origin_y',
@@ -123,3 +102,8 @@ def prepare_demand(demand, links, nodes, directory):
                         for value in demand['identifier']), dtype='<u8', count=demand.height)
     keys.tofile(directory / 'keys.bin')
     return demand
+
+
+def validate(context):
+    from synthesis.prepared.tables import implementation_token
+    return implementation_token(__file__, endpoints.__file__)

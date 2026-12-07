@@ -11,10 +11,9 @@ def configure(context):
     options.configure(context)
     context.stage("mode_choice.data.prepare")
     context.stage("mode_choice.defaults")
-    if context.config("route_population_once"):
-        context.stage("mode_choice.data.facilities")
-        context.stage("mode_choice.routing.eqasim.config")
-        context.stage("synthesis.prepared.trips")
+    context.stage("mode_choice.data.facilities")
+    context.stage("mode_choice.routing.eqasim.config")
+    context.stage("synthesis.prepared.trips")
 
 
 @monitored
@@ -23,8 +22,7 @@ def execute(context):
     # Load trips and align reusable routes with MATSim's prepared endpoints.
 
     trips = context.stage("mode_choice.data.prepare")
-    if context.config("route_population_once"):
-        trips = endpoints.attach(context, trips)
+    trips = endpoints.attach(context, trips)
     if trips.is_empty():
         trips = trips.with_columns([pl.lit(None, dtype=pl.Float64).alias(c) for c in
                                    ("origin_x", "origin_y", "destination_x", "destination_y",
@@ -51,7 +49,7 @@ def execute(context):
     path = Path(context.path()) / "requests.csv"
     trips.select(
         "trip_id", "person_id", "trip_index", "origin_x", "origin_y", "destination_x", "destination_y", "departure_time",
-        *(["origin_link_id", "destination_link_id"] if context.config("route_population_once") else []),
+        "origin_link_id", "destination_link_id",
         "home_x", "home_y", pl.col("age").cast(pl.Int64),
         pl.col("pt_subscription").replace_strict(PT_SUBSCRIPTIONS, return_dtype=pl.String).alias("subscriptions"),
         # The new server prioritizes subscriptions. Keep equivalent flags while
@@ -65,3 +63,8 @@ def execute(context):
     ).rename(
         {"trip_id": "identifier"}).write_csv(path)
     return str(path)
+
+
+def validate(context):
+    from synthesis.prepared.tables import implementation_token
+    return implementation_token(__file__, endpoints.__file__)

@@ -1,98 +1,83 @@
 # Shared cross-border preparation
 
-`synthesis.prepared.crossborder` is the single source of corrected population,
-facilities, household and vehicle tables. The public `population_base`,
-`facilities`, `households` and `vehicles` stages expose those results, and the
-shared `trips` view derives its endpoints and times from the corrected population.
-MATSim and SUMO therefore consume the same corrected synthetic demand. These
-stages do not depend on population mode choice.
+`synthesis.prepared.crossborder` owns the corrected population, facilities,
+households and vehicles. The public prepared stages expose this same bundle;
+`trips` derives its activity endpoints and times from it. MATSim and SUMO consume
+these corrections before any simulator-specific export or mode choice.
 
-## Final network
+## Network and permanent facility links
 
-All former final-network consumers depend on `matsim.scenario.network.final`.
-Only that stage depends directly on the intermediate `network.pt` stage. It:
+`matsim.scenario.network.final` applies the configured eqasim runtime's
+`AdjustLinkLength` once and returns the physical network with its matching
+geometry, schedule and transit vehicles. It adds no nodes or links. Its
+`source_network` retains the pre-adjustment network for the upstream survey
+projection algorithms; routing and facility placement use `network`.
 
-1. Uses `matsim.runtime.eqasim` to source-launch `FinalizeNetwork.java`, applying
-   the configured JAR's `AdjustLinkLength` rules, exactly as preparation did.
-2. Reads this core through `matsim.readers.read_network(..., context=context)`.
-3. Validates the directed road core before introducing intentional source/sinks.
-4. Creates all valid directional terminals from crossing links, independently of
-   demand. Terminal IDs, coordinates, geometry, free speeds, capacities and lane
-   storage use the existing `border_endpoints.make_terminal` implementation.
-5. Returns the augmented network and matching geometry, retaining the PT schedule
-   and transit vehicles. It also returns a terminal table and failure diagnostics.
+The shared correction stage reads the final network with
+`matsim.readers.read_network(..., context=context)`. Directional border matching
+preserves reviewed exits, detailed road curves and selection-capacity rules.
+Ordinary facilities receive the nearest eligible car-link midpoint, excluding
+motorways, trunks and ramps. Explicit assignments are retained; absent or
+forbidden explicitly assigned links fail instead of silently resnapping.
+Midpoint ties resolve deterministically by lexical link ID.
 
-The contract retains `source_network` (the unadjusted PT road network) for the
-upstream survey assignment/projection algorithms that previously used it, and
-`core_network` / `core_geometry` for directional matching and route repair.
-Routing/export consumers use `network` and `geometry`, which include terminals.
-No population-dependent stage is needed to build these network artifacts.
+Freight and LCV endpoints are assigned once to ordinary facilities with truck
+access, using their assigned link midpoints and then their facility coordinates.
+Boundary source/sink facilities are excluded from ordinary commercial matching.
+These facility IDs and links remain in the shared commercial demand tables.
 
-## Correction order and equivalence
+## Correction order
 
-The `crossborder.source_*` stages retain the former preparation implementations
-and their table schemas. Raw background crossings read source households, which
-avoids a dependency cycle through the corrected population.
+1. Assign directional border links and complete ordinary facility assignments.
+2. Serialize only border-related car plans and their assigned facilities for the
+   existing Java route-query algorithms. There is no Java placement round trip.
+3. Repair crossings within their surveyed groups using turn-aware Java routing.
+   Survey weights, people and Swiss destinations remain fixed.
+4. Replace foreign approaches with separate source and sink facilities on the
+   real foreign approach and continuation links adjacent to the reviewed crossings.
+   Selection follows directed topology, car turn restrictions and road alignment.
+   Facilities lie one metre to the
+   right of the directed detailed link geometry at its midpoint. Their explicit
+   link IDs determine direction even when the two road geometries overlap.
+   Their activity purposes remain unchanged. Interior activities and survey
+   entry/exit times remain fixed; access times use the chosen real links. The counted
+   crossing stays inside the route, preserving normal link-entry events. A missing
+   legal exterior approach requires extending the physical network, not a nearest
+   link in the opposite direction.
+   Unsupported activity chains keep their original treatment with a diagnostic.
+5. If configured, route the border subset with Java `RunPopulationRouting` and
+   balance whole Gotthard journeys with the existing integer controls and seeded
+   donor selection. Export donor routes for final routing, preserving staged
+   itineraries and original trip indices. Fixed correction routes take precedence
+   over later mode-choice probes.
+6. Apply corrections and additions/removals to the shared tables together.
+   Cloned households receive matching home facilities and vehicles, preserving
+   donor assignments. All prepared activities expose their facility's link.
 
-The shared correction stage then:
+MATSim writers emit facility `linkId` and activity `link` attributes directly.
+Activities use their facility's exact serialized coordinates. Preparation copies
+these inputs, adds local pricing/configuration, routes and validates them. It
+neither rematches facilities nor restores assignments afterward. Java preparation
+also preserves existing valid assignments for independent callers and reports
+contradictory activity/facility links. During Java demand calibration, boundary
+facilities are fixed anchors and cannot be sampled as ordinary relocation sites.
+Regional cutting retains existing valid facilities; newly clipped activities get
+new facilities on the links selected by clipping.
 
-1. Matches directional border facilities on the adjusted physical road core,
-   preserving reviewed exits, detailed curves and selection-capacity rules.
-2. Writes only border-related car plans and their facilities to an internal
-   MATSim interchange. Java `RunPreparation` assigns interior facility links
-   using the same placement algorithm as the old full-population preparation.
-3. Runs the existing grouped-crossing repair logic and its turn-aware Java route
-   queries through `matsim.runtime.eqasim`. The specialized query helper reports
-   entry/exit counts and restriction validity, so it is retained instead of
-   substituting a generic batch-router cost approximation.
-4. Selects prebuilt terminals and applies the same endpoint/time patches to
-   eligible foreign visitors and transit agents, preserving interior activities
-   and nominal survey crossing times. Unsupported chains remain unchanged and
-   receive diagnostic reasons.
-5. When requested, routes the relevant car plans with Java
-   `RunPopulationRouting` and uses the existing Gotthard inventory, integer
-   balance and seeded donor-selection algorithms. It reserves the full
-   population's numeric ID range, even though only the border subset is routed.
-   Routes used for balancing are exported for import during final MATSim routing;
-   clones retain donor paths, as in the former post-routing XML clone operation.
-   These fixed-demand routes take precedence over later mode-choice route probes.
-   Each exported route spans a pair of real activities, preserving access/egress
-   walks and facility-less car interaction activities inside the itinerary.
-   Trip indices count real activities, and planned departures retain their
-   pre-routing precision.
-6. Applies the resulting plan changes and whole-person additions/removals to
-   shared tables. Household memberships, home facilities and both owned/export
-   vehicle tables are updated together. Cloned home facilities use the new
-   household ID and retain the donor's coordinates, activity options and link;
-   donor attributes and vehicle types are retained.
+The physical network keeps MATSim's normal connectivity checks. There is no
+terminal-specific switch disabling them. Upstream caches remain read-only.
+SUMO maps the common demand onto its own road IDs and retains corrected foreign
+activity coordinates instead of substituting the household's original home.
 
-The temporary XML is an adapter for the established Java algorithms, not the
-public demand contract. The shared results retain facility IDs, directional link
-IDs, precise terminal coordinates and fractional planned times. MATSim's generic
-placement can overwrite link IDs and round times; its final preparation only
-restores those stored fields via `crossborder.serialization.restore_population`.
-Restored activities take their coordinates from the exported facilities XML,
-so they exactly match its serialized precision, as required by MATSim validation.
-The shared geometry and fractional planned times retain their original precision.
-It does not choose crossings or balance demand again. The core network and
-already-corrected tables remain read-only in their upstream caches.
+## Diagnostics and validation
 
-SUMO uses corrected endpoint coordinates, including foreign activities whose
-purpose remains `home`; it must not overwrite those locations with the original
-household's foreign home coordinate. SUMO's independent OSM network conversion
-still maps geographic demand/routing paths onto its own road IDs.
+The shared stage writes `directional_assignments.parquet`, grouped-route audits,
+`border_endpoints_persons.csv`, `border_endpoints_facilities.csv`, and optional
+Gotthard gateway/person summaries. MATSim preparation copies these audits.
+Endpoint records distinguish surveyed `entry_link`/`exit_link` from physical
+`source_link`/`sink_link` and retain the source/sink facility IDs.
 
-## Diagnostics and checks
-
-The shared stage writes directional assignments, grouped-route audits, endpoint
-outcomes and optional Gotthard gateway/person summaries. Preparation copies the
-existing audit filenames beside the MATSim scenario for current analysis tools.
-Gotthard endpoint diagnostics include added/removed agents consistently.
-
-Focused regression checks compare unchanged source serializers against their
-previous XML, terminal definitions against the old constructor, table cloning
-against legacy XML cloning, and Gotthard selections/summaries against the old
-whole-journey balancer. A small real-Java fixture compares the old and new
-preparation paths, including reserialization of fractional terminal times and
-route-query metrics. This is not a claim of a bit-for-bit national rerun: that
-requires running the actual configured runtime and national inputs.
+Focused checks cover direction and right-side placement, persistence through
+Python XML and real Java preparation/routing, truck access, cloned household and
+vehicle consistency, and the unchanged Gotthard integer controls. These fixtures
+do not substitute for a national simulation of admission queues on real roads.

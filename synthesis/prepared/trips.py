@@ -18,6 +18,7 @@ TRIP_SCHEMA = {
 
 def configure(context):
     context.stage("synthesis.prepared.population_base")
+    context.stage("synthesis.prepared.facilities")
 
 
 def execute(context):
@@ -28,7 +29,10 @@ def execute(context):
 
     # Build one indexed trip view, with fixed demand kept alongside selectable tours.
 
-    return get_all_trips(population)
+    from .facility_matching import trip_endpoints
+    facilities = pl.from_pandas(context.stage("synthesis.prepared.facilities").facilities[
+        ["facility_id", "x", "y", "link_id"]])
+    return trip_endpoints(get_all_trips(population), facilities)
 
 
 def get_all_trips(population):
@@ -130,7 +134,7 @@ def single_leg_trips(source, kind, fleet):
         pl.lit(kind).alias("population_kind"),
         (pl.col("origin_purpose") if kind == "airport" else pl.lit("freight_loading")).alias("preceding_purpose"),
         (pl.col("destination_purpose") if kind == "airport" else pl.lit("freight_unloading")).alias("following_purpose"),
-        *[(pl.col(end + "_facility_id") if kind == "airport" else pl.lit(None, dtype=pl.String)).alias(end + "_facility_id")
+        *[pl.col(end + "_facility_id")
           for end in ("origin", "destination")], "vehicle_id",
     ).select(list(TRIP_SCHEMA)).cast(TRIP_SCHEMA)
 
@@ -163,7 +167,8 @@ def crossing_trips(source, residents):
 
 def validate(context):
     from .tables import implementation_token
-    return implementation_token(__file__)
+    from . import facility_matching
+    return implementation_token(__file__, facility_matching.__file__)
 
 
 def facility_identifier(value):
