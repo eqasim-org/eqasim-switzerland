@@ -67,6 +67,11 @@ class RunCache:
         self.used[stage] = dict(path=str(path), size_bytes=after.st_size,
                                 mtime_ns=after.st_mtime_ns, completed=self.meta[key]['updated'])
         self.used[stage]['module_hash'] = self.meta[key].get('module_hash')
+        if stage == 'synthesis.population.spatial.secondary_nn.joint_model':
+            checkpoint = Path(obj)
+            stat = checkpoint.stat()
+            self.used[stage]['referenced_files'] = [dict(path=str(checkpoint), size_bytes=stat.st_size, mtime_ns=stat.st_mtime_ns)]
+            self.used[stage]['training_settings'] = json.loads((checkpoint.parent/'training_history.json').read_text())
         if isinstance(obj, tuple) and all(isinstance(v, str) for v in obj):
             self.used[stage]['referenced_files'] = [dict(path=str(v), size_bytes=Path(v).stat().st_size, mtime_ns=Path(v).stat().st_mtime_ns) for v in obj if Path(v).is_file()]
             if obj and stage == 'synthesis.population.spatial.secondary_nn.short_range_model':
@@ -97,6 +102,8 @@ class RunCache:
         # Historical assignments must not replay with a newly edited sampling policy.
         if key == 'secondary_nn_no_distance_routing':
             return 'learned_selector'
+        if key == 'secondary_nn_joint_training':
+            return False
         if key == 'secondary_nn_hierarchy_short_threshold_m':
             return 1600.
         if key == 'secondary_nn_short_sampling':
@@ -116,7 +123,8 @@ class RunCache:
         return 'nn_distance' if self.config('secondary_nn_use_target_distance', True) else 'nn_no_distance'
 
     def provenance(self):
-        keys = ['locations_algorithm', 'secondary_nn_use_target_distance', 'random_seed',
+        keys = ['locations_algorithm', 'secondary_nn_use_target_distance', 'secondary_nn_joint_training',
+                'secondary_nn_local_inner_m', 'secondary_nn_local_outer_m', 'secondary_nn_spatial_schema_version', 'random_seed',
                 'input_downsampling', 'scaling_year', 'census', 'specific_day_scenario',
                 'secondary_nn_no_distance_routing', 'secondary_nn_hierarchy_short_threshold_m',
                 'secondary_nn_short_trip_threshold_m', 'secondary_nn_short_sampling', 'secondary_nn_no_car_no_pt_weight',

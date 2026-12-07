@@ -123,7 +123,8 @@ CAPTIONS = {
 
 def figures_and_report(caches, settings, output, prepared):
     distance_free = next((cache for cache in caches if cache.kind == 'nn_no_distance'),None)
-    LABELS['nn_no_distance'] = ('NN · hierarchy refinement' if distance_free is not None and
+    LABELS['nn_no_distance'] = ('NN · shared model, no distance' if distance_free is not None and
+        distance_free.config('secondary_nn_joint_training', False) else 'NN · hierarchy refinement' if distance_free is not None and
         distance_free.config('secondary_nn_no_distance_routing') == 'hierarchy' else 'NN · learned selector')
     import figures
     datasets = {'survey': pd.read_parquet(output / 'survey.parquet')}
@@ -170,8 +171,11 @@ def figures_and_report(caches, settings, output, prepared):
         replay_summary.to_csv(tables / 'paired_replay_summary.csv', index=False)
         paired.to_parquet(output / 'paired_replay_distances.parquet', index=False)
         from synthesis.population.spatial.secondary_nn.training_split import shared_test_people
-        seed = replay_manifest['seed']
-        test_observed = observed.loc[shared_test_people(observed.person_id, seed) & observed.coordinate_valid]
+        test_mask = observed.coordinate_valid.to_numpy().copy()
+        for cache in caches:
+            if cache.kind.startswith('nn'):
+                test_mask &= shared_test_people(observed.person_id, int(cache.config('random_seed')))
+        test_observed = observed.loc[test_mask]
         test_predictions = predictions.loc[predictions.person_id.isin(test_observed.person_id)]
         test_summary, _ = paired_replay_summary(test_observed, test_predictions)
         test_summary.to_csv(tables / 'heldout_replay_summary.csv', index=False)
@@ -243,7 +247,7 @@ def figures_and_report(caches, settings, output, prepared):
         'The microcensus supplies a behavioral reference, not a distribution-fitting objective. Raw population contrasts may reflect different population composition; standardized results restrict to shared support.',
         'These are straight-line secondary-arrival-leg distances and assigned pre-simulation locations, not MATSim routed distances, travel times or a complete daily travel budget.',
         'For hierarchy-first distance-free runs, target distance is excluded from inference, including stationary handling. Short refinement uses predicted cell/facility distance. Historical learned-selector runs retain their recorded policy. Observed distances still supervise training losses.',
-        'The saved NNs were estimated in separate runs whose survey income imputations differ. Replay holds one common input realization fixed, but it cannot remove training-data differences; this compares fitted pipelines rather than a controlled causal effect of removing the distance input alone.',
+        'Replay holds one survey input realization fixed. Historical runs may have different survey income imputations; the joint-model comparison reuses one upstream population and survey cache. This compares fitted pipelines, with one training seed each.',
         'Survey replay uses existing fitted models and observed trip origins/chain features. It is not independent held-out validation and not a free-running rollout. Replicated draws quantify conditional stochastic destination variation, not parameter or training uncertainty.',
         'The compared simulations have one seed each. Person-cluster intervals do not measure between-seed model variability or the complete complex-survey design; very narrow population intervals should not be read as model certainty.',
         'Population weights are uniform within each sampled synthetic population. Survey trip statistics use person weights per trip; activity-space summaries use one person weight per person. Household clustering and survey strata are unavailable to this comparison.',
@@ -251,11 +255,17 @@ def figures_and_report(caches, settings, output, prepared):
     if any(cache.meta[cache.root].get('debug',False) for cache in caches):
         caveats.insert(0, 'Focused debug assignments reuse cached upstream population and spatial inputs without full pipeline invalidation. Recorded cache dependencies identify the actual inputs used for this comparison.')
     distance_cache = next((cache for cache in caches if cache.kind == 'nn_distance'), None)
-    if distance_cache is not None and distance_cache.config('secondary_nn_short_sampling') == 'distance':
+    if distance_cache is not None and not distance_cache.config('secondary_nn_joint_training', False) and distance_cache.config('secondary_nn_short_sampling') == 'distance':
         threshold = distance_cache.config('secondary_nn_short_trip_threshold_m', 1500.)
         caveats.insert(0, f'The distance-input NN pipeline samples short-trip facilities directly by compatibility with the supplied distance, up to {threshold/1000:g} km. Purpose eligibility and the origin H3 neighbourhood are preserved. Its short-distance distribution is therefore constrained by input distances, rather than independently learned. Longer trips use the neural hierarchy; the distance-free pipeline retains its learned experts and selector.')
     for cache in caches:
-        if cache.kind == 'nn_no_distance' and cache.config('secondary_nn_no_distance_routing') == 'hierarchy':
+        if cache.kind.startswith('nn') and cache.config('secondary_nn_joint_training', False):
+            caveats.insert(0, f'{LABELS[cache.kind]} jointly trains the three hierarchy heads and the short-range head with shared person, trip and radial representations. Final coordinate-clipped cells use H3 resolution 11. Training and prediction use purpose eligibility, exact activity opening hours, graded accessibility and a soft remaining-budget feasibility factor. Fine-cell labels match eligible catalogue facilities within 250 m; training provenance records retention by purpose.')
+            if cache.kind == 'nn_no_distance':
+                inner = cache.config('secondary_nn_local_inner_m', 1200.)
+                outer = cache.config('secondary_nn_local_outer_m', 1800.)
+                caveats.insert(0, f'Distance-free routing samples the hierarchy first. Refinement probability decreases smoothly from one below {inner/1000:g} km to zero at {outer/1000:g} km, using the sampled facility displacement. The bounded origin-centred short-range distribution also tapers to zero at the outer boundary. No target distance, learned selector or hierarchy-proposed radius is supplied to that expert. Hierarchy mass beyond the boundary is preserved.')
+        elif cache.kind == 'nn_no_distance' and cache.config('secondary_nn_no_distance_routing') == 'hierarchy':
             caveats.insert(0, f"Distance-free routing starts with the hierarchy. Cells wholly within {cache.config('secondary_nn_hierarchy_short_threshold_m')/1000:g} km trigger origin-centred short refinement; boundary cells are resolved through finer levels and a sampled facility. No learned gate is used.")
         if cache.kind.startswith('nn'):
             weight = cache.config('secondary_nn_no_car_no_pt_weight', 1.)

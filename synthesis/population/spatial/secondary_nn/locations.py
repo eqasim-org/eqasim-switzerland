@@ -22,6 +22,7 @@ _WORKER_PROGRESS_FLUSH_EVERY = 100
 _CHUNCK_SIZE_PERSONS = 10000
 
 def configure(context):
+    context.config("secondary_nn_joint_training", True)
     context.config("secondary_nn_no_distance_routing", "hierarchy")
     context.config("secondary_nn_use_target_distance", True)
     context.stage("data.constants")
@@ -37,13 +38,15 @@ def configure(context):
     context.stage("synthesis.population.spatial.secondary_nn.h3")
     context.stage("synthesis.population.spatial.secondary.detour_factors.factors")
     context.stage("synthesis.population.spatial.secondary_nn.mz_chains")
-    context.stage("synthesis.population.spatial.secondary_nn.regional_model")
-    context.stage("synthesis.population.spatial.secondary_nn.subregional_model")
-    context.stage("synthesis.population.spatial.secondary_nn.local_model")
-    context.stage("synthesis.population.spatial.secondary_nn.short_range_model")
-    if not context.config("secondary_nn_use_target_distance") and context.config("secondary_nn_no_distance_routing") == "learned_selector":
-        context.stage("synthesis.population.spatial.secondary_nn.short_trip_classifier")
-
+    if context.config("secondary_nn_joint_training"):
+        context.stage("synthesis.population.spatial.secondary_nn.joint_model")
+    else:
+        context.stage("synthesis.population.spatial.secondary_nn.regional_model")
+        context.stage("synthesis.population.spatial.secondary_nn.subregional_model")
+        context.stage("synthesis.population.spatial.secondary_nn.local_model")
+        context.stage("synthesis.population.spatial.secondary_nn.short_range_model")
+        if not context.config("secondary_nn_use_target_distance") and context.config("secondary_nn_no_distance_routing") == "learned_selector":
+            context.stage("synthesis.population.spatial.secondary_nn.short_trip_classifier")
     context.config("random_seed")
     context.config("threads", volatile=True)
     context.config("secondary_nn_hierarchy_short_threshold_m", 1600.0)
@@ -419,6 +422,7 @@ def _assign_person_chunk(df_trips_chunk, df_meta_chunk, seed):
         preceding_purpose_arr = grp["preceding_purpose"].to_numpy()
         activity_duration_arr = grp["activity_duration_h"].to_numpy()
         target_distance_arr = grp["target_distance"].to_numpy()
+        arrival_time_arr = grp["arrival_time"].to_numpy()
         loop_at_origin_arr = grp["loop_at_origin"].fillna(False).to_numpy(dtype=bool)
         
         chain_daily_longest = grp["daily_longest_distance_from_home"].iloc[0]  # static per person; same value for all trips
@@ -468,6 +472,7 @@ def _assign_person_chunk(df_trips_chunk, df_meta_chunk, seed):
                                                         departure_time_normalized=departure_time,
                                                         activity_duration_h=activity_duration_h,
                                                         target_distance=target_distance,
+                                                        activity_start_time=float(arrival_time_arr[local_idx]),
                                                         activity_chain_vector=activity_chain_vector,
                                                         origin_purpose=origin_purpose,
                                                         purpose=following_purpose, has_work=has_work, has_education=has_education, rng=rng,

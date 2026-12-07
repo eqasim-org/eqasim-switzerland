@@ -61,6 +61,8 @@ def prepare_inputs(source, cohort):
         chains, on=['person_id', 'trip_id'], validate='one_to_one').merge(persons, on='person_id', validate='many_to_one')
     if len(frame) != len(cohort):
         raise ValueError('Replay could not match every survey cohort trip')
+    times = cohort[['person_id','trip_id','arrival_time']].rename(columns={'arrival_time':'activity_start_time'})
+    frame = frame.merge(times,on=['person_id','trip_id'],validate='one_to_one')
     return frame
 
 
@@ -114,7 +116,7 @@ def replay(cache, cohort, inputs, draws, seed, threads, shared_detour=None):
                         target_distance=distance, activity_chain_vector=row.activity_chain, sex=row.sex, employed=row.employed,
                         car_availability=row.car_availability, income_class=row.income_class, purpose=row.purpose,
                         origin_purpose=row.origin_purpose, has_work=work, has_education=False, rng=rng, mobility_vector=mobility,
-                        chain_state_vector=row.chain_state)
+                        chain_state_vector=row.chain_state, activity_start_time=row.activity_start_time)
                     x, y = geom.x, geom.y
                     short = wrapper.last_selected_expert == "short"
                 probability = 1.0 if stationary else wrapper.last_short_probability

@@ -78,6 +78,7 @@ def _freeze_candidate_attr_map(attr_map, max_candidates=None, candidate_static_s
             # loading a checkpoint without a GPU) via transform_candidate_static_matrix.
             "static_features": static_features,
             "scaled_static_features_torch": torch.tensor(_ss, dtype=torch.float32).unsqueeze(0),
+            **({"policy_cell_radii": np.asarray(attrs["policy_cell_radii"])} if "policy_cell_radii" in attrs else {}),
         }
     return frozen
 
@@ -221,7 +222,7 @@ class DistrictChoiceWrapper:
     logger: logging.Logger = logging.getLogger("synpp: HierarchicalLocationChoiceModel")
 
     def __init__(self, model, person_static_scaler, person_dynamic_scaler, candidate_static_scaler, candidate_dynamic_scaler, person_trip_cols, candidate_cols, 
-                 children_by_level0, level1_candidate_attributes_by_level0, purpose_categories):
+                 children_by_level0, level1_candidate_attributes_by_level0, purpose_categories, ragged=False):
         self.model = model
         self.person_static_scaler    = person_static_scaler
         self.person_dynamic_scaler   = person_dynamic_scaler
@@ -237,7 +238,7 @@ class DistrictChoiceWrapper:
         # candidate-set size.  Padded rows carry zeros, so amenity masks block them.
         _max_cand_m = max((len(a.get("children", [])) for a in level1_candidate_attributes_by_level0.values()), default=0)
         self.max_candidates = _max_cand_m
-        self.level1_candidate_attributes_by_level0 = _freeze_candidate_attr_map(level1_candidate_attributes_by_level0, max_candidates=_max_cand_m, candidate_static_scaler=candidate_static_scaler)
+        self.level1_candidate_attributes_by_level0 = _freeze_candidate_attr_map(level1_candidate_attributes_by_level0, max_candidates=None if ragged else _max_cand_m, candidate_static_scaler=candidate_static_scaler)
         for level0_h3, attrs in self.level1_candidate_attributes_by_level0.items():
             static_features = attrs["static_features"]
             assert static_features.ndim == 2 and static_features.shape[1] == len(STATIC_CANDIDATE_FEATURES), (
@@ -333,7 +334,7 @@ class DistrictChoiceWrapper:
 
 
 class LocalChoiceWrapper:
-    def __init__(self, model, person_static_scaler, person_dynamic_scaler, candidate_static_scaler, candidate_dynamic_scaler, person_trip_cols, candidate_cols, children_by_level1, level2_candidate_attributes_by_level1, purpose_categories):
+    def __init__(self, model, person_static_scaler, person_dynamic_scaler, candidate_static_scaler, candidate_dynamic_scaler, person_trip_cols, candidate_cols, children_by_level1, level2_candidate_attributes_by_level1, purpose_categories, ragged=False):
         self.model = model
         self.person_static_scaler    = person_static_scaler
         self.person_dynamic_scaler   = person_dynamic_scaler
@@ -346,7 +347,7 @@ class LocalChoiceWrapper:
         # Same fixed-shape padding strategy as the medium wrapper.
         _max_cand_d = max((len(a.get("children", [])) for a in level2_candidate_attributes_by_level1.values()), default=0)
         self.max_candidates = _max_cand_d
-        self.level2_candidate_attributes_by_level1 = _freeze_candidate_attr_map(level2_candidate_attributes_by_level1, max_candidates=_max_cand_d, candidate_static_scaler=candidate_static_scaler)
+        self.level2_candidate_attributes_by_level1 = _freeze_candidate_attr_map(level2_candidate_attributes_by_level1, max_candidates=None if ragged else _max_cand_d, candidate_static_scaler=candidate_static_scaler)
         for key, attrs in self.level2_candidate_attributes_by_level1.items():
             static_features = attrs["static_features"]
             assert static_features.ndim == 2 and static_features.shape[1] == len(STATIC_CANDIDATE_FEATURES), (
@@ -614,7 +615,7 @@ class ShortRangeChoiceWrapper:
 
     def predict_level2_short(self, person_matrix, home_x, home_y, work_x, work_y, origin_x, origin_y, has_work,
                              purpose, target_distance=None, radius_m=200.0, expand_step_m=200.0,
-                             min_candidates=12, rng=None, purpose_supported_mask=None, return_distribution=False, candidate_weights=None):
+                             min_candidates=12, rng=None, purpose_supported_mask=None, return_distribution=False, candidate_weights=None, strict_radius=False):
         if len(self.all_h3) == 0:
             raise RuntimeError("No level2 candidates are available in short-range wrapper")
 
@@ -629,17 +630,24 @@ class ShortRangeChoiceWrapper:
             safe_origin_y,
             radius_m=start_radius_m,
             min_candidates=min_candidates,
-            pad_to_min=True,
-            expand_step_m=step_radius_m,
+            pad_to_min=not strict_radius,
+            expand_step_m=None if strict_radius else step_radius_m,
             support_mask=support_mask_full,
         )
 
+        if candidate_indices.size == 0 and return_distribution:
+            return [], np.empty(0)
         if candidate_indices.size == 0:
             raise RuntimeError("Short-range wrapper returned an empty candidate set")
 
         index_tensor = torch.as_tensor(candidate_indices, dtype=torch.long)
         local_weights = (None if candidate_weights is None else
+                         torch.as_tensor(candidate_weights(candidate_indices)) if callable(candidate_weights) else
                          torch.as_tensor(candidate_weights).index_select(0, index_tensor))
+        if local_weights is not None and not torch.any(local_weights > 0):
+            if return_distribution:
+                return [], np.empty(0)
+            raise RuntimeError('No eligible open short-range candidates')
         candidate_static_scaled = self.scaled_static_features_torch.index_select(1, index_tensor)
 
         candidate_dynamic = self._build_candidate_dynamic(
@@ -765,27 +773,47 @@ class HierarchicalLocationChoiceModel:
 
     @classmethod
     def build(cls, context, map_location=None, optimize=True, load_selector=True, accessibility_weight=1.0):
-        regional_model_path, _, _ = context.stage("synthesis.population.spatial.secondary_nn.regional_model")
-        subregional_model_path = context.stage("synthesis.population.spatial.secondary_nn.subregional_model")[0]
-        local_model_path = context.stage("synthesis.population.spatial.secondary_nn.local_model")[0]
-        short_model_path = context.stage("synthesis.population.spatial.secondary_nn.short_range_model")[0]
         use_target_distance = bool(context.config("secondary_nn_use_target_distance"))
-        routing = context.config("secondary_nn_no_distance_routing") or "hierarchy"
-        if routing not in ("hierarchy", "learned_selector"):
-            raise ValueError("Distance-free routing must be hierarchy or learned_selector")
-        classifier_path = None
-        if not use_target_distance and load_selector and routing == "learned_selector":
-            classifier_path = context.stage("synthesis.population.spatial.secondary_nn.short_trip_classifier")[0]
+        from synpp.pipeline import PipelineError
+        try:
+            joint = bool(context.config("secondary_nn_joint_training"))
+        except PipelineError:
+            # Historical selector stages do not request the joint checkpoint option.
+            joint = False
+        if joint:
+            payload = _torch_load_checkpoint(context.stage("synthesis.population.spatial.secondary_nn.joint_model"), map_location=map_location)
+            if payload.get('format') != 'secondary_joint_v1':
+                raise ValueError('Unknown joint secondary checkpoint format')
+            heads = payload['wrappers']
+            obj = cls(heads['regional'], heads['subregional'], heads['local'], heads['short'], optimize=False)
+            obj.local_inner_m = payload['local_inner_m']
+            obj.local_outer_m = payload['local_outer_m']
+            obj.joint_training = True
+            obj.opening_policy = payload['opening_policy']
+            obj.local_query_radius_m = payload['query_radius_m']
+            routing = 'hierarchy'
+        else:
+            regional_model_path, _, _ = context.stage("synthesis.population.spatial.secondary_nn.regional_model")
+            subregional_model_path = context.stage("synthesis.population.spatial.secondary_nn.subregional_model")[0]
+            local_model_path = context.stage("synthesis.population.spatial.secondary_nn.local_model")[0]
+            short_model_path = context.stage("synthesis.population.spatial.secondary_nn.short_range_model")[0]
+            use_target_distance = bool(context.config("secondary_nn_use_target_distance"))
+            routing = context.config("secondary_nn_no_distance_routing") or "hierarchy"
+            if routing not in ("hierarchy", "learned_selector"):
+                raise ValueError("Distance-free routing must be hierarchy or learned_selector")
+            classifier_path = None
+            if not use_target_distance and load_selector and routing == "learned_selector":
+                classifier_path = context.stage("synthesis.population.spatial.secondary_nn.short_trip_classifier")[0]
 
-        obj = cls.load(
-            coarse_path=regional_model_path,
-            medium_path=subregional_model_path,
-            detailed_path=local_model_path,
-            short_path=short_model_path,
-            map_location=map_location,
-            optimize=optimize,
-            short_trip_classifier_path=classifier_path,
-        )
+            obj = cls.load(
+                coarse_path=regional_model_path,
+                medium_path=subregional_model_path,
+                detailed_path=local_model_path,
+                short_path=short_model_path,
+                map_location=map_location,
+                optimize=optimize,
+                short_trip_classifier_path=classifier_path,
+            )
         try:
             obj.short_trip_threshold_m = float(context.config("secondary_nn_short_trip_threshold_m"))
             obj.short_query_radius_m = float(context.config("secondary_nn_short_query_radius_m"))
@@ -838,7 +866,7 @@ class HierarchicalLocationChoiceModel:
                                  for cell, bounds in zip(cells.h3_index, cells.geometry.bounds.to_numpy())}
                                 if not self.use_target_distance and self.no_distance_routing == "hierarchy" else {})
         self._build_destination_support_masks(h3_tree)
-        if self.accessibility_weight < 1:
+        if self.accessibility_weight < 1 or getattr(self, "joint_training", False):
             self._build_pt_soft_weights(h3_tree, h3_data, context.stage("synthesis.population.destinations"))
         self._build_detour_factor_cache(
             context.stage("synthesis.population.spatial.secondary.detour_factors.factors")
@@ -964,17 +992,43 @@ class HierarchicalLocationChoiceModel:
         self._pt_strength = .15 if self._current_can_drive else (1.25 if subscription else 1.)
         self._apply_pt_weights = policy
 
-    def _pt_weights(self, level, purpose, key=None):
-        if not getattr(self, "_apply_pt_weights", False):
+    def _pt_weights(self, level, purpose, key=None, candidate_indices=None):
+        if not getattr(self, "_apply_pt_weights", False) and not getattr(self, "joint_training", False):
             return None
         weights = self._pt_soft_weights[level]
-        return require_purpose_mask(weights if key is None else weights[key], purpose)**getattr(self, "_pt_strength", 1.)
+        result = require_purpose_mask(weights if key is None else weights[key], purpose)
+        if candidate_indices is not None:
+            result = result[candidate_indices]
+        result = result**getattr(self, "_pt_strength", 1.)
+        if getattr(self, 'joint_training', False):
+            if level == 'coarse':
+                ids, index = self.c.all_h3, 0
+                x, y, radii = self.c.centroid_x, self.c.centroid_y, self.c.policy_cell_radii
+            elif level == 'short':
+                ids, index = (self.s.all_h3 if candidate_indices is None else
+                    [self.s.all_h3[i] for i in candidate_indices]), 2
+                selected = slice(None) if candidate_indices is None else candidate_indices
+                x, y, radii = self.s.centroid_x[selected], self.s.centroid_y[selected], self.s.policy_cell_radii[selected]
+            else:
+                attrs = self.m.level1_candidate_attributes_by_level0[key] if level == 'medium' else self.d.level2_candidate_attributes_by_level1[key]
+                ids, index = attrs['children'], 1 if level == 'medium' else 2
+                x, y, radii = attrs['x'][:len(ids)], attrs['y'][:len(ids)], attrs['policy_cell_radii']
+            mask = self.opening_policy.candidates(index,ids,purpose,self._activity_start_time,self._activity_duration_seconds)
+            result = result*np.pad(mask,(0,len(result)-len(mask)))
+            from .joint_geometry import soft_chain_weights
+            hx,hy,wx,wy,ox,oy = self._joint_locations
+            chain = soft_chain_weights(np.hypot(x-hx,y-hy),np.hypot(x-wx,y-wy),np.hypot(x-ox,y-oy),
+                self._joint_chain_state,radii)
+            result *= np.pad(chain,(0,len(result)-len(chain)),constant_values=1.)
+        return result
 
     @classmethod
     def log(cls, message, level=logging.INFO):
         cls.logger.log(level, "\t\t" + message)
 
     def optimize_wrapper(self, enable_compile=True, compile_mode="max-autotune"):
+        if getattr(self, "joint_training", False):
+            enable_compile = False
         for key in self.wrappers:
             key_enable_compile = bool(enable_compile)
             # Short-range candidate-set size is intentionally variable, which can trigger
@@ -1244,7 +1298,7 @@ class HierarchicalLocationChoiceModel:
 
     def predict(self, person_id, home_x, home_y, work_x, work_y, origin_x, origin_y, age, daily_longest_distance_from_home, daily_crowfly_total, daily_longest_distance_from_work,
             crowfly_consumed_before_trip, trip_position_class, departure_time_normalized, activity_duration_h, target_distance, activity_chain_vector, sex, employed, car_availability, income_class, purpose, origin_purpose,
-                has_work, has_education, rng, mobility_vector=None, force_expert=None, chain_state_vector=None):
+                has_work, has_education, rng, mobility_vector=None, force_expert=None, chain_state_vector=None, activity_start_time=None):
         chain_state_vector = self._with_origin_accessibility(chain_state_vector, origin_x, origin_y)
         self._current_origin_context = (self.c.person_dynamic_scaler.origin_supply.at(origin_x, origin_y)
             if getattr(self.c.person_dynamic_scaler, 'origin_context_features', False) else None)
@@ -1252,11 +1306,24 @@ class HierarchicalLocationChoiceModel:
         person_static  = self._get_cached_person_static(person_id, age, income_class, daily_longest_distance_from_home, daily_crowfly_total, daily_longest_distance_from_work, activity_chain_vector, sex, employed, car_availability, mobility_vector)
         person_dynamic = self._build_person_dynamic(crowfly_consumed_before_trip, trip_position_class, departure_time_normalized, activity_duration_h, target_distance, purpose, origin_purpose, chain_state_vector=chain_state_vector)
         person_matrix  = np.concatenate([person_static, person_dynamic], axis=1)
+        self._activity_start_time = activity_start_time
+        self._activity_duration_seconds = float(activity_duration_h)*3600.
+        if getattr(self, 'joint_training', False):
+            self._joint_chain_state = chain_state_vector
+            self._joint_locations = (home_x,home_y,work_x,work_y,origin_x,origin_y)
+            with torch.no_grad():
+                embedding = self.c.model.person_tower(torch.as_tensor(person_matrix,dtype=torch.float32))
+                self._joint_radial_coefficients = self.c.model.radial_head(embedding).detach().cpu().numpy()[0]
+
         self._current_origin_detour_index = int(
             self.detour_factor.get_cell_indices(origin_x, origin_y)[0]
         )
         if self.s is not None:
             self.s._current_origin_detour_index = self._current_origin_detour_index
+
+        if getattr(self, 'joint_training', False) and force_expert is None:
+            return self._predict_joint(person_matrix, home_x, home_y, work_x, work_y,
+                origin_x, origin_y, has_work, purpose, rng, target_distance)
 
         if not self.use_target_distance and self.no_distance_routing == "hierarchy" and force_expert is None:
             return self._predict_hierarchy_with_short_refinement(person_matrix, home_x, home_y, work_x, work_y,
@@ -1313,6 +1380,41 @@ class HierarchicalLocationChoiceModel:
             purpose, level1_h3, level2_h3, rng, self._current_can_drive, home_x, home_y,
             origin_x=origin_x, origin_y=origin_y, target_distance=target_distance if self.use_target_distance else None)
         return destination_id, geom
+
+    def _predict_joint(self, person_matrix, home_x, home_y, work_x, work_y, origin_x, origin_y, has_work, purpose, rng, target_distance):
+        from .joint_sampling import predict_joint
+        geometry = dict(home_x=home_x,home_y=home_y,work_x=work_x,work_y=work_y,
+                        origin_x=origin_x,origin_y=origin_y,has_work=has_work,purpose=purpose,rng=rng)
+        return predict_joint(self,person_matrix,geometry,target_distance)
+
+    def apply_hard_masks(self, masks):
+        """AND external masks with catalogue support; never re-enable ineligible cells."""
+        for level,restrictions in masks.items():
+            if level not in self.wrappers:
+                raise ValueError('Unknown destination head: '+str(level))
+            wrapper = self.wrappers[level]
+            def restrict(current, supplied):
+                for purpose,mask in supplied.items():
+                    base = base_activity_purpose(purpose)
+                    if base not in current:
+                        raise ValueError('Unknown hard-mask purpose: '+str(purpose))
+                    value = torch.as_tensor(mask,dtype=torch.bool)
+                    existing = torch.as_tensor(current[base],dtype=torch.bool)
+                    if value.shape != existing.shape:
+                        raise ValueError('Hard mask must align with this head choice set')
+                    combined = existing & value
+                    current[base] = combined
+                    current[str(purpose)] = combined
+            if level in ('coarse','short'):
+                restrict(wrapper.mask,restrictions)
+            else:
+                for parent,supplied in restrictions.items():
+                    restrict(wrapper.mask[parent],supplied)
+        if self.s is not None:
+            self.short_destination_support_masks = self.s.mask
+        if getattr(self, 'joint_training', False):
+            from .joint_policy import synchronize_hard_masks
+            synchronize_hard_masks(self)
 
     def _cell_within_short_radius(self, cell, origin_x, origin_y):
         xmin, ymin, xmax, ymax = self._routing_bounds[cell]
@@ -1467,6 +1569,15 @@ class HierarchicalLocationChoiceModel:
         )
 
         def _pick(pool, prob, xy_lookup, key):
+            if getattr(self, 'joint_training', False):
+                from .joint_sampling import radial_weights
+                xy = xy_lookup[key]
+                radius = np.hypot(xy[:,0]-origin_x,xy[:,1]-origin_y)
+                prob = prob*radial_weights(self,radius)
+                prob *= self.opening_policy.facility_mask(purpose,[item[0] for item in pool],self._activity_start_time,self._activity_duration_seconds)
+                if prob.sum() <= 0:
+                    raise RuntimeError('Selected leaf has no eligible open facilities')
+                prob /= prob.sum()
             if getattr(self, '_apply_pt_weights', False):
                 prob = prob*np.asarray([self._pt_facility_weights[item[0]]**self._pt_strength for item in pool])
                 prob /= prob.sum()

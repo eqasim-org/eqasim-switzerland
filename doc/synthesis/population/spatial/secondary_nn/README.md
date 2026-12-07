@@ -19,6 +19,10 @@ uv run -m synpp config_dib_10.yml
 
 ## Distance-free hierarchy-first routing
 
+The default now uses [joint training and a smooth overlapping handoff](joint_model.md),
+with shared person/trip encoders and finer H3 resolution 11 cells. The historical
+separate-expert behavior described below requires `secondary_nn_joint_training: false`.
+
 With `secondary_nn_use_target_distance: false`, the default is now
 `secondary_nn_no_distance_routing: hierarchy`. Train the same four experts without
 any target-distance input. The selector, cross-fitted expert replicas, and selector

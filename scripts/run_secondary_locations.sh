@@ -21,6 +21,9 @@ unset DISPLAY
 repository_directory="$1"
 config_path="$2"
 cd "$repository_directory"
+if [[ "${3:-}" == --joint-snapshot ]]; then
+    exec uv run python scripts/run_secondary_joint.py "$config_path"
+fi
 if [[ -n "${3:-}" ]]; then
     uv run -m synpp "$3"
 fi

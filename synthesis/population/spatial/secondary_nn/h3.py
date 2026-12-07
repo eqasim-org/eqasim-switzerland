@@ -18,12 +18,13 @@ Each point is indexed at every resolution. Nodes below the root are identified
 by their coordinate path, and their polygons are clipped to all ancestors.
 """
 
-H3_LEVELS = [5, 7, 10]
+H3_LEVELS = [5, 7, 11]
 H3_LEVEL_NAMES = [f"level_{i}" for i in range(len(H3_LEVELS))]
 OVGK_CATEGORIES = ['B', 'A', 'C', 'None', 'D']
 H3_DEST_FEATURE_COLUMNS = ["num_statent", "employees", "urban_core", "urban", "education", "shop", "leisure", "sport", "gastronomy", "accommodation", "cultural", "ovgk_share_a", "ovgk_share_b", "ovgk_share_c", "ovgk_share_d", "ovgk_share_none"]
 
 def configure(context):
+    context.config("secondary_nn_spatial_schema_version", 4)
     context.stage("data.osm.secondary_features")
     context.stage("data.statent.statent")
     context.stage("synthesis.population.destinations")
@@ -148,7 +149,9 @@ def execute(context):
 
         logger.info(f"\t\t Processing level {H3_LEVELS[i]} with {len(all_hex)} unique hexagons...")
 
-        all_hex = sorted(all_hex)
+        # Empty origin-only cells are removed below anyway; avoid constructing their geometry and features.
+
+        all_hex = sorted(all_hex.intersection(destinations_unique_hex[f'level_{i}']))
 
         # Project before clipping: projected straight polygon edges must also nest.
 
@@ -323,3 +326,10 @@ def within_ch(context, df, cols1=["origin_x", "origin_y"], cols2=None):
         destination_inside_ch = contains_xy(ch_polygon, df[cols2[0]].values, df[cols2[1]].values)
         inside_ch = inside_ch & destination_inside_ch
     return inside_ch
+
+
+def validate(context):
+    import hashlib
+    from pathlib import Path
+    from . import tools
+    return hashlib.sha256(Path(__file__).read_bytes() + Path(tools.__file__).read_bytes()).hexdigest()

@@ -93,7 +93,7 @@ class NeuralChoiceModel(nn.Module):
         nn.init.normal_(self.utility_head.weight, std=0.1)
         nn.init.zeros_(self.utility_head.bias)
 
-    def forward(self, person_static, person_dynamic, candidate_static, candidate_dynamic):
+    def forward(self, person_static, person_dynamic, candidate_static, candidate_dynamic, person_embedding=None):
         if person_static.ndim == 1:   person_static   = person_static.unsqueeze(0)
         if person_dynamic.ndim == 1:  person_dynamic  = person_dynamic.unsqueeze(0)
         if candidate_static.ndim == 2:  candidate_static  = candidate_static.unsqueeze(0)
@@ -125,7 +125,8 @@ class NeuralChoiceModel(nn.Module):
         if osm_embedding is not None:
             candidate_x = torch.cat([candidate_x.index_select(-1,self._other_indices),osm_embedding],dim=-1)
         batch_size, n_candidates, _ = candidate_x.shape
-        person_embedding = self.person_tower(person_x)
+        if person_embedding is None:
+            person_embedding = self.person_tower(person_x)
         person_embedding = person_embedding[:, None, :].expand(batch_size, n_candidates, self.person_hidden_dim)
 
         fused = torch.cat([candidate_x, person_embedding], dim=-1)
@@ -710,10 +711,13 @@ def predict_choice_proba(model, person_static, person_dynamic, candidate_static,
                 weights = weights.unsqueeze(0)
             if weights.shape[-1] != utilities.shape[-1] or weights.ndim != 2 or weights.shape[0] not in (1, utilities.shape[0]):
                 raise ValueError("Soft destination weights must align with candidate utilities")
-            if not torch.isfinite(weights).all() or not (weights > 0).all():
-                raise ValueError("Soft destination weights must be finite and strictly positive")
+            if not torch.isfinite(weights).all() or not (weights >= 0).all():
+                raise ValueError("Destination weights must be finite and nonnegative")
+            positive = weights > 0
+            existing = torch.ones_like(utilities,dtype=torch.bool) if valid_mask_tensor is None else torch.as_tensor(valid_mask_tensor,dtype=torch.bool,device=dev)
+            valid_mask_tensor = existing & positive
             # Multiplying choice masses is addition in log-utility space, regardless of utility sign.
-            utilities = utilities + weights.log()
+            utilities = utilities + weights.clamp_min(1e-30).log()
         if valid_mask_tensor is not None:
             valid_mask_tensor = torch.as_tensor(valid_mask_tensor, dtype=torch.bool, device=dev)
             if valid_mask_tensor.ndim == 1:

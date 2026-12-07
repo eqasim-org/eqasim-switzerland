@@ -1,5 +1,7 @@
 __pycache__
 tests/
+/analysis/secondary locations/live_training/
+/analysis/secondary locations/results_upper_distance_*/
 cache*
 !mode_choice/selection/cache.py
 output*
