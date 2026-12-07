@@ -7,6 +7,11 @@ import numpy as np
 import torch
 from torch import nn
 from . import joint_candidates, joint_network
+from .joint_learning_rates import (
+    parameter_groups,
+    HeadRateController,
+    update_scheduled_rates,
+)
 from .feature_encoding import (
     CANDIDATE_FEATURES,
 )
@@ -34,6 +39,17 @@ def configure(context):
     context.config("secondary_nn_joint_torch_threads", 4)
     context.config("secondary_nn_joint_learning_rate", 0.001)
     context.config("secondary_nn_joint_patience", 8)
+    for group in ["shared"] + HEADS:
+        context.config("secondary_nn_joint_" + group + "_learning_rate", None)
+    context.config("secondary_nn_joint_head_lr_control", True)
+    context.config("secondary_nn_joint_head_lr_patience", 8)
+    context.config("secondary_nn_joint_head_lr_hold_epochs", 5)
+    context.config("secondary_nn_joint_head_lr_window", 3)
+    context.config("secondary_nn_joint_head_lr_reduction", 0.1)
+    context.config("secondary_nn_joint_head_lr_recovery", 2.0)
+    context.config("secondary_nn_joint_head_lr_minimum_scale", 0.01)
+    context.config("secondary_nn_joint_head_lr_relative_delta", 0.005)
+    context.config("secondary_nn_joint_head_lr_monitor_rows", 4096)
     context.config("secondary_nn_near_mass_weight", 0.5)
     context.config("secondary_nn_near_mass_every", 8)
     context.config("secondary_nn_joint_hierarchy_distance_loss_weight", 0.5)
@@ -88,7 +104,7 @@ def execute(context):
         }
     )
     optimizer = torch.optim.AdamW(
-        models.parameters(),
+        parameter_groups(models, context),
         lr=float(context.config("secondary_nn_joint_learning_rate")),
         weight_decay=0.002,
     )
@@ -98,6 +114,33 @@ def execute(context):
     rng = np.random.default_rng(seed)
     development = np.flatnonzero(~base["holdout"])
     reserved = np.flatnonzero(base["holdout"])
+    controller = None
+    monitor_rows = np.empty(0, dtype=np.int64)
+    if context.config("secondary_nn_joint_head_lr_control"):
+        options = {
+            name: context.config("secondary_nn_joint_head_lr_" + name)
+            for name in [
+                "patience",
+                "hold_epochs",
+                "window",
+                "reduction",
+                "recovery",
+                "minimum_scale",
+                "relative_delta",
+            ]
+        }
+        controller = HeadRateController(HEADS, **options)
+        maximum_monitor = int(context.config("secondary_nn_joint_head_lr_monitor_rows"))
+        if maximum_monitor < 1:
+            raise ValueError(
+                "Head learning-rate monitor requires at least one development row"
+            )
+        monitor_rng = np.random.default_rng(seed + 15485863)
+        monitor_rows = np.sort(
+            monitor_rng.choice(
+                development, min(len(development), maximum_monitor), replace=False
+            )
+        )
     people = np.unique(frame.person_id.to_numpy()[development])
     rng.shuffle(people)
     folds = np.array_split(people, 5)
@@ -121,6 +164,7 @@ def execute(context):
     # Train all heads together; rotating folds never include the reserved stopping people.
 
     for epoch in range(1, max_epochs + 1):
+        stop = False
         if epoch <= min_epochs:
             if (epoch - 1) % 3 == 0:
                 previous_fold = int(
@@ -134,6 +178,10 @@ def execute(context):
             ]
         else:
             validation, training = reserved, development
+        epoch_rates = {
+            group["name"]: float(group["lr"]) for group in optimizer.param_groups
+        }
+        train_heads, validation_heads, monitor_heads = {}, {}, {}
         train_loss = run_epoch(
             models,
             packs,
@@ -146,6 +194,7 @@ def execute(context):
             rng,
             optimizer,
             calibration,
+            metrics=train_heads,
         )
         valid_loss = run_epoch(
             models,
@@ -158,14 +207,45 @@ def execute(context):
             context,
             rng,
             calibration=calibration,
+            metrics=validation_heads,
         )
+        if controller is not None and epoch > min_epochs:
+            # Measure the same development subset without dropout or optimizer updates.
+
+            run_epoch(
+                models,
+                packs,
+                static,
+                dynamic,
+                weights,
+                target,
+                monitor_rows,
+                context,
+                rng,
+                metrics=monitor_heads,
+            )
+        events = []
+        if epoch > min_epochs:
+            if controller is not None:
+                events = controller.update(epoch, monitor_heads, validation_heads)
+            update_scheduled_rates(optimizer, scheduler, valid_loss, controller)
         history.append(
             dict(
                 epoch=epoch,
                 train=train_loss,
                 validation=valid_loss,
                 validation_fold=previous_fold if epoch <= min_epochs else -1,
-                learning_rate=float(optimizer.param_groups[0]["lr"]),
+                learning_rate=epoch_rates["shared"],
+                learning_rates=epoch_rates,
+                next_learning_rates={
+                    group["name"]: float(group["lr"])
+                    for group in optimizer.param_groups
+                },
+                train_heads=train_heads,
+                validation_heads=validation_heads,
+                training_eval_heads=monitor_heads,
+                head_lr_events=events,
+                head_lr_state=controller.snapshot() if controller is not None else None,
             )
         )
         LOGGER.info(
@@ -176,7 +256,6 @@ def execute(context):
             valid_loss,
         )
         if epoch > min_epochs:
-            scheduler.step(valid_loss)
             if valid_loss < best - 0.0001:
                 best, best_epoch, stale = valid_loss, epoch, 0
                 best_state = {
@@ -185,8 +264,36 @@ def execute(context):
                 }
             else:
                 stale += 1
-            if stale >= int(context.config("secondary_nn_joint_patience")):
-                break
+            for event in events:
+                LOGGER.info("Head learning-rate adjustment: %s", event)
+            if events:
+                stale = 0
+            if (
+                stale >= int(context.config("secondary_nn_joint_patience"))
+                and not (controller is not None and controller.settling(epoch))
+                and (
+                    controller is None
+                    or epoch - min_epochs >= controller.window + controller.patience
+                )
+            ):
+                stop = True
+
+        # Save per-head diagnostics during training, before the stage completes.
+
+        progress_path = Path(context.path()) / "training_progress.json"
+        temporary_path = progress_path.with_suffix(".tmp")
+        temporary_path.write_text(
+            json.dumps(dict(epochs=history, best_epoch=best_epoch), indent=2)
+        )
+        temporary_path.replace(progress_path)
+        LOGGER.info(
+            "Joint head losses | train_eval %s | validation %s | rates %s",
+            monitor_heads,
+            validation_heads,
+            epoch_rates,
+        )
+        if stop:
+            break
     if best_state is None:
         raise RuntimeError("No reserved-validation checkpoint was evaluated")
     models.load_state_dict(best_state)
@@ -223,13 +330,16 @@ def execute(context):
                 shared_person_encoder=True,
                 shared_trip_encoder=True,
                 shared_radial_head=True,
+                head_lr_control=controller is not None,
+                head_lr_monitor_rows=monitor_rows.tolist(),
                 matching_audit=base["matching_audit"],
                 schema_fingerprint=validate(context),
                 hierarchy_distance_loss=dict(
                     weight=distance_weight,
-                    enabled=bool(context.config("secondary_nn_use_target_distance")) and distance_weight > 0,
+                    enabled=bool(context.config("secondary_nn_use_target_distance"))
+                    and distance_weight > 0,
                     kind="relative_cell_range_huber",
-                    underestimation_factor=2.0,
+                    underestimation_factor=1.0,
                 ),
                 observations={head: len(pack["rows"]) for head, pack in packs.items()},
             ),
@@ -327,6 +437,7 @@ def run_epoch(
     rng,
     optimizer=None,
     calibration=None,
+    metrics=None,
 ):
     from .distribution_scores import discrete_crps
     from .joint_distance import relative_range_penalty
@@ -352,6 +463,7 @@ def run_epoch(
     ]
     rows = np.concatenate(blocks)
     total, count, offset, step = 0.0, 0, 0, 0
+    head_totals = {head: [0.0, 0.0] for head in models}
     with torch.set_grad_enabled(optimizer is not None):
         while offset < len(rows):
             size = min(maximum, len(rows) - offset)
@@ -441,9 +553,11 @@ def run_epoch(
                     sample_weights = weights[indices] * taper
                 else:
                     sample_weights = weights[indices]
-                objective = objective + (values * sample_weights).sum() / weights[
-                    indices
-                ].sum().clamp_min(1e-6)
+                numerator = (values * sample_weights).sum()
+                denominator = weights[indices].sum().clamp_min(1e-6)
+                objective = objective + numerator / denominator
+                head_totals[head][0] += float(numerator.detach())
+                head_totals[head][1] += float(denominator)
             if (
                 calibration is not None
                 and step % int(context.config("secondary_nn_near_mass_every")) == 0
@@ -465,6 +579,13 @@ def run_epoch(
                 optimizer.step()
             total += float(objective.detach()) * size
             count += size
+    if metrics is not None:
+        metrics.update(
+            {
+                head: numerator / denominator if denominator > 0 else None
+                for head, (numerator, denominator) in head_totals.items()
+            }
+        )
     return total / max(count, 1)
 
 

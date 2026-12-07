@@ -50,8 +50,8 @@ the minimum and maximum possible distance from the trip origin, expanded by the
 catalogue matching tolerance. This conservative interval avoids penalizing a large
 region merely because its representative point does not match the target radius.
 If the target is outside the interval, the expected relative Huber penalty is
-added to the head's negative log likelihood. Cells wholly too close receive twice
-the penalty of equally distant overshooting cells. The default weight is
+added to the head's negative log likelihood. Cells wholly too close receive the same
+penalty as equally distant overshooting cells. The default weight is
 `secondary_nn_joint_hierarchy_distance_loss_weight: 0.5`; zero disables it.
 Neither this penalty nor its prepared arrays are used without a distance input.
 The intervals are conservative geographic bounds, not guarantees that an eligible
@@ -147,3 +147,70 @@ history, and reports a person-held-out subset separately from fitted-data replay
 
 These changes improve model consistency and resolution; improvement in real
 behavior and generalization must be checked in the completed held-out comparison.
+
+## Independent learning rates for private heads
+
+The shared encoders, fusion and radial head occupy one AdamW parameter group.
+Each of the four private heads has its own group; shared parameters are included
+exactly once. All groups inherit `secondary_nn_joint_learning_rate` (0.001)
+unless individually overridden:
+
+```yaml
+secondary_nn_joint_shared_learning_rate: 0.001
+secondary_nn_joint_regional_learning_rate: 0.001
+secondary_nn_joint_subregional_learning_rate: 0.001
+secondary_nn_joint_local_learning_rate: 0.001
+secondary_nn_joint_short_learning_rate: 0.001
+```
+
+`secondary_nn_joint_head_lr_control: true` enables an adaptive controller inspired
+by [MAGPIE's head-specific stopping and resurrection](https://aclanthology.org/2024.lrec-main.952.pdf).
+Our controller changes learning rates instead of freezing private heads. Shared
+layers keep learning, and every head continues to contribute its full loss gradient
+to them. The inference architecture and destination policies do not change.
+
+Automatic decisions start only after the rotating-fold warmup, on fixed stopping
+people. A separate fixed subset of development rows is evaluated with dropout
+disabled and without optimizer updates. This subset never includes stopping or
+test people. Its maximum size is
+`secondary_nn_joint_head_lr_monitor_rows` (4096). Per-head training/validation
+metrics are globally survey-weighted; short-range taper weights retain their
+training definition. The periodic hierarchy-calibration term stays separate
+from per-head metrics.
+
+The controller uses three-epoch averages and a relative change threshold of 0.5%
+(with an absolute floor of 0.0001). If a head has not improved for eight monitored
+observations, validation worsens and training improves, its private learning rate
+is multiplied by 0.1. A minimum five-epoch hold follows. Stable losses keep that
+rate; further reductions require additional overfitting relative to the latest
+transition. If both losses instead worsen beyond their transition baseline,
+the controller tries recovery by multiplying the rate by two, capped at the
+current normal scheduled rate. This is a heuristic for adaptation to a changing
+shared representation, not proof of representation drift.
+
+The controls are:
+
+| Option suffix after `secondary_nn_joint_head_lr_` | Default |
+| --- | ---: |
+| `patience` | 8 |
+| `hold_epochs` | 5 |
+| `window` | 3 |
+| `reduction` | 0.1 |
+| `recovery` | 2.0 |
+| `minimum_scale` | 0.01 |
+| `relative_delta` | 0.005 |
+
+The global plateau scheduler adjusts each group's normal rate; temporary private
+multipliers are applied afterwards. Recovery therefore cannot undo a global rate
+reduction. Early stopping allows the initial monitoring window plus patience,
+resets its counter after rate transitions, and waits through the hold period.
+The configured maximum epoch count remains a hard limit. Final selection restores
+one complete best checkpoint using the combined validation objective; it does not
+combine heads and encoders from incompatible epochs. This controller does not
+promise that every head reaches its individual optimum.
+
+Each epoch logs private/shared rates, per-head losses, controller states and rate
+changes. `training_progress.json` is replaced atomically after each epoch for live
+inspection; `training_history.json` contains the completed history and monitor
+row indices. Disable the controller to skip the extra development evaluation;
+individually configured learning rates remain available.
