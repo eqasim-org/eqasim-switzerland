@@ -49,6 +49,8 @@ def configure(context):
             context.stage("synthesis.population.spatial.secondary_nn.short_trip_classifier")
     context.config("random_seed")
     context.config("threads", volatile=True)
+    context.config("secondary_nn_assignment_torch_threads", 2)
+    context.config("secondary_nn_inference_device", "auto", volatile=True)
     context.config("secondary_nn_hierarchy_short_threshold_m", 1600.0)
     context.config("secondary_nn_short_trip_threshold_m", SHORT_RANGE_MODEL_THRESHOLD)
     context.config("secondary_nn_short_query_radius_m", 200.0)
@@ -142,8 +144,12 @@ def execute(context):
 
     # chunk by person_id to ensure all trips of a person are processed together, and to enable efficient parallelization without shared state
     logger.info("Assigning secondary locations with secondary_nn")
-    worker_torch_threads = 2
+    worker_torch_threads = min(int(context.config("threads")), max(1,int(context.config("secondary_nn_assignment_torch_threads"))))
     num_processes = max(1, int(context.config("threads")/worker_torch_threads))
+    if wrapper.c.model._device.type == 'cuda':
+        num_processes = 1
+        logger.info("CUDA inference uses one GPU owner instead of replicating models in worker processes")
+    logger.info("Secondary inference: %d workers x %d PyTorch threads (budget %d)",num_processes,worker_torch_threads,context.config("threads"))
     chunk_size_persons = max(1, int(_CHUNCK_SIZE_PERSONS))    
     progress_flush_persons = max(1, int(_WORKER_PROGRESS_FLUSH_EVERY))
 
@@ -373,7 +379,7 @@ def _init_location_worker(wrapper, worker_torch_threads, enable_mkldnn,
 
     if worker_torch_threads is not None and int(worker_torch_threads) > 0:
         torch.set_num_threads(int(worker_torch_threads))
-        torch.set_num_interop_threads(int(worker_torch_threads))
+        torch.set_num_interop_threads(1)
 
     # torch.compile artifacts do not survive pickling, so spawn workers must compile their own copy.
     # Fork workers can inherit the compiled wrapper from the parent process.

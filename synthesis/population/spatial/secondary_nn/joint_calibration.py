@@ -5,6 +5,7 @@ import torch
 from scipy.spatial import cKDTree
 from .joint_network import LogGeometryScaler
 from .joint_geometry import soft_chain_weights
+from .joint_distance import cell_log_distance_prior
 
 
 class HierarchyCalibration:
@@ -32,7 +33,7 @@ class HierarchyCalibration:
         self.cache = {}
 
     def distribution(self, models, head, row_id, candidates, static, dynamic):
-        key = (head, int(row_id), tuple(candidates))
+        key = (head, int(row_id), tuple(candidates), str(static.device))
         if key not in self.cache:
             row = self.base["frame"].iloc[row_id]
             pack = self.packs[head]
@@ -73,19 +74,31 @@ class HierarchyCalibration:
                     pack["cell_radii"][candidates],
                 )
             )
+            if pack.get("distance_prior") is not None:
+                bias += cell_log_distance_prior(
+                    pack["bounds"][candidates],
+                    row.origin_x,
+                    row.origin_y,
+                    row.target_distance,
+                    pack["distance_prior"],
+                )
             if len(self.cache) >= 256:
                 self.cache.clear()
             self.cache[key] = (
-                torch.as_tensor(self.geometry.transform(geom))[None],
-                torch.as_tensor(bias),
-                torch.as_tensor(radius),
+                torch.as_tensor(self.geometry.transform(geom), device=static.device)[
+                    None
+                ],
+                torch.as_tensor(bias, device=static.device),
+                torch.as_tensor(radius, device=static.device),
             )
         geometry, bias, radius = self.cache[key]
         logits = (
             models[head](
                 static[row_id : row_id + 1],
                 dynamic[row_id : row_id + 1],
-                self.packs[head]["static_tensor"][candidates][None],
+                self.packs[head]["static_tensor"][
+                    torch.as_tensor(candidates, device=static.device)
+                ][None],
                 geometry,
             )[0]
             + bias
@@ -135,7 +148,7 @@ class HierarchyCalibration:
                 mass = mass + root_p[root_offsets[root]] * mid_p[j] * (
                     leaf_p[:, None] * (radius[:, None] <= thresholds)
                 ).sum(0)
-        observed = (row.target_distance <= thresholds).float()
+        observed = thresholds.ge(float(row.target_distance)).float()
         return torch.nn.functional.binary_cross_entropy(
             mass.clamp(1e-9, 1.0 - 1e-7), observed
         )

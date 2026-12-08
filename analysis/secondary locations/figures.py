@@ -36,13 +36,13 @@ def panel(ax, label):
     ax.set_axisbelow(True)
 
 
-def ecdf(ax, values, weights, label, color, linestyle='-'):
+def ecdf(ax, values, weights, label, color, linestyle='-', zero_visible=False):
     order = np.argsort(np.asarray(values))
     v, w = np.asarray(values)[order], np.asarray(weights)[order]
     # Keep endpoints and all essential quantiles without rendering millions of vertices.
     probability = np.cumsum(w) / w.sum()
     indices = np.unique(np.r_[0, np.searchsorted(probability, np.linspace(0, 1, 2501)).clip(0, len(v)-1), len(v)-1])
-    ax.plot(np.maximum(v[indices], .001), probability[indices], label=label, color=color, lw=1.5, ls=linestyle)
+    ax.plot(v[indices] if zero_visible else np.maximum(v[indices], .001), probability[indices], label=label, color=color, lw=1.5, ls=linestyle)
 
 
 def distance_figure(datasets, summary, directory):
@@ -118,18 +118,25 @@ def transition_figure(table, datasets, directory):
 
 
 def activity_figure(person_tables, directory):
-    fig, axes = plt.subplots(1, 2, figsize=(7.3, 3.0))
-    for name, all_people in person_tables.items():
-        f = all_people.loc[all_people.secondary_legs >= 2]
-        if f.empty: continue
-        ecdf(axes[0], f.radius_gyration_km, f.weight, LABELS[name], COLORS[name])
-        ecdf(axes[1], f.revisit_share_250m, f.weight, LABELS[name], COLORS[name])
-    axes[0].set(xscale='log', xlim=(.01, 100), xlabel='Secondary activity-space radius of gyration (km)', ylabel='Weighted share of persons')
-    axes[1].set(xlim=(0, 1), xlabel='Repeated-visit share (250 m spatial cells)')
-    axes[1].legend(fontsize=7)
-    for i, ax in enumerate(axes): panel(ax, string.ascii_lowercase[i])
+    fig, axes = plt.subplots(1,3,figsize=(10.5,3.1))
+    for name,all_people in person_tables.items():
+        f = all_people.loc[all_people.spatial_secondary_legs>=2]
+        if not f.empty:
+            ecdf(axes[0],f.radius_gyration_km,f.weight,LABELS[name],COLORS[name],zero_visible=True)
+            ecdf(axes[1],f.revisit_share_250m,f.weight,LABELS[name],COLORS[name],zero_visible=True)
+        totals = all_people.loc[all_people.secondary_legs>=2]
+        if not totals.empty:
+            ecdf(axes[2],totals.total_secondary_leg_km,totals.weight,LABELS[name],COLORS[name],zero_visible=True)
+    axes[0].set_xscale('symlog',linthresh=.01)
+    axes[0].set(xlim=(0,100),xlabel='Secondary-destination radius of gyration (km)',ylabel='Weighted share of persons')
+    axes[0].set_xticks([0,.01,.1,1,10,100],['0','0.01','0.1','1','10','100'])
+    axes[1].set(xlim=(0,1),xlabel='Repeated-visit share (250 m spatial cells)')
+    axes[2].set_xscale('symlog',linthresh=.01)
+    axes[2].set(xlim=(0,500),xlabel='Total secondary-arrival-leg distance (km)')
+    axes[1].legend(fontsize=6)
+    for i,ax in enumerate(axes): panel(ax,string.ascii_lowercase[i])
     fig.tight_layout()
-    save(fig, directory, '05_person_level_activity_spaces')
+    save(fig,directory,'05_person_level_activity_spaces')
 
 
 def replay_figure(observed, predictions, directory):

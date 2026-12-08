@@ -100,19 +100,36 @@ def standardized_contrast(datasets, dimension, low, high, strata, min_people=10)
 
 
 def activity_spaces(frame):
-    f = frame[['person_id', 'weight', 'destination_x', 'destination_y', 'distance_km', 'home_distance_km']].copy()
-    # Local coordinates prevent catastrophic cancellation of large LV95 squares.
-    f['x'] = (f.destination_x - 2600000.) / 1000
-    f['y'] = (f.destination_y - 1200000.) / 1000
-    f['r2'] = f.x ** 2 + f.y ** 2
-    f['cell'] = (np.floor(f.destination_x / 250).astype('int64') * 100000
-                  + np.floor(f.destination_y / 250).astype('int64'))
-    out = f.groupby('person_id', observed=True).agg(weight=('weight', 'first'), secondary_legs=('person_id', 'size'),
-        total_secondary_leg_km=('distance_km', 'sum'), max_home_distance_km=('home_distance_km', 'max'),
-        x=('x', 'mean'), y=('y', 'mean'), r2=('r2', 'mean'), unique_cells_250m=('cell', 'nunique'))
-    out['radius_gyration_km'] = np.sqrt(np.maximum(out.r2 - out.x ** 2 - out.y ** 2, 0))
-    out['revisit_share_250m'] = 1 - out.unique_cells_250m / out.secondary_legs
-    return out.drop(columns=['x', 'y', 'r2']).reset_index()
+    # Distance totals use the same coordinate/loop/reported-distance policy as assignment.
+
+    reference = frame['dataset'].eq('survey') if 'dataset' in frame else pd.Series(False,index=frame.index)
+    valid = np.ones(len(frame),bool)
+    distances = frame.distance_km.copy()
+    if reference.any():
+        from synthesis.population.spatial.secondary_nn.trip_distances import distance_observations
+        observed = distance_observations(frame.loc[reference])
+        distances.loc[reference] = observed.reference_distance_m/1000.
+        valid[reference.to_numpy()] = (observed.coordinate_valid | observed.loop_at_origin).to_numpy()
+    totals = frame.assign(_reference_distance=distances).groupby('person_id',observed=True).agg(
+        weight=('weight','first'),secondary_legs=('person_id','size'),
+        total_secondary_leg_km=('_reference_distance','sum'))
+
+    # A reported length cannot determine an endpoint or a spatial radius without a direction.
+
+    f = frame.loc[valid,['person_id','destination_x','destination_y','home_distance_km']].copy()
+    f['x'] = (f.destination_x-2600000.)/1000
+    f['y'] = (f.destination_y-1200000.)/1000
+    f['r2'] = f.x**2+f.y**2
+    f['cell'] = np.floor(f.destination_x/250).astype('int64')*100000+np.floor(f.destination_y/250).astype('int64')
+    spatial = f.groupby('person_id',observed=True).agg(
+        spatial_secondary_legs=('person_id','size'),max_home_distance_km=('home_distance_km','max'),
+        x=('x','mean'),y=('y','mean'),r2=('r2','mean'),unique_cells_250m=('cell','nunique'))
+    spatial['radius_gyration_km'] = np.sqrt(np.maximum(spatial.r2-spatial.x**2-spatial.y**2,0))
+    spatial['revisit_share_250m'] = 1-spatial.unique_cells_250m/spatial.spatial_secondary_legs
+    out = totals.join(spatial.drop(columns=['x','y','r2']))
+    out['spatial_secondary_legs'] = out.spatial_secondary_legs.fillna(0).astype(int)
+    out['excluded_spatial_legs'] = out.secondary_legs-out.spatial_secondary_legs
+    return out.reset_index()
 
 
 def transition_table(datasets):

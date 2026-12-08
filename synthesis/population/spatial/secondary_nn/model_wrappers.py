@@ -79,6 +79,7 @@ def _freeze_candidate_attr_map(attr_map, max_candidates=None, candidate_static_s
             "static_features": static_features,
             "scaled_static_features_torch": torch.tensor(_ss, dtype=torch.float32).unsqueeze(0),
             **({"policy_cell_radii": np.asarray(attrs["policy_cell_radii"])} if "policy_cell_radii" in attrs else {}),
+            **({"policy_bounds": np.asarray(attrs["policy_bounds"])} if "policy_bounds" in attrs else {}),
         }
     return frozen
 
@@ -648,7 +649,7 @@ class ShortRangeChoiceWrapper:
             if return_distribution:
                 return [], np.empty(0)
             raise RuntimeError('No eligible open short-range candidates')
-        candidate_static_scaled = self.scaled_static_features_torch.index_select(1, index_tensor)
+        candidate_static_scaled = self.scaled_static_features_torch.index_select(1, index_tensor.to(self.scaled_static_features_torch.device))
 
         candidate_dynamic = self._build_candidate_dynamic(
             home_x=home_x,
@@ -791,6 +792,7 @@ class HierarchicalLocationChoiceModel:
             obj.joint_training = True
             obj.opening_policy = payload['opening_policy']
             obj.local_query_radius_m = payload['query_radius_m']
+            obj.distance_prior = payload.get('distance_prior')
             routing = 'hierarchy'
         else:
             regional_model_path, _, _ = context.stage("synthesis.population.spatial.secondary_nn.regional_model")
@@ -850,8 +852,28 @@ class HierarchicalLocationChoiceModel:
             if (not np.isfinite([obj.short_distance_sigma_fraction, obj.short_distance_sigma_min_m]).all()
                     or min(obj.short_distance_sigma_fraction, obj.short_distance_sigma_min_m) <= 0):
                 raise ValueError("Short-range distance kernel widths must be finite and positive")
+        try:
+            requested_device = context.config('secondary_nn_inference_device') or 'cpu'
+        except PipelineError:
+            requested_device = 'cpu'
+        obj.to_device(requested_device)
         return obj
-    
+
+    def to_device(self, requested='auto'):
+        from .joint_runtime import select_device
+        device = select_device(requested)
+        for wrapper in self.wrappers.values():
+            wrapper.model.to(device)
+            wrapper.model._device = device
+            wrapper.model.eval()
+            if hasattr(wrapper,'scaled_static_features_torch'):
+                wrapper.scaled_static_features_torch = wrapper.scaled_static_features_torch.to(device)
+            for name in ['level1_candidate_attributes_by_level0','level2_candidate_attributes_by_level1']:
+                for attributes in getattr(wrapper,name,{}).values():
+                    attributes['scaled_static_features_torch'] = attributes['scaled_static_features_torch'].to(device)
+        self.log('Inference device: '+str(device))
+        return self
+
     def build_candidates_and_trees(self, context):
         h3_data, h3_geo, h3_tree = context.stage("synthesis.population.spatial.secondary_nn.h3")
         self._validate_coordinate_tree(h3_tree)
@@ -1020,6 +1042,11 @@ class HierarchicalLocationChoiceModel:
             chain = soft_chain_weights(np.hypot(x-hx,y-hy),np.hypot(x-wx,y-wy),np.hypot(x-ox,y-oy),
                 self._joint_chain_state,radii)
             result *= np.pad(chain,(0,len(result)-len(chain)),constant_values=1.)
+            if level != 'short' and self.use_target_distance and getattr(self,'distance_prior',None) is not None:
+                from .joint_distance import cell_log_distance_prior
+                bounds = self.c.policy_bounds if level == 'coarse' else attrs['policy_bounds']
+                distance_weight = np.exp(cell_log_distance_prior(bounds,ox,oy,self._joint_target_distance,self.distance_prior))
+                result *= np.pad(distance_weight,(0,len(result)-len(distance_weight)),constant_values=1.)
         return result
 
     @classmethod
@@ -1311,8 +1338,9 @@ class HierarchicalLocationChoiceModel:
         if getattr(self, 'joint_training', False):
             self._joint_chain_state = chain_state_vector
             self._joint_locations = (home_x,home_y,work_x,work_y,origin_x,origin_y)
+            self._joint_target_distance = target_distance
             with torch.no_grad():
-                embedding = self.c.model.person_tower(torch.as_tensor(person_matrix,dtype=torch.float32))
+                embedding = self.c.model.person_tower(torch.as_tensor(person_matrix,dtype=torch.float32,device=self.c.model._device))
                 self._joint_radial_coefficients = self.c.model.radial_head(embedding).detach().cpu().numpy()[0]
 
         self._current_origin_detour_index = int(

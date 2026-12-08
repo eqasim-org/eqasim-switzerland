@@ -119,7 +119,7 @@ def test_replay_prepares_common_income_and_chain_inputs_once(monkeypatch):
     import geopandas as gpd
     from shapely.geometry import box
     cohort = pd.DataFrame({'person_id':[1], 'trip_id':[1], 'origin_x':[1.], 'origin_y':[2.],
-                          'purpose':['shop'], 'origin_purpose':['home']})
+                          'purpose':['shop'], 'origin_purpose':['home'], 'arrival_time':[600.]})
     chains = pd.DataFrame({'person_id':[1],'trip_id':[1],'activity_chain':[np.ones(6)],'target_distance':[100.], 'chain_state':[np.zeros(17)]})
     persons = pd.DataFrame({'person_id':[1],'age':[30],'sex':[0],'employed':[1], 'income_class':[3],
                            'car_availability':[0], 'home_x':[1.],'home_y':[2.],'work_x':[3.],'work_y':[4.]})
@@ -135,6 +135,7 @@ def test_replay_prepares_common_income_and_chain_inputs_once(monkeypatch):
     assert inputs.iloc[0].income_class == 3
     assert inputs.iloc[0].car_availability == 1
     assert inputs.iloc[0].target_distance == 100
+    assert inputs.iloc[0].activity_start_time == 600.
 
     assert inputs.iloc[0].pt_ga == 1
     assert inputs.iloc[0].bike_available == 1

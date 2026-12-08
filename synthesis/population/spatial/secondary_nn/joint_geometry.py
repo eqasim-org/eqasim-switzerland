@@ -7,15 +7,20 @@ from .chain_state import CHAIN_STATE_FEATURES
 def cell_distance_bounds(bounds, origin_x, origin_y, uncertainty_m=0.0):
     """Conservative radial support of cell boxes, including catalogue label uncertainty."""
     bounds = np.asarray(bounds, dtype=np.float64)
-    dx = np.maximum(np.maximum(bounds[:, 0] - origin_x, origin_x - bounds[:, 2]), 0.0)
-    dy = np.maximum(np.maximum(bounds[:, 1] - origin_y, origin_y - bounds[:, 3]), 0.0)
-    far_x = np.maximum(abs(bounds[:, 0] - origin_x), abs(bounds[:, 2] - origin_x))
-    far_y = np.maximum(abs(bounds[:, 1] - origin_y), abs(bounds[:, 3] - origin_y))
-    return np.column_stack(
+    dx = np.maximum(
+        np.maximum(bounds[..., 0] - origin_x, origin_x - bounds[..., 2]), 0.0
+    )
+    dy = np.maximum(
+        np.maximum(bounds[..., 1] - origin_y, origin_y - bounds[..., 3]), 0.0
+    )
+    far_x = np.maximum(abs(bounds[..., 0] - origin_x), abs(bounds[..., 2] - origin_x))
+    far_y = np.maximum(abs(bounds[..., 1] - origin_y), abs(bounds[..., 3] - origin_y))
+    return np.stack(
         [
             np.maximum(0.0, np.hypot(dx, dy) - uncertainty_m),
             np.hypot(far_x, far_y) + uncertainty_m,
-        ]
+        ],
+        axis=-1,
     ).astype(np.float32)
 
 

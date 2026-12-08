@@ -477,3 +477,20 @@ different saved report. This reads caches without running the models.
 See the [14 November investigation](investigation_20261114.md) for findings and
 prioritized experiments. Audit errors score individual draws; the report's
 paired error averages repeated distances before scoring each trip.
+
+## Activity-space distance and coordinate validity
+
+The activity-space figure distinguishes spatial radius from travel distance.
+Survey leg-distance totals use the assignment policy: positive coordinate
+separation first, explicit coincident loop modes remain zero, and other coincident
+endpoints use reported distance divided by 1.3. Unresolved endpoints are excluded
+from spatial radius and revisit calculations because length alone cannot recover
+an endpoint direction. Those panels require at least two reliable spatial arrivals;
+the distance-total panel requires at least two secondary legs. Coverage exclusions
+are written to `tables/activity_space_coverage.csv`.
+
+A person can legitimately have zero radius of gyration after repeated visits to
+one destination. Those zeros are retained and displayed on an axis including
+zero; no artificial positive offset is applied to the activity-space curves.
+The added total-secondary-arrival-distance panel includes the reported-distance
+fallback and must not be interpreted as a complete daily travel-distance total.

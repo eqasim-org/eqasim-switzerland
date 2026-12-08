@@ -16,7 +16,8 @@ module load maven
 module load eth_proxy
 export MAVEN_USE_ENV_PROXY=true
 export CC=gcc CXX=g++
-export OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 NUMEXPR_NUM_THREADS=2
+export OPENBLAS_NUM_THREADS=2 NUMEXPR_NUM_THREADS=2
+export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-2}" MKL_NUM_THREADS="${SLURM_CPUS_PER_TASK:-2}"
 unset DISPLAY
 repository_directory="$1"
 config_path="$2"

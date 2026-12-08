@@ -214,3 +214,111 @@ changes. `training_progress.json` is replaced atomically after each epoch for li
 inspection; `training_history.json` contains the completed history and monitor
 row indices. Disable the controller to skip the extra development evaluation;
 individually configured learning rates remain available.
+
+## Soft target-distance compatibility during hierarchy choices
+
+`secondary_nn_joint_distance_prior: true` adds a symmetric geometry-based offset
+to regional, subregional and fine-cell utilities when distance is supplied. The
+same offset is used in training, hierarchy calibration and prediction. Distance
+outside a cell's conservative radial range incurs a Gaussian penalty, with scale
+`max(100 m, secondary_nn_joint_distance_prior_sigma_fraction * target)`; the
+fraction defaults to 0.1. Multipliers have a positive floor
+`secondary_nn_joint_distance_prior_floor` (0.001), so eligibility is not hard-masked.
+The ranges include catalogue matching uncertainty. This lets distance influence
+choices before committing to a fine cell. Existing short-range facility scoring
+is retained. No-distance models do not use this prior.
+
+Settings and cell bounds are saved with the joint checkpoint. Historical
+checkpoints without this field keep their original inference behavior. The prior
+is computed from cached cell bounds, without new spatial joins or routing.
+
+For the 48-CPU controller experiment, training is explicitly configured with
+`secondary_nn_joint_torch_threads: 48`. Its larger minibatches (256 observations,
+65,536 padded-candidate budget) amortize small-network thread overhead. Inference
+uses 24 workers with two PyTorch threads each; its per-worker count is configurable
+as `secondary_nn_assignment_torch_threads`. Logs and training history record the
+actual PyTorch training thread setting. A larger thread count permits parallel
+work; it does not guarantee full CPU utilization for every small operation.
+
+## CUDA and resumable training
+
+The project keeps CPU PyTorch as its default `uv` dependency group. CUDA is an
+optional extra, installed in a separate project environment so existing CPU jobs
+are unaffected:
+
+```bash
+UV_PROJECT_ENVIRONMENT=.venv-cuda uv sync --no-default-groups --extra cuda
+```
+
+`secondary_nn_joint_device: auto` selects an available, working CUDA device,
+otherwise CPU. Explicit `cpu` and `cuda` are supported; explicit CUDA fails clearly
+if unavailable. Reusable person and candidate tensors stay on the selected device.
+Fixed distance-prior offsets are prepared once in the consuming stage, rather
+than reconstructed every epoch. Batch metrics are accumulated on the device
+before transferring summaries. Training history records device and phase timings.
+Inference checkpoints are exported on CPU and can be loaded by CPU-only jobs.
+
+`secondary_nn_inference_device: auto` also supports device selection. GPU
+inference has one model owner rather than one CUDA model per CPU worker. The
+existing sequential sampler is still used; compare its throughput against the
+parallel CPU assignment before selecting a backend. `cpu` remains an explicit
+option when CPU workers provide better total throughput.
+
+Training saves an atomic checkpoint **every 10 complete epochs**, and at early
+stopping or the final epoch, including
+current and best weights, optimizer, scheduler, per-head controller and random
+states. The default directory is `secondary_nn_checkpoints/` directly inside the
+existing pipeline working directory, outside disposable stage directories.
+Synpp can therefore invalidate a stage without deleting its resumable state.
+`secondary_nn_joint_checkpoint_every` controls the interval (default 10); an
+abrupt interruption can lose up to that many epochs. Lightweight JSON progress
+diagnostics still update every epoch.
+`secondary_nn_joint_checkpoint_directory` overrides this directory.
+
+`secondary_nn_joint_resume: true` resumes a compatible checkpoint automatically.
+Identity checks cover model/helper code, input features and prepared-array
+identities, and training settings. Changing the objective or inputs starts a new
+checkpoint file; changing device, thread count or maximum epoch count is allowed.
+Cross-device execution is portable but not guaranteed bitwise identical. Set
+resume to false to restart deliberately. Earlier runs that did not save weights
+cannot be recovered from loss logs alone.
+
+To benchmark the cached inputs without rebuilding the population:
+
+```bash
+sbatch --output=logs/secondary_gpu_benchmark_%j.log \
+  scripts/run_secondary_gpu_benchmark.sh "$PWD" /path/to/existing/config.yml
+```
+
+The benchmark warms the same observations before comparing CPU/GPU training,
+with and without hierarchy calibration, and sequential inference on identical
+model weights. Results are written under `secondary_nn_benchmarks/` in the
+**same working directory**, not in a new pipeline cache. GPU resources and host
+memory are explicit in the launcher; memory is requested per CPU.
+
+`scripts/run_secondary_cuda.sh` launches the focused cached-input runner using
+the CUDA environment. It requests one GPU, 8 CPUs, 8G per CPU and four hours by
+default, and has no CPU-only node constraint. Choose training/inference stages
+through the supplied config. Existing CPU launchers keep the default environment.
+
+`secondary_nn_joint_preload_arrays: true` loads prepared training arrays into RAM
+once. The current Swiss sample needs about 1.3 GB for these arrays, avoiding
+repeated random reads from network-backed memory maps. Set it to false to retain
+memory mapping on memory-constrained machines.
+
+A warmed 24-batch benchmark on the cached Swiss sample measured 4.29 seconds on
+eight CPU threads versus 1.07 seconds on an RTX 2080 Ti, including hierarchy
+calibration. Sequential inference on 64 trips took 0.39 seconds on CPU and 0.44
+seconds on GPU. These are bounded throughput measurements, not full-run timing
+estimates. The workflow below therefore trains on GPU, then assigns with parallel
+CPU workers; the report waits for successful assignment:
+
+```bash
+uv run python scripts/submit_secondary_gpu.py /path/to/existing/nn_config.yml \
+  --rda-config /path/to/rda_config.yml \
+  --no-distance-config /path/to/nn_no_distance_config.yml
+```
+
+This writes focused configuration manifests under `logs/` and reuses the supplied
+NN working directory and prepared prerequisites. It verifies those prerequisites
+before submitting jobs. Add `--dry-run` to check the manifests without submission.

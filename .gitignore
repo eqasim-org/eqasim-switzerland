@@ -1,4 +1,5 @@
 __pycache__
+/.venv-cuda/
 tests/
 /analysis/secondary locations/live_training/
 /analysis/secondary locations/results_upper_distance_*/
@@ -121,3 +122,5 @@ doc/presentations
 !/sumo/functions/routing/
 !/sumo/functions/routing/*.py
 !/sumo/functions/scenario/network/cache.py
+!/scripts/run_secondary_gpu_benchmark.sh
+!/scripts/run_secondary_cuda.sh

@@ -2,11 +2,27 @@
 
 import json
 import logging
+import time
 from pathlib import Path
 import numpy as np
 import torch
 from torch import nn
 from . import joint_candidates, joint_network
+from .joint_runtime import (
+    select_device,
+    synchronize,
+    training_signature,
+    checkpoint_file,
+    save_training_state,
+    restore_training_state,
+    cpu_state,
+    prepare_runtime_bias,
+)
+from .joint_distance import (
+    configure_distance_prior,
+    distance_prior_settings,
+    cell_log_distance_prior,
+)
 from .joint_learning_rates import (
     parameter_groups,
     HeadRateController,
@@ -37,8 +53,14 @@ def configure(context):
     context.config("secondary_nn_joint_batch_size", 64)
     context.config("secondary_nn_joint_candidate_budget", 16384)
     context.config("secondary_nn_joint_torch_threads", 4)
+    context.config("secondary_nn_joint_preload_arrays", True, volatile=True)
+    context.config("secondary_nn_joint_device", "auto", volatile=True)
+    context.config("secondary_nn_joint_resume", True)
+    context.config("secondary_nn_joint_checkpoint_every", 10, volatile=True)
+    context.config("secondary_nn_joint_checkpoint_directory", None)
     context.config("secondary_nn_joint_learning_rate", 0.001)
     context.config("secondary_nn_joint_patience", 8)
+    configure_distance_prior(context)
     for group in ["shared"] + HEADS:
         context.config("secondary_nn_joint_" + group + "_learning_rate", None)
     context.config("secondary_nn_joint_head_lr_control", True)
@@ -66,7 +88,11 @@ def execute(context):
 
     # Load prepared data; all tasks refer to one person/trip feature matrix.
 
+    checkpoint_every = int(context.config("secondary_nn_joint_checkpoint_every"))
+    if checkpoint_every < 1:
+        raise ValueError("secondary_nn_joint_checkpoint_every must be positive")
     seed = int(context.config("random_seed"))
+    device = select_device(context.config("secondary_nn_joint_device"))
     torch.manual_seed(seed)
     torch.set_num_threads(
         min(
@@ -74,6 +100,8 @@ def execute(context):
             int(context.config("secondary_nn_joint_torch_threads")),
         )
     )
+    LOGGER.info("Joint PyTorch intra-op threads: %d", torch.get_num_threads())
+    LOGGER.info("Joint training device: %s", device)
     base = context.stage(PREFIX + "joint_inputs")
     distance_weight = float(
         context.config("secondary_nn_joint_hierarchy_distance_loss_weight")
@@ -83,11 +111,32 @@ def execute(context):
             "Hierarchy distance loss weight must be finite and nonnegative"
         )
     packs = {
-        head: load_pack(context.stage(PREFIX + "prepare_" + head)) for head in HEADS
+        head: load_pack(
+            context.stage(PREFIX + "prepare_" + head),
+            preload=context.config("secondary_nn_joint_preload_arrays"),
+        )
+        for head in HEADS
     }
     frame = base["frame"]
-    static = torch.as_tensor(base["person_static"], dtype=torch.float32)
-    dynamic = torch.as_tensor(base["person_dynamic"], dtype=torch.float32)
+    prior = distance_prior_settings(context)
+    levels = context.stage(PREFIX + "h3")[1]
+    for head, pack in packs.items():
+        level = {"regional": 0, "subregional": 1, "local": 2, "short": 2}[head]
+        pack["bounds"] = (
+            levels[f"level_{level}"]
+            .set_index("h3_index")
+            .loc[pack["ids"]]
+            .geometry.bounds.to_numpy()
+        )
+        pack["origin_xy"] = frame[["origin_x", "origin_y"]].to_numpy()
+        pack["targets"] = frame.target_distance.to_numpy()
+        pack["distance_prior"] = prior if head != "short" else None
+        prepare_runtime_bias(pack, context.path())
+        pack["static_tensor"] = pack["static_tensor"].to(device)
+    static = torch.as_tensor(base["person_static"], dtype=torch.float32, device=device)
+    dynamic = torch.as_tensor(
+        base["person_dynamic"], dtype=torch.float32, device=device
+    )
     encoder = joint_network.SharedContext(static.shape[1] + dynamic.shape[1])
     radial = nn.Linear(32, 9)
     nn.init.zeros_(radial.weight)
@@ -103,6 +152,9 @@ def execute(context):
             for head in HEADS
         }
     )
+    models.to(device)
+    for model in models.values():
+        model._device = device
     optimizer = torch.optim.AdamW(
         parameter_groups(models, context),
         lr=float(context.config("secondary_nn_joint_learning_rate")),
@@ -148,8 +200,8 @@ def execute(context):
     max_epochs = int(context.config("secondary_nn_joint_epochs"))
     if max_epochs <= min_epochs:
         raise ValueError("Joint epochs must exceed the rotating-validation warmup")
-    weights = torch.as_tensor(frame.person_weight.to_numpy(np.float32))
-    target = torch.as_tensor(frame.target_distance.to_numpy(np.float32))
+    weights = torch.as_tensor(frame.person_weight.to_numpy(np.float32), device=device)
+    target = torch.as_tensor(frame.target_distance.to_numpy(np.float32), device=device)
     best, best_state, best_epoch, stale, previous_fold = float("inf"), None, 0, 0, -1
     history = []
     from .joint_calibration import HierarchyCalibration
@@ -161,9 +213,36 @@ def execute(context):
         context.stage("synthesis.population.spatial.secondary.detour_factors.factors"),
     )
 
+    # Resume complete epochs from a persistent file that survives stage invalidation.
+
+    signature = training_signature(context, base, packs, validate(context))
+    resume_path = checkpoint_file(context, signature)
+    start_epoch, already_stopped = 0, False
+    if context.config("secondary_nn_joint_resume") and resume_path.is_file():
+        state = restore_training_state(
+            resume_path, signature, models, optimizer, scheduler, controller, rng
+        )
+        start_epoch, already_stopped = state["epoch"], state["stopped"]
+        best, best_state, best_epoch, stale, previous_fold, history = (
+            state[key]
+            for key in [
+                "best",
+                "best_state",
+                "best_epoch",
+                "stale",
+                "previous_fold",
+                "history",
+            ]
+        )
+        LOGGER.info(
+            "Resuming joint training after epoch %d from %s", start_epoch, resume_path
+        )
+
     # Train all heads together; rotating folds never include the reserved stopping people.
 
-    for epoch in range(1, max_epochs + 1):
+    for epoch in range(start_epoch + 1, max_epochs + 1) if not already_stopped else []:
+        synchronize(device)
+        epoch_start = time.perf_counter()
         stop = False
         if epoch <= min_epochs:
             if (epoch - 1) % 3 == 0:
@@ -196,6 +275,9 @@ def execute(context):
             calibration,
             metrics=train_heads,
         )
+        synchronize(device)
+        training_seconds = time.perf_counter() - epoch_start
+        validation_start = time.perf_counter()
         valid_loss = run_epoch(
             models,
             packs,
@@ -209,6 +291,9 @@ def execute(context):
             calibration=calibration,
             metrics=validation_heads,
         )
+        synchronize(device)
+        validation_seconds = time.perf_counter() - validation_start
+        monitor_start = time.perf_counter()
         if controller is not None and epoch > min_epochs:
             # Measure the same development subset without dropout or optimizer updates.
 
@@ -225,6 +310,8 @@ def execute(context):
                 metrics=monitor_heads,
             )
         events = []
+        synchronize(device)
+        monitor_seconds = time.perf_counter() - monitor_start
         if epoch > min_epochs:
             if controller is not None:
                 events = controller.update(epoch, monitor_heads, validation_heads)
@@ -246,6 +333,11 @@ def execute(context):
                 training_eval_heads=monitor_heads,
                 head_lr_events=events,
                 head_lr_state=controller.snapshot() if controller is not None else None,
+                device=str(device),
+                training_seconds=training_seconds,
+                validation_seconds=validation_seconds,
+                monitor_seconds=monitor_seconds,
+                epoch_seconds=time.perf_counter() - epoch_start,
             )
         )
         LOGGER.info(
@@ -258,10 +350,7 @@ def execute(context):
         if epoch > min_epochs:
             if valid_loss < best - 0.0001:
                 best, best_epoch, stale = valid_loss, epoch, 0
-                best_state = {
-                    name: value.detach().clone()
-                    for name, value in models.state_dict().items()
-                }
+                best_state = cpu_state(models)
             else:
                 stale += 1
             for event in events:
@@ -286,6 +375,27 @@ def execute(context):
             json.dumps(dict(epochs=history, best_epoch=best_epoch), indent=2)
         )
         temporary_path.replace(progress_path)
+
+        # Persist recovery state periodically and at every normal training exit.
+
+        if epoch % checkpoint_every == 0 or stop or epoch == max_epochs:
+            save_training_state(
+                resume_path,
+                signature,
+                models,
+                optimizer,
+                scheduler,
+                controller,
+                rng,
+                epoch=epoch,
+                stopped=stop,
+                best=best,
+                best_state=best_state,
+                best_epoch=best_epoch,
+                stale=stale,
+                previous_fold=previous_fold,
+                history=history,
+            )
         LOGGER.info(
             "Joint head losses | train_eval %s | validation %s | rates %s",
             monitor_heads,
@@ -297,6 +407,9 @@ def execute(context):
     if best_state is None:
         raise RuntimeError("No reserved-validation checkpoint was evaluated")
     models.load_state_dict(best_state)
+    models.cpu()
+    for model in models.values():
+        model._device = torch.device("cpu")
     models.eval()
 
     # Serialize one object graph so shared encoders stay shared after loading.
@@ -313,6 +426,7 @@ def execute(context):
             query_radius_m=packs["short"]["query_radius_m"],
             seed=seed,
             best_epoch=best_epoch,
+            distance_prior=prior,
         ),
         path,
     )
@@ -330,6 +444,10 @@ def execute(context):
                 shared_person_encoder=True,
                 shared_trip_encoder=True,
                 shared_radial_head=True,
+                distance_prior=prior,
+                torch_threads=torch.get_num_threads(),
+                device=str(device),
+                resumable_checkpoint=str(resume_path),
                 head_lr_control=controller is not None,
                 head_lr_monitor_rows=monitor_rows.tolist(),
                 matching_audit=base["matching_audit"],
@@ -349,9 +467,10 @@ def execute(context):
     return str(path)
 
 
-def load_pack(description):
+def load_pack(description, preload=False):
     root = Path(description["directory"])
     pack = dict(description)
+    pack["preloaded"] = bool(preload)
     for name in [
         "choices",
         "dynamic",
@@ -364,11 +483,13 @@ def load_pack(description):
         "xy",
         "cell_radii",
     ]:
-        pack[name] = np.load(root / (name + ".npy"), mmap_mode="r")
+        pack[name] = np.load(root / (name + ".npy"), mmap_mode=None if preload else "r")
     pack["lookup"] = {int(row): i for i, row in enumerate(pack["rows"])}
     bounds_path = root / "radius_bounds.npy"
     pack["radius_bounds"] = (
-        np.load(bounds_path, mmap_mode="r") if bounds_path.is_file() else None
+        np.load(bounds_path, mmap_mode=None if preload else "r")
+        if bounds_path.is_file()
+        else None
     )
     from .feature_encoding import transform_candidate_static_matrix
 
@@ -401,27 +522,45 @@ def minibatch(pack, rows):
         if pack["radius_bounds"] is not None
         else None
     )
-    for i, (_, j) in enumerate(selected):
+    for i, (position, j) in enumerate(selected):
         a, b = pack["offsets"][j : j + 2]
         length = b - a
         candidates[i, :length] = pack["choices"][a:b]
         geometry[i, :length] = pack["dynamic"][a:b]
         radius[i, :length] = pack["radius"][a:b]
-        bias[i, :length] = pack["log_bias"][a:b]
+        bias[i, :length] = pack.get("runtime_log_bias", pack["log_bias"])[a:b]
+        if pack.get("distance_prior") is not None and "runtime_log_bias" not in pack:
+            row = int(rows[position])
+            bias[i, :length] += cell_log_distance_prior(
+                pack["bounds"][pack["choices"][a:b]],
+                *pack["origin_xy"][row],
+                pack["targets"][row],
+                pack["distance_prior"],
+            )
         if radius_bounds is not None:
             radius_bounds[i, :length] = pack["radius_bounds"][a:b]
         mask[i, :length] = True
-    positions = torch.as_tensor([rows[i] for i, _ in selected], dtype=torch.long)
-    labels = torch.as_tensor([pack["labels"][j] for _, j in selected], dtype=torch.long)
+    device = pack["static_tensor"].device
+
+    def tensor(values, dtype=None):
+        result = torch.as_tensor(values, dtype=dtype)
+        return (
+            result.pin_memory().to(device, non_blocking=True)
+            if device.type == "cuda"
+            else result
+        )
+
+    positions = tensor([rows[i] for i, _ in selected], torch.long)
+    labels = tensor([pack["labels"][j] for _, j in selected], torch.long)
     return (
         positions,
         labels,
-        pack["static_tensor"][torch.as_tensor(candidates)],
-        torch.as_tensor(geometry),
-        torch.as_tensor(mask),
-        torch.as_tensor(radius),
-        torch.as_tensor(bias),
-        torch.as_tensor(radius_bounds) if radius_bounds is not None else None,
+        pack["static_tensor"][tensor(candidates, torch.long)],
+        tensor(geometry),
+        tensor(mask),
+        tensor(radius),
+        tensor(bias),
+        tensor(radius_bounds) if radius_bounds is not None else None,
     )
 
 
@@ -438,6 +577,8 @@ def run_epoch(
     optimizer=None,
     calibration=None,
     metrics=None,
+    max_batches=None,
+    timing=None,
 ):
     from .distribution_scores import discrete_crps
     from .joint_distance import relative_range_penalty
@@ -462,10 +603,11 @@ def run_epoch(
         for block in np.array_split(rows, max(1, int(np.ceil(len(rows) / 512))))
     ]
     rows = np.concatenate(blocks)
-    total, count, offset, step = 0.0, 0, 0, 0
-    head_totals = {head: [0.0, 0.0] for head in models}
+    total, count, offset, step = static.new_zeros(()), 0, 0, 0
+    head_totals = {head: static.new_zeros(2) for head in models}
+    preparation_seconds = 0.0
     with torch.set_grad_enabled(optimizer is not None):
-        while offset < len(rows):
+        while offset < len(rows) and (max_batches is None or step < max_batches):
             size = min(maximum, len(rows) - offset)
             while (
                 size > 1
@@ -479,7 +621,9 @@ def run_epoch(
                 optimizer.zero_grad(set_to_none=True)
             objective = static.new_zeros(())
             for head, model in models.items():
+                preparation_start = time.perf_counter()
                 batch = minibatch(packs[head], selected)
+                preparation_seconds += time.perf_counter() - preparation_start
                 if batch is None:
                     continue
                 (
@@ -543,21 +687,20 @@ def run_epoch(
                         values = values + 0.5 * (probability * penalty).sum(-1)
                 if head == "short":
                     # Overlapping labels fade out smoothly; the hierarchy still sees all trips.
-                    taper = torch.as_tensor(
-                        joint_network.local_taper(
-                            target[indices].numpy(),
-                            float(context.config("secondary_nn_local_inner_m")),
-                            float(context.config("secondary_nn_local_outer_m")),
-                        )
+                    inner = float(context.config("secondary_nn_local_inner_m"))
+                    outer = float(context.config("secondary_nn_local_outer_m"))
+                    fraction = ((target[indices] - inner) / (outer - inner)).clamp(
+                        0.0, 1.0
                     )
+                    taper = 1.0 - fraction.square() * (3.0 - 2.0 * fraction)
                     sample_weights = weights[indices] * taper
                 else:
                     sample_weights = weights[indices]
                 numerator = (values * sample_weights).sum()
                 denominator = weights[indices].sum().clamp_min(1e-6)
                 objective = objective + numerator / denominator
-                head_totals[head][0] += float(numerator.detach())
-                head_totals[head][1] += float(denominator)
+                head_totals[head][0] += numerator.detach()
+                head_totals[head][1] += denominator
             if (
                 calibration is not None
                 and step % int(context.config("secondary_nn_near_mass_every")) == 0
@@ -577,16 +720,21 @@ def run_epoch(
                 objective.backward()
                 torch.nn.utils.clip_grad_norm_(models.parameters(), 5.0)
                 optimizer.step()
-            total += float(objective.detach()) * size
+            total += objective.detach() * size
             count += size
     if metrics is not None:
         metrics.update(
             {
                 head: numerator / denominator if denominator > 0 else None
-                for head, (numerator, denominator) in head_totals.items()
+                for head, values in head_totals.items()
+                for numerator, denominator in [values.cpu().tolist()]
             }
         )
-    return total / max(count, 1)
+    if timing is not None:
+        timing.update(
+            batches=step, rows=count, preparation_dispatch_seconds=preparation_seconds
+        )
+    return float(total.cpu()) / max(count, 1)
 
 
 def make_wrappers(models, packs, base, tree):
@@ -612,6 +760,7 @@ def make_wrappers(models, packs, base, tree):
             **common,
         )
         wrappers[head].policy_cell_radii = pack["cell_radii"].copy()
+        wrappers[head].policy_bounds = pack["bounds"].copy()
     for head in ["subregional", "local"]:
         pack = packs[head]
         positions = {cell: i for i, cell in enumerate(pack["ids"])}
@@ -634,6 +783,7 @@ def make_wrappers(models, packs, base, tree):
                 y=pack["xy"][indices, 1],
                 static_features=pack["static"][indices],
                 policy_cell_radii=pack["cell_radii"][indices],
+                policy_bounds=pack["bounds"][indices],
             )
         if head == "subregional":
             wrappers[head] = DistrictChoiceWrapper(

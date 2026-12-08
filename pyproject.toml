@@ -47,7 +47,6 @@ dependencies = [
     "statsmodels>=0.14.6",
     "synpp==1.7.3",
     "tables>=3.7.0",
-    "torch>=2.11.0",
     "tqdm>=4.67.3",
     "xgboost>=3.1.2",
     "xopen>=2.0.2",
@@ -59,16 +58,32 @@ dependencies = [
     "opening-hours-py>=2.1.4,<3",
 ]
 
+[project.optional-dependencies]
+cuda = ["torch>=2.11.0"]
+
+[dependency-groups]
+cpu = ["torch>=2.11.0"]
+
 [tool.uv]
+default-groups = ["cpu"]
+conflicts = [[{ group = "cpu" }, { extra = "cuda" }]]
 # Biogeme 3.3.4 declares pandas<3, but the DMC integration is covered by
 # compatibility tests and runs correctly with pandas 3.
 override-dependencies = ["pandas>=3.0.2"]
 
 [tool.uv.sources]
 synpp = { git = "https://github.com/matsim-eth/synpp.git", rev = "0d941e67f6de8d6d33c35f1f260c464b09db0577" }
-torch = { index = "pytorch-cpu" }
+torch = [
+    { index = "pytorch-cpu", group = "cpu" },
+    { index = "pytorch-cuda", extra = "cuda" },
+]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cuda"
+url = "https://download.pytorch.org/whl/cu130"
 explicit = true
