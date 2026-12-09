@@ -15,6 +15,7 @@ def configure(context):
     context.stage("sumo.run")
     context.stage("sumo.monitoring")
     context.config("output_path")
+    context.config("output_id")
 
 
 @monitored
@@ -23,7 +24,7 @@ def execute(context):
     # Resolve the completed simulation and protect every upstream cache from writes.
 
     result = context.stage("sumo.run")
-    destination = Path(context.config("output_path")).expanduser().resolve() / "sumo"
+    destination = Path(context.config("output_path")).expanduser().resolve() / str(context.config("output_id"))
     for key in ("config", "network", "input_routes"):
         if destination.is_relative_to(Path(result[key]).resolve().parent):
             raise ValueError(
@@ -101,7 +102,7 @@ def execute(context):
 
 
 def validate(context):
-    folder = Path(context.config("output_path")).expanduser().resolve() / "sumo"
+    folder = Path(context.config("output_path")).expanduser().resolve() / str(context.config("output_id"))
     available = all(
         (folder / name).is_file()
         for name in (

@@ -35,6 +35,10 @@ belong to the working directory; measurements for other configuration variants
 are retained as separate stage instances too. Each record keeps its original run
 ID, job ID and CPU allocation.
 
+The figure selects only the newest execution of each logical stage name across
+all cache variants. Historical records remain in JSON. Color distinguishes stages
+measured during the latest monitored run from retained earlier measurements.
+
 Updates merge under a file lock and atomically replace the JSON. No large scenario
 tables are stored in this checkpoint. The first use also imports existing per-run
 `performance.json` reports, if present, so measurements made before this feature
@@ -77,7 +81,7 @@ process exit. SUMO’s simulation-quality reports are still handled by that stag
 The independent `sumo.monitoring` stage depends on `sumo.run`. It streams the
 regional simulation's `tripinfo`, `summary`, `edge_data` and `statistics` outputs,
 without reading national routes or modifying cached results. `sumo.output`
-copies its products to `<output_path>/sumo/quality/`:
+copies its products to `<output_path>/<output_id>/quality/`:
 
 - `index.html`: local report with the overview figure and bottleneck table.
 - `quality.png`: vehicle outcomes, queues with a 15-minute teleport-start profile,

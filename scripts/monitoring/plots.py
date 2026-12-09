@@ -2,6 +2,7 @@
 
 import os
 import threading
+from datetime import datetime, timezone
 from functools import wraps
 from itertools import groupby
 from pathlib import Path
@@ -24,8 +25,42 @@ def serialized_plot(function):
     return render
 
 
+def latest_stage_data(data):
+    """Select the last attempt by logical stage, without changing stored history."""
+    latest = {}
+    for index, row in enumerate(data["stages"]):
+        stamp = row.get("started_at") or row.get("run_id") or ""
+        try:
+            instant = datetime.fromisoformat(stamp.split("_", 1)[0])
+            if instant.tzinfo is None:
+                instant = instant.replace(tzinfo=timezone.utc)
+            timestamp = instant.timestamp()
+        except (ValueError, TypeError):
+            timestamp = 0.
+        key = (timestamp, index)
+        previous = latest.get(row["stage"])
+        if previous is None or key > previous[0]:
+            latest[row["stage"]] = (key, index, row)
+    selected = sorted(latest.values(), key=lambda item: item[0])
+    samples_by_stage = {}
+    for sample in data.get("samples", []):
+        samples_by_stage.setdefault(sample.get("stage_index", 0), []).append(sample)
+    stages, samples, offset = [], [], 0.0
+    for new_index, (_, old_index, source) in enumerate(selected):
+        row = dict(source)
+        old_start = row.get("timeline_start_seconds", 0.)
+        row["timeline_start_seconds"] = offset
+        stages.append(row)
+        samples.extend(dict(point, seconds=offset + point["seconds"] - old_start,
+                            stage_index=new_index)
+                       for point in samples_by_stage.get(old_index, []))
+        offset += row.get("seconds") or 0.
+    return dict(data, stages=stages, samples=samples)
+
+
 @serialized_plot
 def performance_figure(data, path):
+    data = latest_stage_data(data)
     stages = data["stages"]
     if not stages:
         return
@@ -91,7 +126,7 @@ def performance_figure(data, path):
     timeline.set(
         xlabel="Combined stage time · minutes (downtime excluded)",
         ylabel="RSS · GiB",
-        title="Memory across the latest stage measurements",
+        title="Memory across the latest execution of each stage",
     )
     timeline.legend(
         handles=[

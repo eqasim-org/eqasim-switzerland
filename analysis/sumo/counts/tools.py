@@ -36,7 +36,7 @@ def simulation_inputs(context):
     root = (
         Path(root).expanduser()
         if root
-        else Path(context.config("output_path")) / "sumo"
+        else Path(context.config("output_path")) / str(context.config("output_id"))
     )
     manifest = json.loads((root / "export.json").read_text())
     result = dict(

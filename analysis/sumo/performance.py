@@ -9,6 +9,9 @@ from analysis.sumo import metrics
 def configure(context):
     context.stage("analysis.sumo.counts.inputs")
     context.stage("analysis.sumo.counts")
+    context.config("output_path")
+    context.config("output_id")
+    context.config("sumo_counts_simulation_path", None)
 
 
 def execute(context):
@@ -32,7 +35,7 @@ def validate(context):
     from analysis.sumo.counts.tools import file_tokens
 
     root = context.config("sumo_counts_simulation_path")
-    root = Path(root).expanduser() if root else Path(context.config("output_path")) / "sumo"
+    root = Path(root).expanduser() if root else Path(context.config("output_path")) / str(context.config("output_id"))
     return [
         sha256(b"".join(Path(module.__file__).read_bytes() for module in (metrics, sumo))).hexdigest(),
         file_tokens(root / "results" / name for name in (

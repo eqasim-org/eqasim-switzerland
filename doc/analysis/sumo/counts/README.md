@@ -76,7 +76,7 @@ vehicle classes not present in the modeled SUMO demand.
 
 ## Configuration
 
-- `sumo_counts_simulation_path`: exported SUMO folder; default `<output_path>/sumo`.
+- `sumo_counts_simulation_path`: exported SUMO folder; default `<output_path>/<output_id>`.
 - `sumo_region_geometry`, `sumo_region_layer`: polygon used for the regional model.
 - `sumo_counts_sources`: default `[ch, vaud, lausanne]`.
 - `counts_path`: defaults to `<data_path>/traffic_counts`.

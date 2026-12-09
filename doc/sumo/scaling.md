@@ -129,7 +129,7 @@ run:
   - sumo.output
 ```
 
-It consumes `sumo.run` and exports into `<output_path>/sumo/`:
+It consumes `sumo.run` and exports into `<output_path>/<output_id>/`:
 
 - `network.net.xml.gz`: original projected regional network.
 - `demand.rou.xml.gz`: full regional demand actually supplied to the simulation.
