@@ -83,11 +83,12 @@ def execute(context):
     df_spatial = impute_municipality_type(df_spatial, df_municipality_types)
 
     df_mz_households = pd.merge(
-        df_mz_households, df_spatial[["person_id", "zone_id", "municipality_type"]],
+        df_mz_households, df_spatial[["person_id", "zone_id", "municipality_type", "municipality_id"]],
         on="person_id"
     )
 
     df_mz_households["home_zone_id"] = df_mz_households["zone_id"]
+    df_mz_households["mz_home_municipality_id"] = df_mz_households["municipality_id"]
 
     # Impute population density
     df_mz_households = data.statpop.density.impute(
@@ -110,5 +111,5 @@ def execute(context):
     return df_mz_households[[
         "person_id", "household_size", "number_of_cars", "number_of_bikes", "income_class",
         "home_x", "home_y", "household_size_class", "number_of_cars_class", "number_of_bikes_class", "household_weight",
-        "home_zone_id", "municipality_type", "sp_region", "population_density", "canton_id", "ovgk",
+        "home_zone_id", "mz_home_municipality_id", "municipality_type", "sp_region", "population_density", "canton_id", "ovgk",
     ] + household_columns]

@@ -142,6 +142,12 @@ def execute(context):
     df_mz_persons["subscriptions_halbtax"] = df_mz_persons["f41610b"] == 1
     df_mz_persons["subscriptions_verbund"] = df_mz_persons["f41610c"] == 1
     df_mz_persons["subscriptions_strecke"] = df_mz_persons["f41610d"] == 1
+    # A reported network pass determines the ownership class even if the route answer is missing.
+    df_mz_persons["regional_pass_answer_valid"] = (
+        df_mz_persons["subscriptions_verbund"] |
+        (df_mz_persons["f41610c"].eq(2) & df_mz_persons["f41610d"].isin([1, 2]))
+    )
+    columns.append("regional_pass_answer_valid")
     df_mz_persons["subscriptions_gleis7"]  = df_mz_persons["f41610e"] == 1
     df_mz_persons["subscriptions_junior"]  = df_mz_persons["f41610f"] == 1
     df_mz_persons["subscriptions_other"]   = df_mz_persons["f41610g"] == 1

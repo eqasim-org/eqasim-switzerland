@@ -297,7 +297,7 @@ class PersonWriter:
         writer.add_attribute(
             "subscriptions", "java.lang.String", SUBSCRIPTIONS[int(p.pt_subscription)]
         )
-        for field in ("has_ga", "has_junior"):
+        for field in ("has_ga", "has_junior", "has_regional_or_route", "has_fare_network_pass"):
             value = getattr(p, field, None)
             if pd.notna(value):
                 writer.add_attribute(field, "java.lang.Boolean", writer.true_false(value))
