@@ -35,6 +35,7 @@ config:
     # locations_algorithm: rda
     # secondary_activities.chain_solver: force_model
     # secondary_activities.force_model.facility_density_strength: 1.0 # 0.0 disables the density effect.
+    # To target an individual site, copy the settings from calibration/secondary_locations/balexert_only.yml.
 
     # Network and public-transport inputs
     osm_file: # OSM filenames under data_path/osm; one filename or a list is accepted.

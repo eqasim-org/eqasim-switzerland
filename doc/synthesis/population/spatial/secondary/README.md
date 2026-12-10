@@ -190,6 +190,18 @@ requires code 5 in `split_other`. The MZ 2015 settings apply to shopping within
 4 km of Lausanne Bel-Air and leisure within 8 km of Lausanne Bel-Air and
 Zürich HB. The national force grids can be reused when changing these settings.
 
+To target Balexert, merge the [Balexert example](../../../../../calibration/secondary_locations/balexert_only.yml)
+into the scenario's `config` section. It selects `manual` mode, replaces the
+shopping and leisure centre lists, and resets the employment-density, school
+and errand adjustments to neutral settings. It inherits the national
+`facility_density_strength`. Set that value to `0.0` for the local pull alone.
+
+Each list entry takes LV95 `x` and `y`, an influence radius (`radius_m`), and
+a peak displacement per relaxation step (`strength_m`). For Balexert, a 1,500 m
+radius and 40 m strength give the largest pull 500 m from the centre. The pull
+tapers to zero at 1,500 m. Nearby eligible destinations can also receive visits.
+Use an empty `shop_centres` or `leisure_centres` list to target just one purpose.
+
 `secondary_activities.force_model.child_escort_school_multiplier` changes
 facility selection for MZ code 9. It multiplies the existing choice weight
 for eligible Swiss locations within 25 m of a STATENT school or daycare.
