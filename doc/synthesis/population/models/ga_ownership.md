@@ -1,4 +1,4 @@
-# GA ownership by postcode and Junior travelcards
+# Public transport pass ownership and fare categories
 
 The subscription model uses SBB postcode ranks for adult GA ownership and distinguishes children's GA and Junior cards by default. To disable these two features, add this setting under the existing `config` block.
 
@@ -17,8 +17,8 @@ ordered feature at different thresholds; no monotonic constraint is imposed.
 Car ownership retains its full categorical feature.
 
 Both subscription models also use the STATPOP count of people living within
-2.5 km of home, transformed as `log1p(population_density)`. The weighted MZ 2015
-weekday sample determines how this feature affects each fare category.
+2.5 km of home, transformed as `log1p(population_density)`. The ownership models
+use survey-weighted MZ 2015 observations from all seven diary days.
 
 Model outputs keep the original `ovgk` labels, including residents bypassing
 prediction with home-only plans. The numeric model matrices are separate from
@@ -27,13 +27,13 @@ the returned population. Downstream mode choice encodes these labels as
 
 ## Swiss residents aged 16 and over
 
-The model ranks home postcodes by their 2015 SBB GA ownership percentage. Higher rates get higher ranks. Ties receive their average rank. Flagged and missing rates are excluded. The weighted MZ subscription model learns the association between rank and individual ownership alongside its existing predictors. A common shift in the predicted GA log odds keeps the country's expected number of adult GA holders equal to the original model. The realised count can vary with the person-level draw.
+The model ranks home postcodes by their 2015 SBB GA ownership percentage. Higher rates get higher ranks. Ties receive their average rank. Flagged and missing rates are excluded. After assigning regional products, the model estimates GA and Half Fare ownership conditional on that assignment. A common shift in the ranked GA log odds preserves the expected adult GA count from the same fit without postcode ranks. The realised count can vary with the person-level draw.
 
-For residents without a usable postcode rank, the model uses the original probabilities. For all other residents, the relative probabilities of the four alternatives to GA are preserved. The stage log reports postcode coverage and the expected adult GA count before and after the adjustment.
+Residents without a usable postcode rank use the base probabilities. Within the alternatives to GA, the adjustment preserves the relative probabilities of Half Fare and ordinary fare.
 
 ## Children aged 6–15
 
-Children keep the existing draw for the pooled GA/Junior subscription. Within that group the model samples GA only, Junior only, or both. It estimates those proportions nationally from MZ 2015 weekday respondents aged 6–15, using the person weight `WP` and valid yes/no responses for both products (`f41610a` and `f41610f`). This split uses its own seeded draw.
+For children, the model estimates whether they hold a GA or Junior card, conditional on their regional product. Within that group it samples GA only, Junior only, or both. It estimates those proportions nationally from MZ 2015 respondents aged 6–15 across all seven diary days, using the person weight `WP` and valid yes/no responses for both products (`f41610a` and `f41610f`). This split uses its own seeded draw.
 
 Use the boolean person attributes `has_ga` and `has_junior` for ownership analysis. A child can have both. Routing and pricing continue to read `pt_subscription`, where either product gives code 1 (written as `subscriptions="GA"` in the MATSim person attributes). Children under six and residents held out of modelling with home-only plans have both flags set to false. Imported agents without an ownership estimate have neither flag in the XML.
 
@@ -87,8 +87,12 @@ another network.
 
 ## Subscription code used for fares
 
-The same stage independently predicts `pt_subscription`, one fare category per
-person, using weekday respondents. Mode choice and routing use this code when pricing a trip. MATSim writes
+The stage derives `pt_subscription` from the assigned passes. It first assigns
+one regional product group to each person. A second model uses that group and
+the same personal and household predictors to assign GA (including Junior for
+children), Half Fare without GA, or neither. It learns those combinations from
+the reported holdings of the same MZ respondents. GA takes precedence when
+encoding the fare. Mode choice and routing read that code, and MATSim writes
 it as the `subscriptions` person attribute.
 
 | Code | MATSim value | Fare treatment |
@@ -99,11 +103,10 @@ it as the `subscriptions` person attribute.
 | 3 | `HT` | Half Fare |
 | 4 | `VA+HT` | Regional fare treatment and Half Fare |
 
-For example, a child can have `has_fare_network_pass=True` and route with code
-1. Codes 2 and 4 also pool point-to-point and fare-network passes. Use the
-ownership columns above when reporting holders. Regional zone assignment and
-trip pricing continue to use the fare code. The two draws can differ for an
-individual.
+For example, a Mobilis holder with Half Fare receives code 4. A Mobilis holder
+with a GA receives code 1 and still counts as a network-pass holder. Codes 2
+and 4 apply the existing regional fare treatment to both point-to-point and
+fare-network passes. Use `has_fare_network_pass` when counting network holders.
 
 ## Inputs
 
@@ -111,5 +114,5 @@ The enabled option reads these existing files relative to `data_path`.
 
 - `pt_reference_data/generalabo-halbtax-mit-bevolkerungsdaten.csv` supplies the 2015 SBB postcode rates and suppression flags.
 - `microcensus/haushalte.csv` supplies the respondent's home postcode (`W_PLZ`) by household number (`HHNR`).
-- `microcensus/zielpersonen.csv` supplies weekday child ownership and survey weights.
+- `microcensus/zielpersonen.csv` supplies reported ownership and survey weights.
 - `spatial/postal_codes/AMTOVZ_ZIP.shp` and its companion files locate modelled home coordinates in postcode polygons.
