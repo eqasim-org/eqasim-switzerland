@@ -1,17 +1,19 @@
 def assign_zones_to_gtfs(gtfs, cantons):
 
+    # The stations take the names of the French feed (data.gtfs.utils.unify_station_names: "Pringy", "Pougny - Chancy"),
+    # the Swiss feed's names are kept for the feeds merged before
     zone_to_places = {
         "250": ["Versonnex", "Divonne-les-B", "Gex", "Grilly",
                 "Ségny", "Cessy", "Maconnex", "Ornex", "Ferney",
                 "Prévessin", "Crozet", "Chevry", "Saint-Genis",
                 "Sergy", "Thoiry"],
-        "240": ["Challex", "Pougny-Chancy", "Pougny, gare (F)"],
-        "400": ["Bellegarde (Valserine), gare", "Bellegarde-sur-Valserine"],
+        "240": ["Challex", "Pougny-Chancy", "Pougny - Chancy", "Pougny, gare (F)"],
+        "400": ["Bellegarde (Valserine), gare", "Bellegarde-sur-Valserine", "Bellegarde"],
         "300": ["Thonon-les-Bains, Gare", "Evian-les-Bains, gare SNCF"],
         "200": ["Veigy", "Veigy-Foncenex"],
         "210": ["Machilly", "Saint-Cergues (F)", "St-Cergues (F)", "Saint-Cergues", 
                 "Cranves-Sales", "Ville-la-Grand", "Annemasse", "Gaillard", "Ambilly"],
-        "380": ["Groisy-Thorens-la-Caille", "Pringy (Haute-Savoie)",
+        "380": ["Groisy-Thorens-la-Caille", "Groisy - Thorens - La Caille", "Pringy (Haute-Savoie)", "Pringy",
                 "Annecy, Pringy Gare", "Pringy-Gare-Arret-Sibra",
                 "Annecy, Gare routière"],
         "230": ["Saint-Julien, douane", "Saint-Julien, Hutins", "Saint-Julien-en-Genevois",

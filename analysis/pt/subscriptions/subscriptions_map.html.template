@@ -20,11 +20,14 @@
   aside { width:34vw; min-width:340px; max-width:520px; display:flex; flex-direction:column; border-right:1px solid var(--grid); }
   aside .top { padding:10px 14px; border-bottom:1px solid var(--grid); flex:none; }
   aside .body { padding:6px 14px 24px; overflow:auto; flex:1; }
-  #map { flex:1; }
+  #map, .cmap { flex:1; }
+  [hidden] { display:none !important; }
+  nav.tabs button { font:inherit; color:var(--ink2); background:none; border:0; border-bottom:2px solid transparent; padding:3px 1px; margin-right:12px; cursor:pointer; }
+  nav.tabs button.on { color:var(--ink); border-bottom-color:var(--accent); font-weight:600; }
   @media (max-width: 760px) {
     main { flex-direction:column-reverse; }
     aside { width:100%; min-width:0; max-width:none; height:58%; border-right:0; }
-    #map { min-height:42%; }
+    #map, .cmap { min-height:42%; }
     header .meta { margin-left:0; }
   }
   h2 { font-size:13px; margin:16px 0 4px; }
@@ -53,6 +56,8 @@
   .tile .sub { color:var(--ink2); font-size:11px; }
   i.dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; vertical-align:0; }
   .bar { display:inline-block; height:7px; border-radius:0 3px 3px 0; background:var(--accent); opacity:0.55; vertical-align:middle; }
+  .bar.ref { background:var(--ink2); }
+  .pair { display:inline-flex; flex-direction:column; gap:1px; width:84px; vertical-align:middle; }
   .legend { height:9px; border-radius:3px; margin-top:6px; }
   .legend-labels { display:flex; justify-content:space-between; font-size:11px; color:var(--ink2); }
   .key { font-size:12px; display:flex; flex-wrap:wrap; gap:2px 12px; }
@@ -67,19 +72,19 @@
 <body>
 <header>
   <h1>PT subscriptions of the agents</h1>
+  <nav class="tabs" id="tabs" hidden><button data-tab="map" class="on">Subscriptions map</button></nav>
   <div class="meta">
     <span id="count"></span>
     <label title="Opacity of the background map">Background <input type="range" id="bg" min="0" max="1" step="0.05"></label>
   </div>
 </header>
-<main>
+<main id="tab-map">
   <aside>
     <div class="top">
       <div class="filters">
         <span class="lab">Population</span><span id="pops"></span>
         <span class="lab">Network</span><select id="f-group"></select>
         <span class="lab">Method</span><select id="f-method"></select>
-        <span class="lab">Funding</span><select id="f-funding"></select>
         <span class="lab">Commute</span><select id="f-purpose"></select>
         <span class="lab">Fare network held</span><select id="f-held"></select>
       </div>
@@ -98,7 +103,6 @@
       <div class="legend-labels" id="zone-legend-labels"></div>
       <h2>By network</h2><table class="t" id="by-group"></table>
       <h2>By method</h2><table class="t" id="by-method"></table>
-      <h2 id="funding-title">By funding (France)</h2><table class="t" id="by-funding"></table>
       <h2>Zones most held</h2><p class="note">Click a zone (here or on the map) to keep its holders only.</p><table class="t" id="top-zones"></table>
       <h2>Lines most held</h2><p class="note">Line subscriptions are drawn through their stops (or label centres), not along the track.</p><table class="t" id="top-lines"></table>
       <p class="note" id="notes"></p>
@@ -112,9 +116,11 @@
 const DATA = __DATA__;
 const TILE_URL = "__TILE_URL__";
 const CAT = DATA.categories, ZK = DATA.zone_keys, LK = DATA.line_keys;
-// an agent: [population, group, method, funding, purpose, lat, lon, dlat, dlon, [zones], [lines], person_id, age, product, Léman Pass, weight]
+// the readable name of each line subscription (LK: the keys with GTFS stop ids of the TER and cars Région Express)
+const LN = DATA.lines.map((l, i) => l.n || LK[i]);
+// an agent: [population, group, method, purpose, lat, lon, dlat, dlon, [zones], [lines], person_id, age, product, Léman Pass, weight]
 const A = DATA.agents;
-const P = 0, G = 1, M = 2, F = 3, U = 4, LAT = 5, LON = 6, DLAT = 7, DLON = 8, Z = 9, LI = 10, ID = 11, AGE = 12, PROD = 13, LP = 14, W = 15;
+const P = 0, G = 1, M = 2, U = 3, LAT = 4, LON = 5, DLAT = 6, DLON = 7, Z = 8, LI = 9, ID = 10, AGE = 11, PROD = 12, LP = 13, W = 14;
 const MAX_HOMES = 40000;   // the homes drawn at once: a regular subset beyond
 
 const byId = id => document.getElementById(id);
@@ -131,7 +137,9 @@ const GROUP_COLOR = {urban: "#2f6db5", departmental_coach: "#d0841c", ter: "#b02
                      other: "#8a8984", Verbundabo: "#4f9a3a", "Léman Pass": "#c2508a"};
 const groupColor = g => GROUP_COLOR[CAT.group[g]] || "#555555";
 const LABEL = {departmental_coach: "departmental coach", own_route: "own route", home_stop: "home stop", destination_stop: "destination stop",
-               same_zone: "same zone", home_zone: "home zone", group_route: "group route", "": "–"};
+               same_zone: "same zone", home_zone: "home zone", group_route: "group route", plan_trips: "plan trips",
+               network_route: "network route", park_and_ride: "park and ride", home_station: "home station",
+               neighbour_commute: "neighbour commute", single_zone: "single zone", "": "–"};
 const label = v => LABEL[v] ?? v;
 const networkOf = key => key.split(":")[0];
 const ZONE_LO = "#cfdcea", ZONE_HI = "#173f6b";
@@ -140,7 +148,7 @@ const ZONE_LO = "#cfdcea", ZONE_HI = "#173f6b";
 // the page opens on the French subscribers when there are some; the Swiss ones are a tick away
 const PRESENT = CAT.population.map((_, i) => i).filter(i => A.some(a => a[P] === i));
 const FIRST = PRESENT.includes(CAT.population.indexOf("France")) ? [CAT.population.indexOf("France")] : PRESENT;
-const state = {pops: new Set(FIRST), group: -1, method: -1, funding: -1, purpose: -1, held: "", zone: -1, line: -1};
+const state = {pops: new Set(FIRST), group: -1, method: -1, purpose: -1, held: "", zone: -1, line: -1};
 const HELD = [...new Set([...ZK, ...LK].map(networkOf))].sort();
 
 byId("pops").innerHTML = PRESENT.map(i => `<label><input type="checkbox" value="${i}"${state.pops.has(i) ? " checked" : ""}> ${esc(CAT.population[i])}</label>`).join("");
@@ -151,18 +159,17 @@ function fillSelect(id, values, key, labelOf = label) {
 }
 fillSelect("f-group", CAT.group, G);
 fillSelect("f-method", CAT.method, M);
-fillSelect("f-funding", CAT.funding, F, v => v === "" ? "– (Switzerland)" : v);
 fillSelect("f-purpose", CAT.purpose, U);
 byId("f-held").innerHTML = `<option value="">any</option>` + HELD.map(n => `<option>${esc(n)}</option>`).join("");
-for (const [id, k] of [["f-group", "group"], ["f-method", "method"], ["f-funding", "funding"], ["f-purpose", "purpose"]])
+for (const [id, k] of [["f-group", "group"], ["f-method", "method"], ["f-purpose", "purpose"]])
   byId(id).addEventListener("change", e => { state[k] = +e.target.value; update(); });
 byId("f-held").addEventListener("change", e => { state.held = e.target.value; update(); });
-function setFilter(k, v) { state[k] = v; const id = {group: "f-group", method: "f-method", funding: "f-funding"}[k]; if (id) byId(id).value = v; update(); }
+function setFilter(k, v) { state[k] = v; const id = {group: "f-group", method: "f-method", purpose: "f-purpose"}[k]; if (id) byId(id).value = v; update(); }
 
 const heldNet = a => a[Z].some(i => networkOf(ZK[i]) === state.held) || a[LI].some(i => networkOf(LK[i]) === state.held);
 function selected() {
   return A.filter(a => state.pops.has(a[P]) && (state.group < 0 || a[G] === state.group) && (state.method < 0 || a[M] === state.method)
-    && (state.funding < 0 || a[F] === state.funding) && (state.purpose < 0 || a[U] === state.purpose)
+    && (state.purpose < 0 || a[U] === state.purpose)
     && (!state.held || heldNet(a)) && (state.zone < 0 || a[Z].includes(state.zone)) && (state.line < 0 || a[LI].includes(state.line)));
 }
 
@@ -171,7 +178,7 @@ const map = L.map("map", {preferCanvas: true, zoomControl: true});
 let bgOpacity = +(store.get("pt-subscriptions-bg") ?? 0.6);
 const tiles = L.tileLayer(TILE_URL, {attribution: '&copy; <a href="https://www.swisstopo.admin.ch/">swisstopo</a>', maxZoom: 19, opacity: bgOpacity}).addTo(map);
 byId("bg").value = bgOpacity;
-byId("bg").addEventListener("input", e => { bgOpacity = +e.target.value; tiles.setOpacity(bgOpacity); store.set("pt-subscriptions-bg", bgOpacity); });
+byId("bg").addEventListener("input", e => { bgOpacity = +e.target.value; tiles.setOpacity(bgOpacity); for (const t of extraTiles) t.setOpacity(bgOpacity); store.set("pt-subscriptions-bg", bgOpacity); });
 // one canvas for everything: Leaflet only finds the clicks on the top canvas, so separate canvases (one per layer)
 // would hide the zones under the lines, and the homes under the selection. The order of drawing gives the layering:
 // zones, lines, homes, then the selected agent (brought to the front after each update).
@@ -191,7 +198,7 @@ const lineLayer = L.layerGroup().addTo(map);
 DATA.lines.forEach((l, i) => {
   if (!l.c.length) return;
   const layer = L.polyline(l.c, {renderer: CANVAS, lineCap: "round", lineJoin: "round"})
-    .bindTooltip(() => `<b>${esc(networkOf(l.k))}</b> ${esc(l.k.slice(l.k.indexOf(":") + 1).replaceAll("|", " – "))}<br>${fmt(lineCount[i])} holders${l.m ? `<br><span class="warn">${l.m} stops not placed</span>` : ""}`, {sticky: true})
+    .bindTooltip(() => `<b>${esc(networkOf(LN[i]))}</b> ${esc(LN[i].slice(LN[i].indexOf(":") + 1).replaceAll("|", " – "))}<br>${fmt(lineCount[i])} holders${l.m ? `<br><span class="warn">${l.m} stops not placed</span>` : ""}`, {sticky: true})
     .on("click", () => pick("line", i));
   lineLayers[i] = layer;
   lineLayer.addLayer(layer);
@@ -249,10 +256,10 @@ function infoCard() {
   if (state.zone < 0 && state.line < 0) return "";
   const zone = state.zone >= 0, i = zone ? state.zone : state.line, key = zone ? ZK[i] : LK[i];
   const holders = zone ? zoneCount[i] : lineCount[i];
-  const what = zone ? (zoneLayers[i] ? (zoneLayers[i].feature.properties.hull ? "Zone without a polygon: area within 400 m of its stops (dashed)" : "Fare zone")
+  const what = zone ? (zoneLayers[i] ? (zoneLayers[i].feature.properties.hull ? "Zone without a polygon: area within 1 km of its stops (dashed)" : "Fare zone")
                                      : "Zone without outline")
                     : `Line subscription drawn through its stops${DATA.lines[i].m ? ` (${DATA.lines[i].m} not placed)` : ""}`;
-  const name = zone ? `${esc(key)} <span class="muted">${esc(zoneName[i] || "")}</span>` : `${esc(networkOf(key))}: ${esc(key.slice(key.indexOf(":") + 1).replaceAll("|", " – "))}`;
+  const name = zone ? `${esc(key)} <span class="muted">${esc(zoneName[i] || "")}</span>` : `${esc(networkOf(key))}: ${esc(LN[i].slice(LN[i].indexOf(":") + 1).replaceAll("|", " – "))}`;
   return `<div class="agent"><h3><span>${name}</span><button class="link" id="close">clear</button></h3><dl>
     <dt>Type</dt><dd>${what}</dd>
     <dt>Holders</dt><dd>${fmt(holders)} in the selection</dd></dl>
@@ -277,12 +284,11 @@ function selectAgent(a) {
   }
   selection.addLayer(L.circleMarker([a[LAT], a[LON]], {renderer: CANVAS, interactive: false, radius: 7, color: "#ffffff", weight: 2, fillColor: groupColor(a[G]), fillOpacity: 1}));
   const zones = a[Z].map(i => `${esc(ZK[i])}${zoneLayers[i] ? "" : ' <span class="warn">(no outline)</span>'}`).join(", ");
-  const lines = a[LI].map(i => esc(LK[i].replace(/\|/g, " – ").replace(":", ": "))).join("<br>");
+  const lines = a[LI].map(i => esc(LN[i].replace(/\|/g, " – ").replace(":", ": "))).join("<br>");
   const dist = a[DLAT] != null ? map.distance([a[LAT], a[LON]], [a[DLAT], a[DLON]]) / 1000 : null;
   byId("agent").innerHTML = `<div class="agent"><h3><span><i class="dot" style="background:${groupColor(a[G])}"></i>Agent ${a[ID]}</span><button class="link" id="close">close</button></h3><dl>
     <dt>Population</dt><dd>${esc(CAT.population[a[P]])}${a[AGE] != null ? `, age ${a[AGE]}` : ""}</dd>
     <dt>Network</dt><dd>${esc(label(CAT.group[a[G]]))}${a[PROD] && a[PROD] !== CAT.group[a[G]] ? ` (declared network: ${esc(label(a[PROD]))})` : ""}</dd>
-    ${CAT.funding[a[F]] ? `<dt>Funding</dt><dd>${esc(CAT.funding[a[F]])}</dd>` : ""}
     <dt>Method</dt><dd>${esc(label(CAT.method[a[M]]))}</dd>
     <dt>Commute</dt><dd>${esc(CAT.purpose[a[U]])}${dist != null ? `, ${dist.toFixed(1)} km as the crow flies (black ring)` : ""}</dd>
     <dt>Zones</dt><dd>${zones || "–"}</dd>
@@ -352,15 +358,12 @@ function update() {
 
   categoryTable("by-group", agents, G, CAT.group, "group");
   categoryTable("by-method", agents, M, CAT.method, "method");
-  const french = agents.filter(a => CAT.funding[a[F]] !== "");
-  byId("funding-title").style.display = byId("by-funding").style.display = french.length ? "" : "none";
-  categoryTable("by-funding", french, F, CAT.funding, "funding");
   topTable("top-zones", zoneCount, ZK, i => `${esc(ZK[i].slice(ZK[i].indexOf(":") + 1))} <span class="muted">${esc(zoneName[i] || "no outline")}</span>`, "zone");
-  topTable("top-lines", lineCount, LK, i => esc(LK[i].slice(LK[i].indexOf(":") + 1).replaceAll("|", " – ")), "line");
+  topTable("top-lines", lineCount, LK, i => esc(LN[i].slice(LN[i].indexOf(":") + 1).replaceAll("|", " – ")), "line");
 
   const chips = [];
   if (state.zone >= 0) chips.push(["zone", `Holders of zone ${ZK[state.zone]}`]);
-  if (state.line >= 0) chips.push(["line", `Holders of ${LK[state.line].split("|").slice(0, 3).join(" – ")}${LK[state.line].split("|").length > 3 ? "…" : ""}`]);
+  if (state.line >= 0) chips.push(["line", `Holders of ${LN[state.line].split("|").slice(0, 3).join(" – ")}${LN[state.line].split("|").length > 3 ? "…" : ""}`]);
   byId("chips").innerHTML = chips.map(([k, t]) => `<span class="chip">${esc(t)} <button data-k="${k}" title="Remove">✕</button></span>`).join("");
   byId("chips").querySelectorAll("button").forEach(b => b.onclick = () => { state[b.dataset.k] = -1; update(); });
 
@@ -383,5 +386,222 @@ if (homes.length) {
   map.fitBounds([[q(lats, 0.02), q(lons, 0.02)], [q(lats, 0.98), q(lons, 0.98)]]);
 } else map.setView([46.5, 6.6], 9);
 update();
+
+// ================================================================ comparison tabs: the scaled-up agents against reference counts
+// One tab per entry of DATA.comparisons (Geneva vs tpg, Vaud vs Mobilis, Switzerland vs SBB). C.ref and C.stock:
+// {"<product>_<duration>": [[by age band] by unit]}, the holders or tickets of the source and the subscriptions valid on an
+// average day; C.model: {count: [[by band] by unit]}, already scaled up (× C.scale). A type sums its reference products
+// over the durations ticked, and its counts of the model.
+const COMPARISONS = DATA.comparisons || [];
+const extraTiles = [];
+const DIV_LO = "#2166ac", DIV_MID = "#f2efe9", DIV_HI = "#b2182b", NO_DATA = "#b9b8b3";
+const TOP_UNITS = 300;   // the units listed in the table, the most holders first
+const ratioFmt = v => v == null || !isFinite(v) ? "–" : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2);
+const rateFmt = v => v == null || !isFinite(v) ? "–" : v.toFixed(1);
+const diverging = t => { t = Math.max(-1, Math.min(1, t)); return t < 0 ? mix(DIV_MID, DIV_LO, -t) : mix(DIV_MID, DIV_HI, t); };
+
+function comparisonTab(C) {
+  const R = esc(C.ref_name), NU = C.units.length, NB = C.bands.length, id = s => `${C.key}-${s}`;
+  const SEGMENTS = [...new Set(C.segments)];
+  const hasPop = !!C.ref.population;
+  const MEASURES = {ratio: `Model / ${C.ref_name}`, diff: `Model − ${C.ref_name}, per 100 inhabitants`,
+                    model: "Model, per 100 inhabitants", ref: `${C.ref_name}, per 100 inhabitants`};
+  const st = {type: Math.max(0, C.types.findIndex(t => t.key === "tpg_network")), durations: new Set(C.durations),
+              counting: C.counting ? "stock" : "ref", segment: "", measure: "ratio", unit: -1};
+  const filter = (label, control, show = true) => `<span class="lab"${show ? "" : " hidden"}>${label}</span><span${show ? "" : " hidden"}>${control}</span>`;
+
+  const main = document.createElement("main");
+  main.hidden = true;
+  main.innerHTML = `<aside><div class="top"><div class="filters">
+      ${filter("Subscription", `<select id="${id("type")}"></select>`)}
+      ${filter(`${R} tickets`, `<span id="${id("durations")}"></span>`, C.durations.length > 1)}
+      ${filter(`Count ${R}`, `<select id="${id("counting")}"></select>`, C.counting)}
+      ${filter("Customers", `<select id="${id("segment")}"></select>`, SEGMENTS.length > 1)}
+      ${filter("Map shows", `<select id="${id("measure")}"></select>`)}
+    </div><div id="${id("chips")}"></div></div>
+    <div class="body">
+      <div class="tiles" id="${id("tiles")}"></div>
+      <div class="legend" id="${id("legend")}"></div><div class="legend-labels" id="${id("legend-labels")}"></div>
+      <h2>By subscription type</h2><p class="note">Click a type to show it on the map and in the tables below.</p><table class="t" id="${id("types")}"></table>
+      <div${NB > 1 ? "" : " hidden"}><h2>By age</h2><div class="key"><span><i class="dot" style="background:var(--ink2)"></i>${R}</span><span><i class="dot" style="background:var(--accent)"></i>model (scaled up)</span></div><table class="t" id="${id("ages")}"></table></div>
+      <h2>By ${esc(C.unit)}</h2><p class="note">Click a ${esc(C.unit)} (here or on the map) to see it alone${NB > 1 ? " in the tiles and by age" : " in the tiles"}.</p><table class="t" id="${id("units")}"></table>
+      <p class="note" id="${id("notes")}"></p>
+    </div></aside><div class="cmap" id="${id("map")}"></div>`;
+  document.body.insertBefore(main, document.querySelector("script"));
+
+  byId(id("type")).innerHTML = C.types.map((t, i) => `<option value="${i}">${esc(t.label)}</option>`).join("");
+  byId(id("type")).value = st.type;
+  byId(id("type")).addEventListener("change", e => { st.type = +e.target.value; update(); });
+  byId(id("durations")).innerHTML = C.durations.map(d => `<label><input type="checkbox" value="${d}" checked> ${d}</label>`).join("");
+  byId(id("durations")).addEventListener("change", e => { e.target.checked ? st.durations.add(e.target.value) : st.durations.delete(e.target.value); update(); });
+  byId(id("counting")).innerHTML = `<option value="stock">${esc(C.stock_label)}</option><option value="ref">sum of the ${R} counts</option>`;
+  byId(id("counting")).addEventListener("change", e => { st.counting = e.target.value; update(); });
+  const segRange = seg => { const b = C.bands.filter((_, i) => C.segments[i] === seg), last = b[b.length - 1];
+                            return `${parseInt(b[0])}–${last.endsWith("+") ? last : last.split("-")[1]}`; };
+  byId(id("segment")).innerHTML = `<option value="">all ages</option>` + SEGMENTS.map(seg => `<option value="${esc(seg)}">${esc(seg)} (${segRange(seg)})</option>`).join("");
+  byId(id("segment")).addEventListener("change", e => { st.segment = e.target.value; update(); });
+  byId(id("measure")).innerHTML = Object.entries(MEASURES).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
+  byId(id("measure")).addEventListener("change", e => { st.measure = e.target.value; update(); });
+
+  // the sum of get(unit, band) over one unit (all with u < 0) and one band (all those of the segment with b < 0)
+  const bandOn = b => !st.segment || C.segments[b] === st.segment;
+  function sum(get, u, b) {
+    let s = 0;
+    for (let ui = 0; ui < NU; ui++) {
+      if (u >= 0 && ui !== u) continue;
+      for (let bi = 0; bi < NB; bi++) if (b >= 0 ? bi === b : bandOn(bi)) s += get(ui, bi);
+    }
+    return s;
+  }
+  const refOf = t => { const src = st.counting === "stock" ? C.stock : C.ref;
+    return (u, b) => { let s = 0; for (const p of t.ref) for (const d of st.durations) { const m = src[`${p}_${d}`]; if (m) s += m[u][b]; } return s; }; };
+  const modelOf = t => (u, b) => t.model.reduce((s, k) => s + C.model[k][u][b], 0);
+  // holders of the source and of the model (null: not counted on that side), inhabitants, their ratio, holders per 100
+  // inhabitants (without inhabitants in the source, the agents are the inhabitants of both)
+  function stats(t, u, b = -1) {
+    const ref = t.ref.length ? sum(refOf(t), u, b) : null, model = t.model.length ? sum(modelOf(t), u, b) : null;
+    const popM = sum((ui, bi) => C.model.persons[ui][bi], u, b), popR = hasPop ? sum((ui, bi) => C.ref.population[ui][bi], u, b) : popM;
+    return {ref, model, popR, popM, ratio: ref > 0 && model != null ? model / ref : null,
+            rateR: ref != null && popR > 0 ? 100 * ref / popR : null, rateM: model != null && popM > 0 ? 100 * model / popM : null};
+  }
+  function value(s) {
+    if (st.measure === "ratio") return s.ratio;
+    if (st.measure === "diff") return s.rateM != null && s.rateR != null ? s.rateM - s.rateR : null;
+    return st.measure === "model" ? s.rateM : s.rateR;
+  }
+
+  let cmap = null, perUnit = [], color = () => NO_DATA;
+  const layers = {};
+  function open() {
+    if (cmap) { cmap.invalidateSize(); return; }
+    cmap = L.map(id("map"), {zoomControl: true, preferCanvas: true});
+    extraTiles.push(L.tileLayer(TILE_URL, {attribution: '&copy; <a href="https://www.swisstopo.admin.ch/">swisstopo</a>', maxZoom: 19, opacity: bgOpacity}).addTo(cmap));
+    const layer = L.geoJSON(C.outlines, {onEachFeature: (f, l) => {
+      const u = f.properties.i;
+      layers[u] = l;
+      l.bindTooltip(() => tooltip(u), {sticky: true});
+      l.on("click", () => pickUnit(u));
+    }}).addTo(cmap);
+    cmap.fitBounds(layer.getBounds(), {padding: [10, 10]});
+    style();
+  }
+  function tooltip(u) {
+    const t = C.types[st.type], s = perUnit[u];
+    return `<b>${esc(C.units[u])}</b> <span class="muted">${esc(t.label)}</span><br>${R} ${fmt(s.ref)} · model ${fmt(s.model)} · model / ${R} ${ratioFmt(s.ratio)}`
+      + `<br>per 100 inhabitants: ${R} ${rateFmt(s.rateR)} · model ${rateFmt(s.rateM)}<br>inhabitants: ${hasPop ? `${R} ${fmt(s.popR)} · ` : ""}model ${fmt(s.popM)}`;
+  }
+  function style() {
+    if (!cmap) return;
+    for (const [u, l] of Object.entries(layers)) {
+      const v = value(perUnit[u]), sel = +u === st.unit;
+      l.setStyle({color: sel ? css("--sel") : "#3b4a5a", weight: sel ? 3 : NU > 500 ? 0.3 : 0.8, opacity: 0.9,
+                  fillColor: v == null ? NO_DATA : color(v), fillOpacity: v == null ? 0.25 : 0.7});
+      if (sel) l.bringToFront();
+    }
+  }
+  function pickUnit(u) {
+    st.unit = st.unit === u ? -1 : u;
+    if (st.unit >= 0 && cmap && layers[u]) cmap.fitBounds(layers[u].getBounds(), {maxZoom: 13, padding: [40, 40]});
+    update();
+  }
+
+  function update() {
+    const t = C.types[st.type];
+    perUnit = C.units.map((_, u) => stats(t, u));
+    const values = perUnit.map(value).filter(v => v != null && isFinite(v));
+
+    // the colours and the legend of the measure shown on the map
+    let labels;
+    const ramp = xs => `linear-gradient(to right, ${xs.join(",")})`;
+    if (st.measure === "ratio") {
+      color = v => diverging(Math.log2(v) / 2);
+      byId(id("legend")).style.background = ramp([-1, -0.5, 0, 0.5, 1].map(diverging));
+      labels = ["×0.25 or less (model lower)", "1", "×4 or more (model higher)"];
+    } else if (st.measure === "diff") {
+      const m = Math.max(1, ...values.map(Math.abs));
+      color = v => diverging(v / m);
+      byId(id("legend")).style.background = ramp([-1, -0.5, 0, 0.5, 1].map(diverging));
+      labels = [`−${rateFmt(m)} (model lower)`, "0", `+${rateFmt(m)} (model higher)`];
+    } else {
+      // the same scale for the source and the model, so that switching between them compares the two
+      const m = Math.max(1, ...perUnit.flatMap(s => [s.rateR, s.rateM]).filter(v => v != null && isFinite(v)));
+      color = v => mix(ZONE_LO, ZONE_HI, v / m);
+      byId(id("legend")).style.background = ramp([0, 0.25, 0.5, 0.75, 1].map(x => mix(ZONE_LO, ZONE_HI, x)));
+      labels = ["0", rateFmt(m / 2), `${rateFmt(m)} per 100 inhabitants`];
+    }
+    byId(id("legend-labels")).innerHTML = labels.map(l => `<span>${esc(l)}</span>`).join("");
+    style();
+
+    // the tiles: the whole area, or the unit picked
+    const where = st.unit >= 0 ? C.units[st.unit] : `${NU} ${C.unit}s`;
+    const s = stats(t, st.unit);
+    const ticked = [...st.durations].join(", ");
+    const how = !t.ref.length ? `not counted by ${R}` : !ticked ? "no ticket ticked" : ticked + (C.counting ? `; ${st.counting === "stock" ? "average day" : "sum"}` : "");
+    byId(id("tiles")).innerHTML = [[`${R} holders`, fmt(s.ref), how],
+      ["Model holders", fmt(s.model), t.model.length ? `agents × ${ratioFmt(C.scale)}` : "not in the model"],
+      [`Model / ${R}`, ratioFmt(s.ratio), `${esc(t.label)}, ${esc(where)}`],
+      hasPop ? [`Inhabitants model / ${R}`, ratioFmt(s.popR > 0 ? s.popM / s.popR : null), `${fmt(s.popM)} / ${fmt(s.popR)}`]
+             : ["Inhabitants (model)", fmt(s.popM), `no inhabitants in the ${R} data`]]
+      .map(([l, v, sub]) => `<div class="tile"><div class="lab">${l}</div><div class="val">${v}</div><div class="sub">${sub}</div></div>`).join("");
+
+    // by subscription type
+    table(id("types"), ["", R, "Model", `Model / ${R}`], C.types.map((ty, i) => {
+      const x = stats(ty, st.unit);
+      return {click: i, sel: i === st.type, cells: [esc(ty.label), fmt(x.ref), fmt(x.model), ratioFmt(x.ratio)]};
+    }));
+    byId(id("types")).querySelectorAll("tr.click").forEach(tr => tr.onclick = () => { st.type = +tr.dataset.click; byId(id("type")).value = st.type; update(); });
+
+    // by age band, for the whole area or the unit picked
+    if (NB > 1) {
+      const ages = C.bands.map((band, b) => [band, stats(t, st.unit, b)]).filter((_, b) => bandOn(b));
+      const ageMax = Math.max(1, ...ages.flatMap(([, x]) => [x.ref || 0, x.model || 0]));
+      const bar = (v, ref) => `<span class="bar${ref ? " ref" : ""}" style="width:${Math.round(80 * (v || 0) / ageMax)}px"></span>`;
+      table(id("ages"), ["Age", R, "Model", `Model / ${R}`, `Per 100: ${R}`, "Model", ""], ages.map(([band, x]) => ({
+        cells: [band, fmt(x.ref), fmt(x.model), ratioFmt(x.ratio), rateFmt(x.rateR), rateFmt(x.rateM),
+                `<span class="pair">${bar(x.ref, true)}${bar(x.model, false)}</span>`]})));
+    }
+
+    // by unit, the largest number of holders first (the TOP_UNITS first, and the unit picked)
+    const order = C.units.map((_, u) => u).sort((a, b) => (perUnit[b].ref ?? perUnit[b].model ?? 0) - (perUnit[a].ref ?? perUnit[a].model ?? 0));
+    const shown = order.slice(0, TOP_UNITS);
+    if (st.unit >= 0 && !shown.includes(st.unit)) shown.unshift(st.unit);
+    const total = stats(t, -1);
+    table(id("units"), [esc(C.unit[0].toUpperCase() + C.unit.slice(1)), R, "Model", `Model / ${R}`, `Per 100: ${R}`, "Model"],
+      [{cells: [`<b>All</b>`, fmt(total.ref), fmt(total.model), ratioFmt(total.ratio), rateFmt(total.rateR), rateFmt(total.rateM)]}]
+      .concat(shown.map(u => { const x = perUnit[u];
+        return {click: u, sel: u === st.unit, cells: [esc(C.units[u]), fmt(x.ref), fmt(x.model), ratioFmt(x.ratio), rateFmt(x.rateR), rateFmt(x.rateM)]}; })));
+    byId(id("units")).querySelectorAll("tr.click").forEach(tr => tr.onclick = () => pickUnit(+tr.dataset.click));
+
+    byId(id("chips")).innerHTML = st.unit >= 0 ? `<span class="chip">${esc(C.unit)}: ${esc(C.units[st.unit])} <button title="Remove">✕</button></span>` : "";
+    const chip = byId(id("chips")).querySelector("button");
+    if (chip) chip.onclick = () => pickUnit(st.unit);
+
+    byId(id("notes")).innerHTML = C.notes.concat([
+      `Model: scaled up by ${ratioFmt(C.scale)} (1 / input_downsampling). Per 100 inhabitants: ${R} holders over the ${hasPop ? `${R} inhabitants` : "agents"}, model holders over the agents.`,
+      NU > TOP_UNITS ? `The table lists the ${TOP_UNITS} ${esc(C.unit)}s with the most holders; the map shows all of them.` : ""
+    ]).filter(Boolean).join("<br>");
+  }
+
+  update();
+  return {C, main, open};
+}
+
+const TABS = COMPARISONS.map(comparisonTab);
+function showTab(name) {
+  byId("tab-map").hidden = name !== "map";
+  for (const tab of TABS) tab.main.hidden = tab.C.key !== name;
+  byId("tabs").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+  byId("count").hidden = name !== "map";
+  const tab = TABS.find(x => x.C.key === name);
+  if (tab) tab.open(); else map.invalidateSize();
+  store.set("pt-subscriptions-tab", name);
+}
+if (TABS.length) {
+  byId("tabs").hidden = false;
+  byId("tabs").insertAdjacentHTML("beforeend", TABS.map(t => `<button data-tab="${esc(t.C.key)}">${esc(t.C.title)}</button>`).join(""));
+  byId("tabs").querySelectorAll("button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+  const last = store.get("pt-subscriptions-tab");
+  if (TABS.some(t => t.C.key === last)) showTab(last);
+}
 </script>
 </body></html>

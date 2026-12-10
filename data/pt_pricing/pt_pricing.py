@@ -22,7 +22,9 @@ The cars Région Haute-Savoie lines and line 271 are priced by origin and destin
 their fare classes go to pricingDescription.xml (<odFares>), and the class of each pair of stops of the feed to
 od_fares.csv and od_stops.csv, from the fare grids of cars_region_74/ in the inputs folder. The TER trains and the cars
 Région Express in France are priced by distance (<distanceFare> of pricingDescription.xml, fitted in the Swiss PT
-explorer), kept as they are. Both are read by utils.gtfs_router.pricing only: eqasim-java ignores these elements.
+explorer), kept as they are, and so are the tariff factors of the operators (<operatorFare>). eqasim-java reads them
+too, with od_stops.csv, od_fares.csv (header only without the fare grids) and pt_routes.csv: the name, mode and agency of
+each route of the feed (utils.gtfs_router.feed.route_table), which the fares by operator and by distance match.
 
 The inputs are read from pt_pricing_inputs_path. A folder that the Swiss PT explorer has completed (add_french_networks.py)
 keeps its original gtfs_zones.csv as gtfs_zones.csv.orig: that one is used, since the rows of the French networks and the
@@ -34,8 +36,9 @@ described in utils.gtfs_router.lemanpass.write_java_tables: lemanpass_products.c
 places and its prices) and lemanpass_stations.csv (the stops of each station). The zone of each station is that of its stops in gtfs_zones.csv,
 the stops abroad included. Without the fare table, the tables have only their header (no Léman Pass).
 
-The stage returns (SBB_all_distances.csv, gtfs_zones.csv, pricingDescription.xml, {name: path of a Léman Pass table}),
-the names being those of utils.gtfs_router.lemanpass.JAVA_FILES.
+The stage returns (SBB_all_distances.csv, gtfs_zones.csv, pricingDescription.xml, {name: path of a table for
+eqasim-java}): the Léman Pass tables (the names of utils.gtfs_router.lemanpass.JAVA_FILES), od_stops, od_fares and
+routes (matsim.config.tools.PRICING_TABLE_FILES).
 """
 import csv
 import logging
@@ -49,6 +52,8 @@ import pandas as pd
 
 from data.pt_pricing import french_networks, haute_savoie
 from utils.gtfs_router.distance_fares import DistanceFares
+from utils.gtfs_router.feed import ROUTES_FILE, write_route_table
+from utils.gtfs_router.od_fares import FARES_FILE as OD_FARES_FILE, STOPS_FILE as OD_STOPS_FILE
 from utils.gtfs_router.lemanpass import NETWORK as LEMANPASS_NETWORK, LemanPass, fare_table_path, write_java_tables
 from utils.gtfs_router.pricing import LOCATION_COLUMN, Pricing, java_station_id, station_id
 from utils.gtfs_router.zones import FOREIGN_NETWORK, foreign_communes
@@ -181,6 +186,9 @@ def execute(context):
     else:
         logger.warning(f"Lines priced by origin and destination: none without {os.path.join(inputs_path, haute_savoie.GRID_FILE)} "
                        f"and {communes_path}")
+    for name, columns in ((OD_STOPS_FILE, ["route_id", "line", "stop_id", "label"]), (OD_FARES_FILE, ["line", "from_label", "to_label", "fare_class"])):
+        if not os.path.exists(os.path.join(context.path(), name)):
+            pd.DataFrame(columns = columns).to_csv(os.path.join(context.path(), name), index = False)   # none: header only
     distance_fares = DistanceFares.read(pricing_path)
     logger.info("Fares by distance: " + (", ".join(f.name for f in distance_fares.fares) if distance_fares else "none"))
 
@@ -202,9 +210,16 @@ def execute(context):
 
     lemanpass_paths = write_lemanpass(lemanpass_folder(context), stops, context.path())
 
+    # Write the routes of the feed for eqasim-java: the fares by operator and by distance match their name, mode and agency.
+
+    routes_path = os.path.join(context.path(), ROUTES_FILE)
+    logger.info(f"Routes of the feed for eqasim-java: {write_route_table(feed_path, routes_path)}")
+
     # Return the paths of the pricing inputs.
 
-    return sbb_path, zones_path, pricing_path, lemanpass_paths
+    tables = {**lemanpass_paths, "od_stops": os.path.join(context.path(), OD_STOPS_FILE),
+              "od_fares": os.path.join(context.path(), OD_FARES_FILE), "routes": routes_path}
+    return sbb_path, zones_path, pricing_path, tables
 
 
 def validate(context):

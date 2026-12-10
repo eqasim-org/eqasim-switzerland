@@ -8,10 +8,16 @@ zones and lines found from the commute) and, optionally, the Swiss Verbundabos a
 - the line subscriptions (Haute-Savoie lines priced by origin and destination, TER and cars Région Express stretches),
   drawn through their stops, with a width by number of holders;
 - the homes of the agents, by network; a click shows what the subscription of that agent covers and its commute.
-The side panel filters the agents (population, network, method, funding, purpose, fare network held) and gives the
+The side panel filters the agents (population, network, method, purpose, fare network held) and gives the
 summary of the selection and the zones and lines most held. The counts are those of the synthetic population (the
 sample of the scenario); when there are more agents than subscriptions_map_agents, a random sample of them is drawn
 and weighted so that the counts stay those of all the agents.
+
+Other tabs compare the subscriptions of the Swiss agents, scaled up to the population (1 / input_downsampling), with
+reference counts (analysis.pt.subscriptions.comparisons):
+- Geneva: the holders counted by tpg by commune and age band (subscriptions_map_tpg_file);
+- Vaud: the Mobilis tickets sold, by postal code and age of the buyer (subscriptions_map_mobilis_file);
+- Switzerland: the GA, half-fare cards and annual Verbund subscriptions of SBB by postal code (subscriptions_map_sbb_year).
 """
 import json
 import logging
@@ -23,8 +29,9 @@ import numpy as np
 import pandas as pd
 from shapely.geometry import MultiPoint
 
+from analysis.pt.subscriptions.comparisons import (geneva_comparison, lausanne_comparison, read_mobilis, read_sbb,
+                                                   read_tpg, sbb_comparison)
 from data.external_population.subscription_zones import commutes as french_commutes
-from utils.gtfs_router.pricing import line_stop_key
 from utils.gtfs_router.tracks import TO_LV95, TO_WGS84
 from utils.gtfs_router.verbund import commutes as swiss_commutes
 
@@ -34,8 +41,7 @@ TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "subscriptio
 TILE_URL = "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-grau/default/current/3857/{z}/{x}/{y}.jpeg"
 
 SIMPLIFY_M = 30       # the tolerance of the simplified zone outlines, in metres
-HULL_BUFFER_M = 400   # a zone without a polygon: the area within this distance of its stops
-NAME_CELL_M = 1000    # the stops of one name in one place (TER platforms): one per square of this side
+HULL_BUFFER_M = 1000   # a zone without a polygon: the area within this distance of its stops (a plausible access distance)
 COORD_DIGITS = 5      # decimals of the coordinates on the page (about 1 m)
 
 
@@ -56,6 +62,20 @@ def configure(context):
         context.stage("synthesis.population.models.subscription_zones")
         context.stage("synthesis.population.spatial.primary.locations")
 
+    # The comparison tabs (relative to data_path; empty or 0: no tab). Geneva: the holders counted by tpg by commune
+    # and age band; Vaud: the Mobilis tickets sold; Switzerland: the subscriptions of SBB of that year
+    context.config("subscriptions_map_tpg_file", default = "pt_reference_data/tp_2024-subscriptions_Municipalities.xlsx")
+    context.config("subscriptions_map_mobilis_file", default = "pt_reference_data/Ventes-2024_Reporting_MNC_anonymisé.xlsx")
+    context.config("subscriptions_map_sbb_year", default = 2024)
+    if context.config("subscriptions_map_swiss") and (context.config("subscriptions_map_tpg_file")
+                                                     or context.config("subscriptions_map_mobilis_file")
+                                                     or context.config("subscriptions_map_sbb_year")):
+        context.config("data_path")
+        context.config("input_downsampling")
+        context.stage("data.spatial.municipalities")
+        context.stage("data.spatial.postal_codes")
+        context.stage("data.spatial.cantons")
+
     context.stage("data.pt_pricing.zones")
     context.stage("data.pt_pricing.pt_pricing")
     context.stage("data.gtfs.cleaned")
@@ -71,7 +91,8 @@ def execute(context):
                                    *context.stage("data.external_population.read_outputs")[:2]))
     if context.config("subscriptions_map_swiss"):
         work, education = context.stage("synthesis.population.spatial.primary.locations")[:2]
-        parts.append(swiss_agents(context.stage("synthesis.population.models.subscription_zones"), work, education))
+        swiss_persons = context.stage("synthesis.population.models.subscription_zones")
+        parts.append(swiss_agents(swiss_persons, work, education))
     agents = pd.concat(parts, ignore_index = True)
     logger.info("Subscriptions on the map: " + ", ".join(f"{p} {n}" for p, n in agents["population"].value_counts().items()))
 
@@ -82,46 +103,75 @@ def execute(context):
     # Load the stops of the timetable, with their fare zones and the labels of the lines priced by origin and destination.
 
     stops = read_stops("%s/output/stops.txt" % context.path("data.gtfs.cleaned"))
-    zones_path = context.stage("data.pt_pricing.pt_pricing")[1]
-    od_stops_path = os.path.join(os.path.dirname(zones_path), "od_stops.csv")
+    # gtfs_zones.csv and od_stops.csv are in the cache folder of data.pt_pricing.pt_pricing (the paths it returns are
+    # absolute, those of the machine that ran it)
+    pricing_path = context.path("data.pt_pricing.pt_pricing")
+    zones_path = os.path.join(pricing_path, "gtfs_zones.csv")
+    od_stops_path = os.path.join(pricing_path, "od_stops.csv")
 
     # The zones and lines held, with their geometry.
 
     zone_keys, line_keys = held_keys(agents)
     zones = zone_features(zone_keys, context.stage("data.pt_pricing.zones"), stop_zones(zones_path, stops))
-    lines = line_paths(line_keys, stops, od_stops_path)
+    lines = line_paths(line_keys, line_names(agents), stops, od_stops_path)
     logger.info(f"Map: {len(zones['features'])} zones of {len(zone_keys)} held, {sum(1 for l in lines if l['c'])} lines of {len(line_keys)} held drawn")
+
+    # Compare the scaled-up subscriptions of the Swiss agents with tpg in Geneva, Mobilis in Vaud and SBB.
+
+    comparisons = []
+    if context.config("subscriptions_map_swiss"):
+        comparisons = reference_comparisons(context, swiss_persons)
 
     # Write the page.
 
     payload = {"agents": agent_records(agents, zone_keys, line_keys), "zones": zones, "lines": lines,
                "zone_keys": zone_keys, "line_keys": line_keys, "categories": CATEGORIES,
                "totals": agents.groupby("population")["weight"].sum().round().astype(int).to_dict(),
-               "sampled": bool((agents["weight"] > 1).any())}
+               "sampled": bool((agents["weight"] > 1).any()), "comparisons": comparisons}
     path = write_page("%s/subscriptions_map.html" % context.path(), payload)
     shutil.copy(path, "%s/subscriptions_map.html" % context.config("output_path"))
     return path
 
 
+def reference_comparisons(context, persons):
+    """The comparison tabs whose reference data is configured, in the order Geneva, Vaud, Switzerland."""
+    data_path, scale = context.config("data_path"), 1.0 / context.config("input_downsampling")
+    municipalities = context.stage("data.spatial.municipalities")[0]
+    result = []
+    if context.config("subscriptions_map_tpg_file"):
+        tpg = read_tpg(os.path.join(data_path, context.config("subscriptions_map_tpg_file")))
+        result.append(geneva_comparison(persons, municipalities, tpg, scale))
+    if context.config("subscriptions_map_mobilis_file"):
+        tickets = read_mobilis(os.path.join(data_path, context.config("subscriptions_map_mobilis_file")))
+        result.append(lausanne_comparison(persons, context.stage("data.spatial.postal_codes"), context.stage("data.spatial.cantons"),
+                                          municipalities, tickets, scale))
+    if context.config("subscriptions_map_sbb_year"):
+        sbb = read_sbb(os.path.join(data_path, "pt_reference_data"), int(context.config("subscriptions_map_sbb_year")))
+        result.append(sbb_comparison(persons, context.stage("data.spatial.postal_codes"), municipalities, sbb, scale))
+    return result
+
+
 # ---------------------------------------------------------------- the agents
 
-COLUMNS = ["population", "person_id", "age", "group", "product", "method", "funding", "purpose", "zones", "lines",
+COLUMNS = ["population", "person_id", "age", "group", "product", "method", "purpose", "zones", "lines", "lines_names",
            "lemanpass", "home_x", "home_y", "destination_x", "destination_y"]
 CATEGORIES = {"population": ["France", "Switzerland"],
               "group": ["urban", "departmental_coach", "ter", "unireso", "combined", "other", "Verbundabo", "Léman Pass"],
-              "method": [], "funding": [], "purpose": ["education", "work", "none"]}
+              "method": [], "purpose": ["education", "work", "none"]}
 
 
 def french_agents(result, persons, activities):
     """The French subscribers: one row per agent in COLUMNS (group: the network declared in the EDGT model, or Léman Pass
-    for the combined holders given one; product: the declared network)."""
+    for the combined and TER holders given one; product: the declared network)."""
     places = french_commutes(persons, activities)
     df = result.merge(places[["person_id", "age", "home_x", "home_y", "destination_x", "destination_y"]], on = "person_id", how = "left")
     group = df["network"].where(df["subscription_product"] != "Léman Pass", "Léman Pass")
     return pd.DataFrame({"population": "France", "person_id": df["person_id"], "age": df["age"], "group": group,
-                         "product": df["network"], "method": df["method"], "funding": df["funding"].fillna(""),
+                         "product": df["network"], "method": df["method"],
                          "purpose": df["purpose"], "zones": df["subscription_zones"].fillna(""),
-                         "lines": df["subscription_lines"].fillna(""), "lemanpass": df["lemanpass"].fillna(""),
+                         "lines": df["subscription_lines"].fillna(""),
+                         "lines_names": df.get("subscription_lines_names", df["subscription_lines"]).fillna(""),
+                         "lemanpass": df["lemanpass"].fillna(""),
                          "home_x": df["home_x"], "home_y": df["home_y"],
                          "destination_x": df["destination_x"], "destination_y": df["destination_y"]})[COLUMNS]
 
@@ -134,8 +184,8 @@ def swiss_agents(persons, work, education):
     df = df[df["subscription_product"].fillna("") != ""]
     return pd.DataFrame({"population": "Switzerland", "person_id": df["person_id"], "age": df.get("age", np.nan),
                          "group": df["subscription_product"], "product": df["subscription_product"],
-                         "method": df["subscription_zones_method"].replace("", "none"), "funding": "",
-                         "purpose": df["purpose"], "zones": df["subscription_zones"].fillna(""), "lines": "",
+                         "method": df["subscription_zones_method"].replace("", "none"),
+                         "purpose": df["purpose"], "zones": df["subscription_zones"].fillna(""), "lines": "", "lines_names": "",
                          "lemanpass": df["lemanpass"].fillna(""), "home_x": df["home_x"], "home_y": df["home_y"],
                          "destination_x": df["destination_x"], "destination_y": df["destination_y"]})[COLUMNS]
 
@@ -169,6 +219,15 @@ def parse_lines(text):
     return [part.strip() for part in str(text or "").split(";") if part.strip()]
 
 
+def line_names(agents):
+    """The readable name of each line subscription held (subscription_lines_names, item by item): {key: name}."""
+    names = {}
+    for text, readable in zip(agents["lines"], agents["lines_names"]):
+        keys, labels = parse_lines(text), parse_lines(readable)
+        names.update(zip(keys, labels if len(labels) == len(keys) else keys))
+    return names
+
+
 def held_keys(agents):
     """The zones and lines held by the agents, sorted."""
     zones = sorted({k for text in agents["zones"] for k in parse_zones(text)})
@@ -177,10 +236,9 @@ def held_keys(agents):
 
 
 def agent_records(agents, zone_keys, line_keys):
-    """The agents as compact arrays for the page: [population, group, method, funding, purpose (indices of CATEGORIES),
+    """The agents as compact arrays for the page: [population, group, method, purpose (indices of CATEGORIES),
     lat, lon, destination lat, lon (null without), [zone indices], [line indices], person_id, age, product, Léman Pass, weight]."""
-    for column in ("method", "funding"):
-        CATEGORIES[column] = sorted(agents[column].unique().tolist(), key = lambda v: (v in ("none", ""), v))
+    CATEGORIES["method"] = sorted(agents["method"].unique().tolist(), key = lambda v: (v == "none", v))
     for column in ("group", "purpose"):
         CATEGORIES[column] += sorted(set(agents[column]) - set(CATEGORIES[column]))
     index = {c: {v: k for k, v in enumerate(values)} for c, values in CATEGORIES.items()}
@@ -193,7 +251,7 @@ def agent_records(agents, zone_keys, line_keys):
     records = []
     for k, row in enumerate(agents.itertuples(index = False)):
         records.append([index["population"][row.population], index["group"][row.group], index["method"][row.method],
-                        index["funding"][row.funding], index["purpose"][row.purpose],
+                        index["purpose"][row.purpose],
                         rounded(lat[k]), rounded(lon[k]), rounded(dlat[k]), rounded(dlon[k]),
                         [zone_index[z] for z in parse_zones(row.zones)], [line_index[l] for l in parse_lines(row.lines)],
                         int(row.person_id), None if pd.isna(row.age) else int(row.age), row.product, row.lemanpass,
@@ -244,17 +302,16 @@ def zone_features(keys, polygons, stops):
     return json.loads(frame[["i", "n", "hull", "geometry"]].to_json(drop_id = True, to_wgs84 = False))
 
 
-def line_paths(keys, stops, od_stops_path):
-    """The path of each line subscription through its stops: {k (key), c ([[lat, lon]]), m (stops not found)}. A line of
-    od_stops.csv goes through its stops (chain_stops), from the first to the last stop whose label is held (all of them
-    for "*"); a stretch of a fare by distance (TER) through its stops, in the order written."""
+def line_paths(keys, names, stops, od_stops_path):
+    """The path of each line subscription through its stops: {k (key), n (readable name), c ([[lat, lon]]), m (stops
+    not found)}. A line of od_stops.csv goes through its stops (chain_stops), from the first to the last stop whose
+    label is held (all of them for "*"); a stretch of a fare by distance (TER) through its stops (GTFS stop ids), in
+    the order written. names: the readable name of each key."""
     od = pd.read_csv(od_stops_path, dtype = {"stop_id": str}) if os.path.exists(od_stops_path) else pd.DataFrame(columns = ["route_id", "line", "stop_id", "label"])
     od = od.merge(stops[["stop_id", "stop_lat", "stop_lon", "x", "y"]], on = "stop_id")
     od["line"] = od["line"].astype(str)
     chains = {line: chain_stops(group.drop_duplicates("stop_id")) for line, group in od.groupby("line")}
-    named = stops.assign(key = stops["stop_name"].map(line_stop_key))
-    named = named.assign(cell_x = (named["x"] // NAME_CELL_M), cell_y = (named["y"] // NAME_CELL_M)).drop_duplicates(["key", "cell_x", "cell_y"])
-    by_name = {key: group[["stop_lat", "stop_lon", "x", "y"]].to_numpy() for key, group in named.groupby("key")}
+    by_id = stops.drop_duplicates("stop_id").set_index("stop_id")[["stop_lat", "stop_lon"]]
 
     result = []
     for key in keys:
@@ -267,23 +324,12 @@ def line_paths(keys, stops, od_stops_path):
                 chain = chain.iloc[inside.min():inside.max() + 1] if len(inside) else chain.iloc[0:0]
                 missing = len(set(held) - set(chain["label"]))
         else:
-            names = [] if held in ([], ["*"]) else held
-            chain = place_names([n for n in names if n in by_name], by_name)
-            missing = len(names) - len(chain)
+            ids = [] if held in ([], ["*"]) else held
+            chain = by_id.loc[[i for i in ids if i in by_id.index]]
+            missing = len(ids) - len(chain)
         coords = [[round(float(lat), COORD_DIGITS), round(float(lon), COORD_DIGITS)] for lat, lon in zip(chain["stop_lat"], chain["stop_lon"])]
-        result.append({"k": key, "c": coords if len(coords) > 1 else [], "m": int(missing)})
+        result.append({"k": key, "n": names.get(key, key), "c": coords if len(coords) > 1 else [], "m": int(missing)})
     return result
-
-
-def place_names(names, by_name):
-    """The stops of a stretch written by name ("Centre|Mairie|Val Thoiry"), as a DataFrame of stop_lat, stop_lon. Names
-    such as "Centre" are found in many places: each name takes its stop nearest to the names found in one place."""
-    if not names:
-        return pd.DataFrame(columns = ["stop_lat", "stop_lon"])
-    unique = [by_name[n][0, 2:] for n in names if len(by_name[n]) == 1]
-    anchor = np.median(unique, axis = 0) if unique else np.median(np.vstack([by_name[n][:, 2:] for n in names]), axis = 0)
-    rows = [by_name[n][np.argmin(((by_name[n][:, 2:] - anchor) ** 2).sum(axis = 1)), :2] for n in names]
-    return pd.DataFrame(rows, columns = ["stop_lat", "stop_lon"])
 
 
 def chain_stops(stops):

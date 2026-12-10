@@ -53,6 +53,11 @@ and the ride tracks (`zones`, `tracks`), the Léman Pass (`lemanpass`) and the m
    covers every journey inside its zones, trains included: Genève - Lancy-Bachet by
    train and the bus to Saint-Julien gets `Zone 10 + Zone 230`. This rule is in the
    eqasim copy of `lemanpass.py`, not yet in the Swiss PT explorer.
+6. A subscription with more than `subscription_zones_all_zones_above` zones of its network
+   gets all the zones of that network (`pricing.network_zones`, the zones of its stops):
+   such a commuter would buy the subscription for the whole network. The same rule
+   applies to the French subscribers and to the persons of the Microcensus
+   (`dmc.data.subscription_zones`).
 
 ## Inputs and options
 
@@ -61,6 +66,7 @@ and the ride tracks (`zones`, `tracks`), the Léman Pass (`lemanpass`) and the m
 | `subscription_zones_date` | empty | Routing date (YYYYMMDD); empty: `gtfs_date` if it is a date, else the first Tuesday of the feed |
 | `subscription_zones_departure` | `07:30` | Departure time of the routed commutes |
 | `subscription_zones_samples` | 0 | Commutes routed per zone OD; 0: every agent |
+| `subscription_zones_all_zones_above` | 10 | More zones of one network than this: all the zones of that network; 0: never |
 | `subscription_zones_lemanpass_path` | `pt_pricing/output` | Folder of the tpg fare table, relative to `data_path` |
 | `subscription_zones_bus_tracks` | `true` | Buses follow their routes in `matsim.scenario.network.pt`; `false`: straight lines, without that dependency |
 | `pt_zones_lines_file` | `pt_pricing/linie-mit-polygon.geojson` | SBB rail lines, for the train tracks |

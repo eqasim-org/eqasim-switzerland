@@ -34,6 +34,9 @@ commute, the trip the subscription is most likely bought for:
    Unireso zones stay in verbund_zones. This needs the fare table of tpg (tpg_<date>_Fare-system_Geneva.xlsx) in the
    pricing folder (lemanpass.load).
 
+6. A subscription with more than ALL_ZONES_ABOVE zones of its network gets all the zones of that network
+   (pricing.network_zones): such a commuter would rather buy the subscription for the whole network.
+
 verbund_zones() returns one row per agent with a Verbundabo: its operator and zones, and verbund_zones in the format
 of the subscriptions of the Swiss PT explorer ("ZVV:110,121"); subscription (Verbundabo or Léman Pass), lemanpass (the
 trip type of the Léman Pass subscription) and lemanpass_annual_chf; od_matrix() gives the agents by group with the zones
@@ -64,6 +67,7 @@ OUTSIDE_CELL_M = 10_000     # the homes or destinations in no zone are grouped b
 # farther away were in a municipality of no network.
 SNAP_M = 100
 ROUTED = ("intra", "zpass", "inter", "destination")   # the cases whose zones come from the routed commute
+ALL_ZONES_ABOVE = 10   # a subscription with more zones of one network than this gets all the zones of that network
 
 _shared = {}   # what the routing workers use: the router, the network, the pricing, the Léman Pass (set before they fork)
 
@@ -287,7 +291,7 @@ def route_samples(agents, router, net, pricing, departure, samples, seed, worker
 # ------------------------------------------------------------------ the whole
 
 def verbund_zones(persons, work, education, zones, router, net, pricing, departure = "07:30", samples = 0, seed = 0, workers = 1,
-                  lemanpass = None):
+                  lemanpass = None, all_zones_above = ALL_ZONES_ABOVE):
     """The zones of the Verbundabo of each agent who has one, as a DataFrame: person_id, purpose, case, home_network,
     destination_network, operator, zones (e.g. "110,121"), verbund_zones ("ZVV:110,121", empty when none is found),
     method (own_route: the zones of the agent's journey; group_route: of the journey of another agent of its group;
@@ -299,7 +303,8 @@ def verbund_zones(persons, work, education, zones, router, net, pricing, departu
     synthesis.population.spatial.primary.locations; zones: the zone polygons (tracks.zones);
     router, net, pricing: the router on the network of a date, that network, and the Pricing with the tracks;
     samples: the commutes routed per group (0: every agent's own commute);
-    lemanpass: the LemanPass (None: no Léman Pass subscriptions)."""
+    lemanpass: the LemanPass (None: no Léman Pass subscriptions); all_zones_above: more zones than this give all the
+    zones of the network (whole_network; 0: never)."""
 
     # The commutes and their zones.
 
@@ -328,6 +333,15 @@ def verbund_zones(persons, work, education, zones, router, net, pricing, departu
         zone_lists.append(zones_k)
         methods.append(method)
         needs.append(needed)
+
+    # The subscriptions with many zones: the whole network.
+
+    whole = [whole_network(z, operator, pricing, all_zones_above) for z, operator in zip(zone_lists, agents["operator"])]
+    zone_lists = [z for z, _ in whole]
+    replaced = agents.loc[[w for _, w in whole], "operator"].value_counts()
+    if len(replaced):
+        logger.info(f"Verbundabos with more than {all_zones_above} zones, given the whole network: "
+                    + ", ".join(f"{n} {c}" for n, c in replaced.items()))
 
     # The Léman Pass subscription of the commutes into its area abroad: the cheapest for the age of the agent.
 
@@ -373,10 +387,21 @@ def final_zones(case, home_zone, destination_zone, routed = None, method = None)
     return tuple(sorted(dict.fromkeys(zones), key = lambda v: (len(v), v))), method
 
 
-def commute_zones(home, destination, zones, router, net, pricing, departure = "07:30", cost = None, lemanpass = None, age = None):
+def whole_network(zones, network, pricing, limit = ALL_ZONES_ABOVE):
+    """The zones of a subscription of network, or all the zones of that network (pricing.network_zones) when it holds
+    more than limit of them (0 or None: never), sorted as final_zones: (zones, whether all the zones were given)."""
+    every = pricing.network_zones.get(network) if limit and isinstance(network, str) and len(zones) > limit else None
+    if not every:
+        return tuple(zones), False
+    return tuple(sorted(every, key = lambda v: (len(v), v))), True
+
+
+def commute_zones(home, destination, zones, router, net, pricing, departure = "07:30", cost = None, lemanpass = None, age = None,
+                  all_zones_above = ALL_ZONES_ABOVE):
     """The zones of the Verbundabo of one person, as verbund_zones finds them, with what led to them: home and
     destination as (lat, lon), destination None for a person without a commute; cost: the Cost of the routing (default:
-    that of the router); lemanpass: the LemanPass (None: no Léman Pass subscriptions); age: for its price (none: adult).
+    that of the router); lemanpass: the LemanPass (None: no Léman Pass subscriptions); age: for its price (none: adult);
+    all_zones_above: as for verbund_zones.
 
     A dict: case, operator, home_network, destination_network, home_zone, destination_zone, zones (sorted list),
     verbund_zones ("ZVV:110,121"), method, subscription, lemanpass (the trip type of the Léman Pass subscription, or
@@ -396,6 +421,7 @@ def commute_zones(home, destination, zones, router, net, pricing, departure = "0
             needs = lemanpass.needs(journey, net, pricing) if lemanpass is not None else None
             product = lemanpass.cheapest(*needs, ticket = "annual", profile = subscription_profile(age)) if needs else None
     found, method = final_zones(agent["case"], agent["home_zone"], agent["destination_zone"], routed, "own_route")
+    found = whole_network(found, agent["operator"], pricing, all_zones_above)[0]
     clean = lambda v: v if isinstance(v, str) else None
     return {"case": agent["case"], "operator": clean(agent["operator"]), "home_network": clean(agent["home_network"]),
             "destination_network": clean(agent["destination_network"]), "home_zone": clean(agent["home_zone"]),

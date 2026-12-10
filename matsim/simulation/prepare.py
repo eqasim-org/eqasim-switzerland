@@ -51,6 +51,9 @@ def configure(context):
     context.config("minimum_speed", 1.0)
     context.config("preventwaitingtoentertraffic", False)
     context.config("writeexperiencedplans", False)
+    # ptAnalysis: write pt_passenger_counts / pt_link_volumes every N iterations (0: only midpoint/last iteration)
+    context.config("pt_passenger_counts_interval", 0)
+    context.config("pt_link_volumes_interval", 0)
     
     context.config("output_prefix", "switzerland_")
     context.config("useScheduleBasedTransport", default = False)

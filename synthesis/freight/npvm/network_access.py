@@ -44,7 +44,7 @@ def validate(context):
     from synthesis.freight.npvm import crossings as freight_crossings
     from matsim.scenario.network.utils import border_crossings, link_geometry
     code = b"".join(Path(module.__file__).read_bytes() for module in
-                    (freight_crossings, border_crossings, link_geometry)).
+                    (freight_crossings, border_crossings, link_geometry))
     # Synpp tracks the converted-network dependency itself. ValidateContext
     # exposes only this stage's cache path, not dependency cache directories.
     return {"helpers": hashlib.sha256(code).hexdigest()}

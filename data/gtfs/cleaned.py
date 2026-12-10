@@ -17,8 +17,9 @@ This file reads GTFS schedule.
 
 The steps mirror the standalone merge script (merge_gtfs.py): every feed is cleaned, the trips that
 a block_id splits between agencies are merged, the Swiss consolidated feed and the standalone SNCF
-feed (if both are present) are made consistent with each other, then the feeds are merged and the
-cross-border stations are bridged.
+feed (if both are present) are made consistent with each other, then the feeds are merged: the trains
+published twice, or in part by one feed and whole by the other, are removed, the stations listed by several
+feeds take one name (of the Swiss feed in Switzerland, of the French feed in France), and they are bridged.
 """
 
 def configure(context):
@@ -128,11 +129,21 @@ def execute(context):
                    for slot, column in (("routes", "route_id"), ("stops", "stop_id"))}
     feeds = [f for _, f in feeds]
 
+    # The stops of the Swiss feed, whose names the stations in Switzerland listed by several feeds take, the others
+    # taking the name of the French feed (merge_feeds() appends _m<k> to the ids of the k-th feed that an earlier feed
+    # already has). Without a Swiss feed, no station is renamed.
+
+    swiss_stops = set()
+    if swiss_idx is not None:
+        swiss_stops = {s for i in ids_by_feed["stops"][swiss_idx] for s in (i, f"{i}_m{swiss_idx + 1}")}
+
     # Merge feeds
     merged_feed = gtfs.merge_feeds(feeds) if len(feeds) > 1 else feeds[0]
     merged_feed = gtfs.drop_replaced_agencies(merged_feed, context.config("gtfs_replaced_agencies"))
     merged_feed = gtfs.drop_duplicate_trips(merged_feed, scenario_date(context))
+    merged_feed = gtfs.drop_contained_trips(merged_feed, scenario_date(context))
     merged_feed = gtfs.rename_swiss_leman_routes(merged_feed)
+    merged_feed = gtfs.unify_station_names(merged_feed, swiss_stops)
     transfers_feeds = _transfer_pairs(merged_feed)
     merged_feed = gtfs.bridge_cross_source_stations(merged_feed)
     transfers_bridged = merged_feed["transfers"].copy() if "transfers" in merged_feed else None

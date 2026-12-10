@@ -80,7 +80,8 @@ def execute(context):
     result = verbund_zones(persons, work, education, tracks.zones, router, day, pricing,
                            departure = context.config("subscription_zones_departure"),
                            samples = context.config("subscription_zones_samples"), seed = context.config("random_seed"),
-                           workers = max(1, int(context.config("threads"))), lemanpass = lemanpass)
+                           workers = max(1, int(context.config("threads"))), lemanpass = lemanpass,
+                           all_zones_above = context.config("subscription_zones_all_zones_above"))
 
     # Write the zones of the agents and their summary by zone OD.
 
@@ -124,6 +125,8 @@ def configure_routing(context):
     # The date of the routed commutes (YYYYMMDD); empty: gtfs_date if it is a date, else the first Tuesday of the feed
     context.config("subscription_zones_date", default = "")
     context.config("subscription_zones_departure", default = "07:30")
+    # A subscription with more zones of one network than this gets all the zones of that network (0: never)
+    context.config("subscription_zones_all_zones_above", default = 10)
     # The folder of the fare table of tpg (tpg_<date>_Fare-system_Geneva.xlsx), relative to data_path; without it, no Léman Pass
     context.config("subscription_zones_lemanpass_path", default = "pt_pricing/output")
     # The buses follow the roads of their MATSim routes; false: straight lines between their stops

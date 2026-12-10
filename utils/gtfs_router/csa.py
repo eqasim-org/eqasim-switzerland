@@ -104,7 +104,7 @@ def _scan(c_dep_stop, c_arr_stop, c_dep, c_arr, c_trip, change_s, f_start, f_to,
     """The scan of the connections, from the connection first (the first one leaving at dep0 or later).
 
     The arrays of the network are passed one by one (numba works on arrays). trip_w and trip_rail: the in-vehicle weight
-    of each trip and whether it is a train. access and egress: the walking seconds from the origin to each stop and from
+    of each trip (NO_COST: not ridden) and whether it is a train. access and egress: the walking seconds from the origin to each stop and from
     each stop to the destination (-1: too far). wait_w, first_wait_w (before the first vehicle), walk_w, p_*: the weights and change penalties of the Cost; min_w:
     the smallest weight. latest: the latest departure of the first vehicle. min_change: the least seconds between two
     vehicles, on top of the change time of the stop or of the walk between two stops (the longer one applies).
@@ -161,6 +161,8 @@ def _scan(c_dep_stop, c_arr_stop, c_dep, c_arr, c_trip, change_s, f_start, f_to,
         t = c_trip[i]
         s = c_dep_stop[i]
         w = trip_w[t]
+        if w >= NO_COST:   # a trip that may not be ridden
+            continue
         # the cheapest way to be on this vehicle as it leaves s: staying on board, or boarding it here
         on_board = NO_COST
         if trip_cost[t] < NO_COST:   # staying in the trip
@@ -259,17 +261,23 @@ class Router:
         self._trip_rail = self._modes == "rail"
         self._weights = {}   # id of a Cost -> (the Cost, the in-vehicle weight of each trip)
 
-    def _walk_s(self, meters):
-        """The walking seconds of a straight-line distance."""
-        return np.ceil(meters * self.detour / self.walk_speed).astype(np.int32)
+    def _walk_s(self, meters, speed = None):
+        """The walking seconds of a straight-line distance (or at another speed in m/s)."""
+        return np.ceil(meters * self.detour / (speed or self.walk_speed)).astype(np.int32)
 
-    def route(self, origin, destination, departure, cost = None, via = (), stays = (), latest = None, min_change_s = 0):
+    def route(self, origin, destination, departure, cost = None, via = (), stays = (), latest = None, min_change_s = 0,
+              trips = None, access_by = None, egress_by = None):
         """The best Journey from origin to destination leaving at departure, or None if there is none.
 
         origin, destination: (lat, lon), a stop id or station code, or a list of stop indices (e.g. the platforms of a
         station). departure: seconds after midnight or "HH:MM[:SS]". cost: a Cost, else the one of the router.
         latest: the latest departure of the first vehicle (seconds or "HH:MM[:SS]"). min_change_s: the least seconds to
         change vehicles, on top of the change time of each stop and of the walks between stops (the longer one applies).
+        trips: the trips that may be ridden (booleans by trip; None: all of them). access_by, egress_by: (radius in metres,
+        speed in m/s) to reach the stops from an origin and the destination from the stops given by coordinates, e.g. by
+        car to a station (the straight-line distance × detour at that speed; None: walking within access_radius_m). The
+        leg stays a "walk" and is weighted as one. With both places given by coordinates, their radius is at most half
+        the distance between them, so that the journey does not go all the way to a stop near the destination that way.
 
         via: places to go through, in order (in the same forms as origin). The router finds the journey to the first one,
         then from there at the arrival time, and so on; a vehicle going on through a place stays one ride (the parts of
@@ -280,14 +288,16 @@ class Router:
             stays = list(stays) + [0] * (len(via) - len(stays))
             journeys, time = [], _seconds(departure)
             for k, (a, b) in enumerate(zip([origin, *via], [*via, destination])):
-                part = self.route(a, b, time, cost, latest = latest if k == 0 else None, min_change_s = min_change_s)
+                part = self.route(a, b, time, cost, latest = latest if k == 0 else None, min_change_s = min_change_s, trips = trips,
+                                  access_by = access_by if k == 0 else None, egress_by = egress_by if k == len(via) else None)
                 if part is None:
                     return None
                 if k > 0 and stays[k - 1] > 0:
                     # after a stay, waiting more is staying longer: the latest departure that arrives as early
                     for _ in range(10):
                         first = next((leg.dep for leg in part.legs if leg.kind == "ride"), None)
-                        later = self.route(a, b, first + 60, cost) if first is not None else None
+                        later = (self.route(a, b, first + 60, cost, trips = trips, egress_by = egress_by if k == len(via) else None)
+                                 if first is not None else None)
                         if later is None or later.arr > part.arr:
                             break
                         part = Journey(time, later.arr, later.legs, later.cost)
@@ -311,6 +321,8 @@ class Router:
             weights = net.routes["mode"].map(cost.in_vehicle).fillna(1.0).to_numpy(np.float64)
             self._weights[id(cost)] = (cost, weights[net.trip_route])
         trip_w = self._weights[id(cost)][1]
+        if trips is not None:   # the other trips cost too much to be boarded
+            trip_w = np.where(trips, trip_w, NO_COST)
         dep = _seconds(departure)
         n = len(net.stop_ids)
         # the walking seconds from the origin to each stop and from each stop to the destination (-1: not walkable)
@@ -318,6 +330,11 @@ class Router:
         access_from = np.full(n, -1, np.int64)   # the stop of the origin a stop is walked to from (-1: the coordinates)
         egress = np.full(n, -1, np.int64)
         direct = None   # the walking seconds from the origin straight to the destination, both given by coordinates
+        half = np.inf   # half the straight-line distance between them (the bound of access_by and egress_by)
+        if not _is_stops(origin) and not _is_stops(destination):
+            k = 111_320
+            meters = np.hypot((origin[0] - destination[0]) * k, (origin[1] - destination[1]) * k * np.cos(np.radians(origin[0])))
+            direct, half = int(self._walk_s(meters)), meters / 2
 
         if _is_stops(origin):
             start = net.stop_index(origin) if isinstance(origin, str) else np.asarray(origin, np.int64)
@@ -328,8 +345,9 @@ class Router:
                 access[to[better]], access_from[to[better]] = dur[better], s
             access[start], access_from[start] = 0, start
         else:
-            near, dist = net.stops_near(*origin, self.access_radius)
-            access[near] = self._walk_s(dist)
+            radius, speed = (min(access_by[0], half), access_by[1]) if access_by else (self.access_radius, self.walk_speed)
+            near, dist = net.stops_near(*origin, radius)
+            access[near] = self._walk_s(dist, speed)
         if _is_stops(destination):
             end = net.stop_index(destination) if isinstance(destination, str) else np.asarray(destination, np.int64)
             # the stops near the destination stops (another platform of the station...): by the walking distance, not
@@ -341,13 +359,9 @@ class Router:
                 egress[near[better]] = walk[better]
             egress[end] = 0
         else:
-            near, dist = net.stops_near(*destination, self.access_radius)
-            egress[near] = self._walk_s(dist)
-        if not _is_stops(origin) and not _is_stops(destination):
-            k = 111_320
-            meters = np.hypot((origin[0] - destination[0]) * k, (origin[1] - destination[1]) * k * np.cos(np.radians(origin[0])))
-            direct = int(self._walk_s(meters))
-
+            radius, speed = (min(egress_by[0], half), egress_by[1]) if egress_by else (self.access_radius, self.walk_speed)
+            near, dist = net.stops_near(*destination, radius)
+            egress[near] = self._walk_s(dist, speed)
         h = 3600.0   # the change penalties are in hours, the costs in seconds
         min_w = min([cost.wait, cost.initial_wait, cost.walk, 1.0] + list(cost.in_vehicle.values()))
         first = int(np.searchsorted(net.c_dep, dep))

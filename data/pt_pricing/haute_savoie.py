@@ -246,7 +246,7 @@ def fares(inputs_folder):
 
 def add_to_description(pricing_path, classes):
     """Writes the fares (classes, see fares) to pricingDescription.xml as <odFares> elements, one per line, replacing
-    those already there (eqasim-java reads only the elements it knows: these are left out of its prices)."""
+    those already there (eqasim-java reads them too, with od_stops.csv and od_fares.csv: OdFares)."""
     tree = etree.parse(pricing_path, etree.XMLParser(remove_blank_text = True))
     root = tree.getroot()
     for old in root.findall("odFares"):

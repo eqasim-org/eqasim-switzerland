@@ -82,15 +82,17 @@ def execute(context):
         shutil.copy(global_shares_output_path, f"{output_path}/global_target_mode_shares.csv" )
     shutil.copy(cantonal_shares_output_path, f"{output_path}/cantonal_target_mode_shares.csv" )
 
-    # 3. pricing parameters (empty Léman Pass tables first, replaced by those of the source when it has them)
+    # 3. pricing parameters (empty Léman Pass and other tables first, replaced by those of the source when it has them)
     write_lemanpass_tables(None, output_path)
+    config_tools.write_empty_pricing_tables(output_path)
+    optional = set(LEMANPASS_FILES.values()) | set(config_tools.PRICING_TABLE_FILES.values())
     for filename in config_tools.PT_PRICING_FILES.values():
         try:
             shutil.copy(files.get(filename), f"{output_path}/{filename}")
-        except FileNotFoundError:
-            if filename not in LEMANPASS_FILES.values():
+        except (FileNotFoundError, KeyError):
+            if filename not in optional:
                 raise
-            logger.warning(f"No {filename} in the source scenario: an empty Léman Pass table is used")
+            logger.warning(f"No {filename} in the source scenario: an empty table is used")
 
     # 4. calibration files (special regions and target files)
     calibrate_network, calibrate_disutilities, calibrate_freespeed, calibrate_agent_acs, calibrate_subpopulations = config_tools.get_network_cal_config_as_bool(context)

@@ -606,23 +606,7 @@ def bridge_cross_source_stations(feed, min_transfer_time=300, verbose=False):
     downstream consumer resolves parent_station reachability.
     """
     feed = copy_feed(feed)
-    df_stops = feed["stops"].copy()
-
-    def station_of(row):
-        if row["location_type"] == 1 or not row["parent_station"]:
-            return row["stop_id"]
-        return row["parent_station"]
-
-    df_stops["_station_id"] = df_stops.apply(station_of, axis=1)
-
-    code_to_stations = {}
-    for station_id in df_stops["_station_id"].unique():
-        code = extract_station_code(station_id)
-        if code is None:
-            continue
-        code_to_stations.setdefault(code, set()).add(station_id)
-
-    groups = {code: ids for code, ids in code_to_stations.items() if len(ids) > 1}
+    df_stops, groups = _cross_source_station_groups(feed["stops"])
 
     if not groups:
         logger.info("No cross-source station matches found, no bridging transfers added.")
@@ -664,6 +648,72 @@ def bridge_cross_source_stations(feed, min_transfer_time=300, verbose=False):
             platforms = [p for sid in sorted(ids) for p in station_to_platforms.get(sid, [sid])]
             logger.info(f"  {code}: {platforms}")
 
+    return feed
+
+
+def _cross_source_station_groups(stops):
+    """The stations listed more than once with the same station code (extract_station_code), as in the Swiss and the
+    SNCF feeds: (the stops with _station_id, the station of each stop: its parent station, or itself; {code: {station
+    ids}} for the codes of several stations)."""
+    df_stops = stops.copy()
+
+    def station_of(row):
+        if row["location_type"] == 1 or not row["parent_station"]:
+            return row["stop_id"]
+        return row["parent_station"]
+
+    df_stops["_station_id"] = df_stops.apply(station_of, axis=1)
+
+    code_to_stations = {}
+    for station_id in df_stops["_station_id"].unique():
+        code = extract_station_code(station_id)
+        if code is None:
+            continue
+        code_to_stations.setdefault(code, set()).add(station_id)
+
+    return df_stops, {code: ids for code, ids in code_to_stations.items() if len(ids) > 1}
+
+
+def unify_station_names(feed, swiss_stop_ids, max_distance_m = 1000.0):
+    """Gives one name to each station that several source feeds list under different stop_id schemes (the groups of
+    bridge_cross_source_stations: the same station code). E.g. Cluses is "Cluses (Haute-Savoie)" in the Swiss feed and
+    "Cluses" in the SNCF feed: the trains of the two feeds would stop at two stations of different names, and what
+    matches stops by name would see two places (the TER stretches of the French line subscriptions, pricing.line_stop_key;
+    the stations of the Léman Pass, lemanpass.station_key).
+
+    All the stops of a group (its stations and their platforms) take one name: for a station in Switzerland (a station
+    code of the UIC country 85), that of its station in the Swiss feed (swiss_stop_ids: "Genève", not "Genève
+    Cornavin"); for the others, that of its station in the other feed, as the French timetables and the fare table of
+    the Léman Pass write it ("Cluses", "Saint-Gervais-les-Bains-Le Fayet"). A group keeps its names when that feed
+    gives none or several, or when its stations are more than max_distance_m apart (two stations that only share a
+    number). The stop ids and the transfers are not changed. Returns the feed."""
+    feed = copy_feed(feed)
+    df_stops, groups = _cross_source_station_groups(feed["stops"])
+    swiss = {str(s) for s in swiss_stop_ids}
+    by_id = df_stops.drop_duplicates("stop_id").set_index(df_stops.drop_duplicates("stop_id")["stop_id"].astype(str))
+
+    names, renamed = {}, []
+    for code, ids in sorted(groups.items()):
+        stations = by_id.loc[[str(i) for i in sorted(ids) if str(i) in by_id.index]]
+        lat, lon = stations["stop_lat"].astype(float), stations["stop_lon"].astype(float)
+        if len(stations) < 2 or haversine_m(lat.min(), lon.min(), lat.max(), lon.max()) > max_distance_m:
+            continue
+        in_switzerland = str(code).startswith("85")
+        chosen = {name for stop_id, name in zip(stations.index, stations["stop_name"]) if (stop_id in swiss) == in_switzerland}
+        if len(chosen) != 1:
+            continue
+        name = chosen.pop()
+        names.update({str(i): name for i in ids})
+        others = sorted(set(stations["stop_name"]) - {name})
+        if others:
+            renamed.append(f"{' / '.join(others)} -> {name}")
+
+    target = df_stops["_station_id"].astype(str).map(names)
+    changed = (target.notna() & (target != df_stops["stop_name"])).to_numpy()
+    if changed.any():
+        feed["stops"] = feed["stops"].assign(stop_name = np.where(changed, target.to_numpy(), feed["stops"]["stop_name"].to_numpy()))
+    logger.info(f"unify_station_names: {len(renamed)} station(s) listed by several feeds under several names given one "
+                f"({int(changed.sum())} stops renamed)" + "".join(f"\n  {r}" for r in renamed))
     return feed
 
 
@@ -2098,6 +2148,10 @@ def drop_replaced_agencies(feed, replacements):
     return feed
 
 
+# The GTFS route types of the trains (basic and extended types)
+RAIL_ROUTE_TYPES = {"0", "1", "2", "12"} | {str(t) for t in range(100, 118)} | {str(t) for t in range(400, 406)}
+
+
 def drop_duplicate_trips(feed, date, max_time_diff_s = 180, max_distance_m = 300, max_stop_difference = 3):
     """Removes the rides published twice in the merged feed on a date (the scenario day): two trips of two agencies,
     both running that day, whose first stops (and last stops) are within max_distance_m of each other, with their
@@ -2117,7 +2171,7 @@ def drop_duplicate_trips(feed, date, max_time_diff_s = 180, max_distance_m = 300
     trips = feed["trips"][feed["trips"]["service_id"].astype(str).isin(active)][["trip_id", "route_id"]].astype(str)
     trips = trips.merge(feed["routes"][["route_id", "agency_id", "route_type"]].astype(str), on = "route_id")
     timezone = dict(zip(feed["agency"]["agency_id"].astype(str), feed["agency"]["agency_timezone"].astype(str)))
-    rail = {"0", "1", "2", "12"} | {str(t) for t in range(100, 118)} | {str(t) for t in range(400, 406)}
+    rail = RAIL_ROUTE_TYPES
 
     # the first and last stops of the trips that day, with their times and coordinates. The times of the feeds are
     # compared as they are written: the timezones of their agencies (Europe/Zurich, Europe/Paris, and Europe/Berlin
@@ -2180,6 +2234,75 @@ def drop_duplicate_trips(feed, date, max_time_diff_s = 180, max_distance_m = 300
     feed, dropped = _drop_trips(feed, removed)
     logger.info(f"Duplicate trips on {date:%Y-%m-%d}: {len(removed)} removed ({', '.join(f'{a} {n}' for a, n in by_agency.items())}), "
                 f"{len(dropped)} stops no longer served")
+    return feed
+
+
+def drop_contained_trips(feed, date, max_time_diff_s = 180, min_stations = 3):
+    """Removes the trains that one source feed publishes as a part of a train that another publishes whole, on a date
+    (the scenario day). E.g. the Swiss feed has the TER Bellegarde - Lyon that the SNCF feed runs from Genève, and the
+    Léman Express Annecy - Annemasse that the SNCF feed runs on to Coppet: drop_duplicate_sncf_trips needs the same
+    stations and drop_duplicate_trips the same ends, so both copies were kept.
+
+    A rail trip running that day is removed when its stations (station codes, extract_station_code, else the stop id)
+    are, in order, consecutive stations of a longer rail trip of an agency of another timezone (the other source feed,
+    as in drop_duplicate_trips), with the departures and the arrival at its last station within max_time_diff_s, and it
+    has at least min_stations stations. The longer trip is kept, since it also serves the stations the other does not.
+    As in drop_duplicate_trips, the removed trips are removed on every date. Returns the feed (unchanged without a
+    date)."""
+    if not date or "agency" not in feed:
+        return feed
+    active = get_active_service_ids(feed, date)
+    trips = feed["trips"][feed["trips"]["service_id"].astype(str).isin(active)][["trip_id", "route_id"]].astype(str)
+    trips = trips.merge(feed["routes"][["route_id", "agency_id", "route_type"]].astype(str), on = "route_id")
+    trips = trips[trips["route_type"].isin(RAIL_ROUTE_TYPES)]
+    timezone = dict(zip(feed["agency"]["agency_id"].astype(str), feed["agency"]["agency_timezone"].astype(str)))
+    zone_of = dict(zip(trips["trip_id"], trips["agency_id"].map(timezone)))
+
+    # the stations and times of each train that day, and the trains passing at each station
+
+    st = feed["stop_times"][["trip_id", "stop_sequence", "stop_id", "arrival_time", "departure_time"]].copy()
+    st["trip_id"] = st["trip_id"].astype(str)
+    st = st[st["trip_id"].isin(set(trips["trip_id"]))]
+    if st.empty:
+        return feed
+    st["stop_id"] = st["stop_id"].astype(str)
+    st = st.assign(seq = pd.to_numeric(st["stop_sequence"], errors = "coerce")).sort_values(["trip_id", "seq"], kind = "stable")
+    codes = {stop_id: extract_station_code(stop_id) or stop_id for stop_id in st["stop_id"].unique()}
+    st = st.assign(code = st["stop_id"].map(codes), dep = _times_to_seconds(st["departure_time"]),
+                   arr = _times_to_seconds(st["arrival_time"]))
+    runs, passing = {}, {}
+    for trip_id, group in st.groupby("trip_id", sort = False):
+        runs[trip_id] = (list(group["code"]), group["dep"].to_numpy(float), group["arr"].to_numpy(float))
+        for position, (code, dep) in enumerate(zip(runs[trip_id][0], runs[trip_id][1])):
+            passing.setdefault(code, []).append((trip_id, position, dep))
+
+    # the shorter trains first: a train is compared with the longer ones passing at its first station at the same time
+
+    removed = {}
+    for trip_id in sorted(runs, key = lambda t: len(runs[t][0])):
+        stations, dep, arr = runs[trip_id]
+        n = len(stations)
+        if n < min_stations or zone_of.get(trip_id) in (None, "nan"):
+            continue
+        for other, position, other_dep in passing.get(stations[0], []):
+            other_stations, other_deps, other_arrs = runs[other]
+            if (other == trip_id or other in removed or len(other_stations) <= n
+                    or zone_of.get(other) in (None, "nan", zone_of[trip_id])
+                    or not abs(other_dep - dep[0]) <= max_time_diff_s
+                    or other_stations[position:position + n] != stations):
+                continue
+            if (np.all(np.abs(other_deps[position:position + n - 1] - dep[:n - 1]) <= max_time_diff_s)
+                    and abs(other_arrs[position + n - 1] - arr[n - 1]) <= max_time_diff_s):
+                removed[trip_id] = other
+                break
+
+    if not removed:
+        logger.info(f"Trains contained in a train of another feed on {date:%Y-%m-%d}: none")
+        return feed
+    by_agency = trips[trips["trip_id"].isin(set(removed))].groupby("agency_id").size().sort_values(ascending = False)
+    feed, dropped = _drop_trips(feed, set(removed))
+    logger.info(f"Trains contained in a train of another feed on {date:%Y-%m-%d}: {len(removed)} removed "
+                f"({', '.join(f'{a} {n}' for a, n in by_agency.items())}), {len(dropped)} stops no longer served")
     return feed
 
 

@@ -44,7 +44,7 @@ def execute(context):
     result = verbund_zones(persons, work, education, tools.tracks.zones, tools.router, tools.day, tools.pricing,
                            departure = context.config("subscription_zones_departure"), samples = 0,
                            seed = context.config("random_seed"), workers = max(1, int(context.config("threads"))),
-                           lemanpass = tools.lemanpass)
+                           lemanpass = tools.lemanpass, all_zones_above = context.config("subscription_zones_all_zones_above"))
     logger.info("Microcensus Verbundabos by method: " + ", ".join(f"{m} {n}" for m, n in result["method"].value_counts().items()))
 
     # Write and return the zones of each person.

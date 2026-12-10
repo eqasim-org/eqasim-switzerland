@@ -116,6 +116,31 @@ class _Tables:
             return read(f)
 
 
+ROUTES_FILE = "pt_routes.csv"   # the routes of a feed for eqasim-java (route_table: route_id, name, mode, agency)
+
+
+def route_table(tables):
+    """The routes of a feed (_Tables) as the router and the pricing see them: route_id, name (the short name of the
+    line, else its long name, else its id), mode (mode_of of its route_type) and agency (the name of its agency). The
+    fares by operator and by distance (operatorFare, distanceFare of pricingDescription.xml) are matched on them."""
+    routes = tables.read("routes", ["route_id", "agency_id", "route_short_name", "route_long_name", "route_type"])
+    agency = tables.read("agency", ["agency_id", "agency_name"]) if tables.has("agency") else None
+    if agency is not None and "agency_id" in routes.columns:
+        routes = routes.merge(agency.drop_duplicates("agency_id"), on = "agency_id", how = "left")
+    routes["name"] = routes["route_short_name"].fillna(routes.get("route_long_name")).fillna(routes["route_id"])
+    routes["mode"] = routes["route_type"].fillna("3").map(mode_of)
+    routes["agency"] = routes.get("agency_name", pd.Series("", index = routes.index)).fillna("")
+    return routes[["route_id", "name", "mode", "agency"]].drop_duplicates("route_id").reset_index(drop = True)
+
+
+def write_route_table(gtfs_path, path):
+    """Writes the routes of a GTFS feed (a zip file or a folder: route_table) to path, for eqasim-java (PtRoutes): the
+    transit lines of the MATSim schedule have the route_id as their id. Returns the number of routes."""
+    routes = route_table(_Tables(gtfs_path))
+    routes.to_csv(path, index = False)
+    return len(routes)
+
+
 def service_calendar(tables):
     """The days each service runs, from calendar.txt (weekdays between two dates) and calendar_dates.txt (days added or
     removed). Returns (service ids, the first day as YYYYMMDD, a table of booleans: one row per service, one column per
@@ -329,14 +354,7 @@ def _build(gtfs_path, walk_radius_m, walk_speed_m_s, detour, default_change_s, c
     service_days = np.vstack([service_days, np.zeros((1, service_days.shape[1]), bool)])
 
     # the routes: the name shown for the line (short name, else long name, else id), the mode and the agency
-    routes = tables.read("routes", ["route_id", "agency_id", "route_short_name", "route_long_name", "route_type"])
-    agency = tables.read("agency", ["agency_id", "agency_name"]) if tables.has("agency") else None
-    if agency is not None and "agency_id" in routes.columns:
-        routes = routes.merge(agency.drop_duplicates("agency_id"), on = "agency_id", how = "left")
-    routes["name"] = routes["route_short_name"].fillna(routes.get("route_long_name")).fillna(routes["route_id"])
-    routes["mode"] = routes["route_type"].fillna("3").map(mode_of)
-    routes["agency"] = routes.get("agency_name", pd.Series("", index = routes.index)).fillna("")
-    routes = routes[["route_id", "name", "mode", "agency"]].drop_duplicates("route_id").reset_index(drop = True)
+    routes = route_table(tables)
     trip_route = pd.Index(routes["route_id"]).get_indexer(trips["route_id"]).astype(np.int32)
 
     # the connections: from each stop of a trip to its next one (not from the last stop), sorted by departure time

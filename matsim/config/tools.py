@@ -10,7 +10,9 @@ import os.path
 import pandas as pd
 import gzip
 
+from utils.gtfs_router.feed import ROUTES_FILE
 from utils.gtfs_router.lemanpass import JAVA_FILES as LEMANPASS_FILES
+from utils.gtfs_router.od_fares import FARES_FILE as OD_FARES_FILE, STOPS_FILE as OD_STOPS_FILE
 
 
 TRUE_VALUES = frozenset({"1", "true", "t", "yes", "y", "on"})
@@ -27,11 +29,21 @@ LEMANPASS_PARAMETERS = {
     "products": "lemanPassProductsPath",
     "stations": "lemanPassStationsPath",
 }
+# The other tables for eqasim-java, by their name in the result of data.pt_pricing.pt_pricing: the stops and pairs of
+# the lines priced by origin and destination (header only without them), and the routes of the feed (for the fares by
+# operator and by distance). With the Léman Pass tables, the tables of the result
+PRICING_TABLE_FILES = {"od_stops": OD_STOPS_FILE, "od_fares": OD_FARES_FILE, "routes": ROUTES_FILE}
+PRICING_TABLE_PARAMETERS = {"od_stops": "odStopsPath", "od_fares": "odFaresPath", "routes": "ptRoutesPath"}
+PRICING_TABLE_COLUMNS = {"od_stops": ["route_id", "line", "stop_id", "label"],
+                         "od_fares": ["line", "from_label", "to_label", "fare_class"],
+                         "routes": ["route_id", "name", "mode", "agency"]}
+TABLE_FILES = {**LEMANPASS_FILES, **PRICING_TABLE_FILES}
+TABLE_PARAMETERS = {**LEMANPASS_PARAMETERS, **PRICING_TABLE_PARAMETERS}
 PT_PRICING_FILES = {
     "ptZonesFilePath": "gtfs_zones.csv",
     "sbbDistancesPath": "SBB_all_distances.csv",
     "pricingDescriptionPath": "pricingDescription.xml",
-    **{parameter: LEMANPASS_FILES[name] for name, parameter in LEMANPASS_PARAMETERS.items()},
+    **{parameter: TABLE_FILES[name] for name, parameter in TABLE_PARAMETERS.items()},
 }
 
 
@@ -216,13 +228,23 @@ def add_pt_pricing_module(config_path, directory=None, *, local=False):
                                 for parameter, filename in PT_PRICING_FILES.items()}, create=True)
 
 
+def write_empty_pricing_tables(directory):
+    """Writes the tables of PRICING_TABLE_FILES with only their header in directory: no lines priced by origin and
+    destination, no routes (eqasim-java then uses no fares by operator or by distance)."""
+    for name, filename in PRICING_TABLE_FILES.items():
+        pd.DataFrame(columns=PRICING_TABLE_COLUMNS[name]).to_csv(os.path.join(directory, filename), index=False)
+
+
 def copy_pt_pricing_files(pt_pricing, directory):
     """Copy the PT pricing inputs (the result of data.pt_pricing.pt_pricing) into directory, under the names of
     PT_PRICING_FILES."""
-    sbb_path, zones_path, pricing_path, lemanpass_paths = pt_pricing
+    sbb_path, zones_path, pricing_path, table_paths = pt_pricing
     sources = {"ptZonesFilePath": zones_path, "sbbDistancesPath": sbb_path, "pricingDescriptionPath": pricing_path,
-               **{LEMANPASS_PARAMETERS[name]: path for name, path in lemanpass_paths.items()}}
+               **{TABLE_PARAMETERS[name]: path for name, path in table_paths.items()}}
+    write_empty_pricing_tables(directory)   # replaced below; kept for a result written before these tables
     for parameter, filename in PT_PRICING_FILES.items():
+        if parameter not in sources and parameter in PRICING_TABLE_PARAMETERS.values():
+            continue
         shutil.copy(sources[parameter], os.path.join(directory, filename))
 
 
@@ -657,11 +679,27 @@ def simulation_parameters(context, *, local=False):
     }
     if not vdf:
         params["scoring.writeExperiencedPlans"] = parse_boolean(context.config("writeexperiencedplans"))
+    params.update(pt_analysis_parameters(context))
     params.update(mode_shares_calibration_parameters(context, local=local))
     params.update(delay_parameters(context))
     params.update(network_calibration_settings(context))
     params.update(copy_network_calibration_files(context) if local else network_calibration_parameters(context))
     return params
+
+
+def pt_analysis_parameters(context):
+    """When Java writes pt_passenger_counts.csv.gz and pt_link_volumes.csv.gz (ptAnalysis module).
+
+    Each interval writes the iterations divisible by it (0: none); the counts are also written at the midpoint and
+    both outputs at the last iteration, as in the Java defaults."""
+    return {
+        "ptAnalysis.passengerCountsInterval": int(context.config("pt_passenger_counts_interval")),
+        "ptAnalysis.passengerCountsAtMidpoint": True,
+        "ptAnalysis.passengerCountsAtLastIteration": True,
+        "ptAnalysis.linkVolumesInterval": int(context.config("pt_link_volumes_interval")),
+        "ptAnalysis.linkVolumesAtMidpoint": False,
+        "ptAnalysis.linkVolumesAtLastIteration": True,
+    }
 
 
 def get_regions_path(path,kind="freespeed", subfolder = "network_calibration_files"):
