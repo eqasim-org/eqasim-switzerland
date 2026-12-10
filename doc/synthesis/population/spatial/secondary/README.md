@@ -61,6 +61,24 @@ standard corner weights so a grid node returns its own force. All random
 directions use the existing worker's seeded generator. With the option off,
 the gravity solver parameters and random draws remain unchanged.
 
+### Facility density for shopping and leisure
+
+Under `config`, select `locations_algorithm: rda` and
+`secondary_activities.chain_solver: force_model`, then set
+`secondary_activities.force_model.facility_density_strength`. The default is
+`0.0`. Try `1.0` or `2.0` for progressively stronger attraction to malls and
+high streets. This also works with `calibration_mode: "off"`.
+
+- **Chain relaxation.** Each same-purpose facility contributes up to the configured
+  strength in metres per step. The pull peaks at 250 m and tapers to zero at 750 m.
+  Co-located establishments add together. The combined field is capped at 60 m
+  per step and guides chains with two fixed ends.
+- **Facility choice.** Across chain types, the usual facility weight is multiplied by
+  `1 + strength * (sqrt(n) - 1)`, where `n` counts same-purpose facilities within
+  100 m, including the facility itself. With 16 shops the relative weight is 4×
+  at strength `1.0` and 7× at `2.0`. Counts use the full catalogue, including
+  foreign facilities when present. Traveller and opening-hours filters still apply.
+
 ### Employment-density calibration
 
 To test the Vaud scenario under the pipeline's `config` section, use:
@@ -172,6 +190,18 @@ requires code 5 in `split_other`. The MZ 2015 settings apply to shopping within
 4 km of Lausanne Bel-Air and leisure within 8 km of Lausanne Bel-Air and
 Zürich HB. The national force grids can be reused when changing these settings.
 
+To target Balexert, merge the [Balexert example](../../../../../calibration/secondary_locations/balexert_only.yml)
+into the scenario's `config` section. It selects `manual` mode, replaces the
+shopping and leisure centre lists, and resets the employment-density, school
+and errand adjustments to neutral settings. It inherits the national
+`facility_density_strength`. Set that value to `0.0` for the local pull alone.
+
+Each list entry takes LV95 `x` and `y`, an influence radius (`radius_m`), and
+a peak displacement per relaxation step (`strength_m`). For Balexert, a 1,500 m
+radius and 40 m strength give the largest pull 500 m from the centre. The pull
+tapers to zero at 1,500 m. Nearby eligible destinations can also receive visits.
+Use an empty `shop_centres` or `leisure_centres` list to target just one purpose.
+
 `secondary_activities.force_model.child_escort_school_multiplier` changes
 facility selection for MZ code 9. It multiplies the existing choice weight
 for eligible Swiss locations within 25 m of a STATENT school or daycare.
@@ -226,12 +256,13 @@ same factor cannot change a query whose 20 candidates are all French.
 ## French proposal rejection and resampling
 
 `secondary_rda_france_acceptance` controls acceptance of French secondary
-proposals. It defaults to **1**, preserving the original destination choices and
-RDA random draws. It accepts one probability or a mapping of `shop`, `leisure`
+proposals. It defaults to **0.30** for shop, **0.04** for leisure and **0.01**
+for other activities. Set it to **1** to preserve unrestricted French acceptance
+and the original RDA random draws. It accepts one probability or a mapping of `shop`, `leisure`
 and `other`; omitted purposes use 1. Values must be finite and between 0 and 1.
 
 ```yaml
-# Current MMT calibration; validate again for different populations or settings.
+# Pipeline defaults from the MMT calibration; validate again for other scenarios.
 secondary_rda_france_acceptance:
     shop: 0.30
     leisure: 0.04

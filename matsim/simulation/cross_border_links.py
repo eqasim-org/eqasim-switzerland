@@ -1,8 +1,6 @@
-import gzip
 import logging
 import math
 import os
-import re
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import geopandas as gpd
@@ -10,10 +8,7 @@ import numpy as np
 import pandas as pd
 import shapely
 from shapely.geometry import LineString, Point
-try:
-    from lxml import etree as ET
-except ImportError:
-    import xml.etree.ElementTree as ET
+
 
 from data.cross_border.destinations import make_entry_border_facility_id, make_exit_border_facility_id
 
@@ -27,44 +22,6 @@ POINT_CLASSIFICATION_PARALLEL_THRESHOLD = 100000
 POINT_CLASSIFICATION_CHUNK_SIZE = 100000
 POINT_CLASSIFICATION_MAX_WORKERS = 8
 
-
-def _local_tag(tag):
-    # MATSim files can be namespace-free or namespace-qualified depending on writer.
-    return tag.rsplit("}", 1)[1] if "}" in tag else tag
-
-
-def _read_network_nodes_links(network_path):
-    nodes = []
-    links = []
-
-    logger.info("Reading network nodes and links from %s ...", network_path)
-    with gzip.open(network_path, "rb") as stream:
-        tree = ET.iterparse(stream, events=["start"])
-
-        for _, elem in tree:
-            tag = _local_tag(elem.tag)
-            if tag == "node":
-                nodes.append({
-                    "node_id": str(elem.attrib["id"]),
-                    "x": float(elem.attrib["x"]),
-                    "y": float(elem.attrib["y"]),
-                })
-                # Clearing as we stream keeps memory bounded on full Switzerland networks.
-                elem.clear()
-            elif tag == "link":
-                links.append({
-                    "link_id": str(elem.attrib["id"]),
-                    "from_node": str(elem.attrib["from"]),
-                    "to_node": str(elem.attrib["to"]),
-                    "modes": str(elem.attrib.get("modes", "")),
-                    "capacity": float(elem.attrib.get("capacity", "nan")),
-                    "length": float(elem.attrib.get("length", "nan")),
-                })
-                # Clearing as we stream keeps memory bounded on full Switzerland networks.
-                elem.clear()
-
-    logger.info("Read %d network nodes and %d network links.", len(nodes), len(links))
-    return pd.DataFrame.from_records(nodes), pd.DataFrame.from_records(links)
 
 
 def _without_public_transport(df):
@@ -303,12 +260,9 @@ def _merge_link_endpoint_coordinates(nodes, links):
 def _build_candidate_link_sets(network_path, swiss_border, facilities=None, facility_search_radius=3000.0, context=None):
     # Reuse the shared binary reader when called from a stage. Import lazily so
     # the XML patch helpers can still be used without optional reader packages.
-    if context is not None:
-        from matsim.readers import read_network
-        network = read_network(network_path, skip_attributes=True, context=context)
-        nodes, links = network.nodes, network.links
-    else:
-        nodes, links = _read_network_nodes_links(network_path)
+    from matsim.readers import read_network
+    network = read_network(network_path, skip_attributes=True, context=context)
+    nodes, links = network.nodes, network.links
     links = links[links["modes"].apply(_is_car_link)].copy().reset_index(drop=True)
     if len(links) == 0:
         raise RuntimeError("Cannot assign directional cross-border facilities: network has no car links.")
@@ -527,18 +481,8 @@ def _choose_directional_link(facility, crossing_links, local_links, swiss_border
         )
         return _attach_match_metadata(best_fallback, "fallback_no_border_direction")
 
-    candidates = _candidate_links(point, local_links, 3000.0, allow_global=True)
-    if len(candidates) == 0:
-        raise RuntimeError(f"Cannot find any network link candidate for border facility {facility.facility_id}.")
-
-    candidates = _attach_inside_flags(candidates, swiss_border, inside_cache)
-    candidates = _endpoint_distances_to_border(candidates, swiss_border)
-    logger.warning(
-        "Using nearest-link fallback for facility %s (%s). No directional border candidate was found.",
-        facility.facility_id,
-        facility.direction,
-    )
-    return _attach_match_metadata(candidates.iloc[0], "fallback_nearest_link")
+    raise ValueError(f"No {facility.direction} road link for border facility {facility.facility_id}; "
+                     "refusing to select an unverified direction")
 
 
 def assign_directional_border_links(df_cross_border_destinations, df_swiss_residents_od, network_path, swiss_border, geometry_path=None, context=None):
@@ -588,7 +532,7 @@ def build_directional_border_link_table(df_cross_border_destinations, df_swiss_r
     )
     if geometry_path is not None:
         from matsim.simulation.border_road_matching import attach_road_details
-        local_links = attach_road_details(local_links, network_path, geometry_path)
+        local_links = attach_road_details(local_links, network_path, geometry_path, context=context)
     # Endpoint/nearest-link fallbacks must use the same preserved capacity as
     # corridor matches, even though their candidates came from another table.
     selection_capacities = (local_links.set_index("link_id")["selection_capacity"].to_dict()
@@ -678,95 +622,7 @@ def build_directional_border_link_table(df_cross_border_destinations, df_swiss_r
     if {"entry", "exit"}.issubset(paired_links.columns):
         same_link_pairs = paired_links[paired_links["entry"] == paired_links["exit"]]
         if len(same_link_pairs) > 0:
-            logger.warning(
-                "%d border facilities still use the same link for entry and exit. Check match_type in the analysis CSV.",
-                len(same_link_pairs),
-            )
+            raise ValueError("Entry and exit facilities cannot share a directed link: "
+                             + ", ".join(same_link_pairs.index[:10]))
 
     return assignments
-
-
-def _set_xml_attribute(line, attribute, value):
-    # The prepared MATSim files place each activity/facility on one line; keeping a
-    # streaming text patch avoids loading the full population XML in memory.
-    pattern = rf'(\s{attribute}=")[^"]*(")'
-    replacement = rf'\g<1>{value}\2'
-    if re.search(pattern, line):
-        return re.sub(pattern, replacement, line, count=1)
-
-    end = "/>" if "/>" in line else ">"
-    return line.replace(end, f' {attribute}="{value}"{end}', 1)
-
-
-def _patch_facilities_xml(path, facility_links):
-    tmp_path = f"{path}.tmp"
-    patched = 0
-
-    with gzip.open(path, "rt", encoding="utf-8") as source:
-        with gzip.open(tmp_path, "wt", encoding="utf-8") as target:
-            for line in source:
-                if "<facility " in line:
-                    match = re.search(r'\sid="([^"]+)"', line)
-                    if match and match.group(1) in facility_links:
-                        line = _set_xml_attribute(line, "linkId", facility_links[match.group(1)])
-                        patched += 1
-                target.write(line)
-
-    os.replace(tmp_path, path)
-    return patched
-
-
-def _patch_population_xml(path, facility_links):
-    tmp_path = f"{path}.tmp"
-    patched = 0
-
-    with gzip.open(path, "rt", encoding="utf-8") as source:
-        with gzip.open(tmp_path, "wt", encoding="utf-8") as target:
-            for line in source:
-                if "<activity " in line and ' facility="' in line:
-                    match = re.search(r'\sfacility="([^"]+)"', line)
-                    if match and match.group(1) in facility_links:
-                        line = _set_xml_attribute(line, "link", facility_links[match.group(1)])
-                        patched += 1
-                target.write(line)
-
-    os.replace(tmp_path, path)
-    return patched
-
-
-def patch_directional_border_links(
-    df_cross_border_destinations,
-    df_swiss_residents_od,
-    swiss_border,
-    network_path,
-    facilities_path,
-    population_path,
-    max_workers=None,
-    geometry_path=None,
-    context=None,
-):
-    if max_workers is not None:
-        global POINT_CLASSIFICATION_MAX_WORKERS
-        POINT_CLASSIFICATION_MAX_WORKERS = max_workers
-
-    facility_links = assign_directional_border_links(
-        df_cross_border_destinations,
-        df_swiss_residents_od,
-        network_path,
-        swiss_border,
-        geometry_path=geometry_path, context=context,
-    )
-
-    if len(facility_links) == 0:
-        logger.info("No directional cross-border facilities found to patch.")
-        return {}
-
-    patched_facilities = _patch_facilities_xml(facilities_path, facility_links)
-    patched_activities = _patch_population_xml(population_path, facility_links)
-
-    logger.info(
-        "Patched %d cross-border facilities and %d cross-border activities with directional links.",
-        patched_facilities,
-        patched_activities,
-    )
-    return facility_links

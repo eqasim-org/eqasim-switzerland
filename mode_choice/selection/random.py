@@ -49,3 +49,39 @@ class RandomTape:
         value = self.values[self.position]
         self.position += 1
         return value
+
+
+class CircularRandom:
+    """One bounded seeded pool, with stable person/tour offsets and wraparound.
+
+    Offsets depend on identifiers rather than batch order, so filtering cantons,
+    rebatching and clearing prepared inputs do not change a person's draws.
+    Reusing pool positions intentionally introduces dependence between tours.
+    """
+
+    def __init__(self, size, method):
+        self.size = nonnegative_integer(size, "mode_choice_random_cache_max_values")
+        if self.size == 0:
+            raise ValueError("Circular random sampling requires a positive pool size")
+        self.method, self.key, self.values = method, None, None
+
+    def clear(self):
+        self.key, self.values = None, None
+
+    def offsets(self, persons, tours):
+        # SplitMix64 arithmetic is explicitly unsigned and stable across processes.
+        values = np.asarray(persons, dtype=np.uint64) ^ (np.asarray(tours, dtype=np.uint64) * np.uint64(0x9e3779b97f4a7c15))
+        values = (values ^ (values >> 30)) * np.uint64(0xbf58476d1ce4e5b9)
+        values = (values ^ (values >> 27)) * np.uint64(0x94d049bb133111eb)
+        return ((values ^ (values >> 31)) % np.uint64(self.size)).astype(np.int64)
+
+    def windows(self, seed, draw_index, width):
+        key = (seed, draw_index)
+        if self.key != key:
+            self.values = generate((seed, draw_index), self.method, self.size)
+            self.key = key
+        required = self.size + width - 1
+        if len(self.values) < required:
+            self.values = np.r_[self.values[:self.size], np.resize(self.values[:self.size], width - 1)]
+        self.values.flags.writeable = False
+        return np.lib.stride_tricks.sliding_window_view(self.values, width)

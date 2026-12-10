@@ -21,7 +21,7 @@ from sumo.functions.source import source_digest
 
 def configure(context):
     context.stage(SERVER_STAGE)
-    context.stage("matsim.scenario.network.pt")
+    context.stage("matsim.scenario.network.final")
     context.stage("sumo.macro_scenario.border")
     context.config("sumo_matsim_crs", "EPSG:2056")
 
@@ -41,7 +41,7 @@ def execute(context):
         .map(lambda values: bool({"car", "truck"}.intersection(values)))
     )
     network.links = links[road].copy()
-    source_geometry = context.stage("matsim.scenario.network.pt").get("geometry")
+    source_geometry = context.stage("matsim.scenario.network.final").get("geometry")
     if source_geometry and Path(source_geometry).is_file():
         attach_link_geometries(network, source_geometry)
         shapes = network.links[GEOMETRY_COLUMN].to_numpy()
@@ -67,6 +67,12 @@ def execute(context):
             "geometry": pl.Series(shapely.to_wkb(shapes), dtype=pl.Binary),
         }
     )
+    nodes = network.nodes.copy()
+    nodes.index = nodes["node_id"].astype(str)
+    for prefix, column in (("from", "from_node"), ("to", "to_node")):
+        endpoints = nodes.loc[links[column].astype(str), ["x", "y"]]
+        x, y = transformer.transform(endpoints["x"].to_numpy(), endpoints["y"].to_numpy(), errcheck=True)
+        table = table.with_columns(pl.Series(prefix + "_x", x), pl.Series(prefix + "_y", y))
     if table.filter(
         ~pl.col("length").is_finite()
         | ~pl.col("freespeed").is_finite()

@@ -1,11 +1,13 @@
 from pathlib import Path
+from types import SimpleNamespace
 import gzip
+import pandas as pd
 import shutil
 from lxml import etree
 import pytest
 
 from matsim.config import config, tools
-from matsim.simulation import prepare, run, run_from_inputs
+from matsim.simulation import prepare, run
 from matsim.config import pt as pt_config
 from mode_choice.routing.eqasim import config as mode_routing
 
@@ -110,7 +112,9 @@ def test_shared_stage_runs_generation_once_without_population_dependencies(tmp_p
     context = Context(tmp_path / 'generate', {
         'input_downsampling': .1, 'random_seed': 7, 'threads': 4,
         'use_freight': True, 'useScheduleBasedTransport': schedule,
-    }, {'calibration.car_routing_vot.optimal_value': .73})
+    }, {'calibration.car_routing_vot.optimal_value': .73,
+        'dmc.static_parameters': SimpleNamespace(car_cost_model='simple'),
+        'calibration.walking_speed.model': {'v0_m_s':1.3,'k':2.,'uphill_penalty':1.,'flat_grade':.01,'detour_factor':1.2}})
     calls = []
     def java(ctx, command, args):
         flags = dict(zip(args[::2], args[1::2]))
@@ -124,7 +128,10 @@ def test_shared_stage_runs_generation_once_without_population_dependencies(tmp_p
     assert calls[0][0] == 'org.eqasim.core.scenario.config.RunGenerateConfig'
     assert calls[1][0] == 'org.eqasim.switzerland.ch_cmdp.scenario.RunAdaptConfig'
     assert calls[1][1]['--hasFreight'] == 'true'
-    assert context.dependencies == {'matsim.runtime.java', 'matsim.runtime.eqasim', 'calibration.car_routing_vot.optimal_value'}
+    assert context.dependencies == {'matsim.runtime.java', 'matsim.runtime.eqasim',
+        'calibration.car_routing_vot.optimal_value','calibration.walking_speed.model','dmc.static_parameters'}
+    assert calls[1][1]['--carCostModel']=='simple'
+    assert calls[1][1]['--walk-v0_m_s']=='1.3'
     assert calls[1][1]['--routingDistanceUtility'] == .73
     assert bool(tools.read_config(result).findall("module[@name='SBBTransit']")) == (not schedule)
     assert Path(result).is_absolute()
@@ -134,16 +141,20 @@ def stage_inputs(tmp_path, base, pt_parameters):
     inputs = tmp_path / 'inputs'
     inputs.mkdir()
     files = {}
-    for name in ['network', 'schedule', 'population', 'facilities', 'vehicles', 'households', 'mode.yml', 'cost.yml', 'global.csv', 'cantonal.csv', 'sbb.csv', 'zones.csv', 'pricing.xml']:
+    for name in ['network', 'schedule', 'population', 'facilities', 'vehicles', 'households', 'mode.yml', 'cost.yml', 'global.csv', 'cantonal.csv', 'sbb.csv', 'zones.csv', 'pricing.xml', 'geometry.csv', 'counts.csv', 'trips.csv', 'penalties.yml', 'speeds.yml']:
         p = inputs / name
         p.write_text(name)
         files[name] = str(p)
+    Path(files['global.csv']).write_text('mode,mode_share\ncar,0.4\npt,0.3\nwalk,0.15\nbike,0.1\ncar_passenger,0.05\n')
     vehicles = inputs / 'transit_vehicles.xml.gz'
     with gzip.open(vehicles, 'wt') as stream:
         stream.write('<vehicleDefinitions xmlns="http://www.matsim.org/files/dtd"><vehicleType id="bus"><networkMode networkMode="bus"/><passengerCarEquivalents pce="2"/></vehicleType></vehicleDefinitions>')
     return {
         'matsim.config.config': str(base),
-        'matsim.scenario.network.mapped': {'network': files['network'], 'schedule': files['schedule'], 'vehicles': str(vehicles)},
+        'matsim.scenario.network.final': {'network': files['network'], 'schedule': files['schedule'],
+                                      'vehicles': str(vehicles), 'geometry':files['geometry.csv'], 'core_network': files['network'], 'core_geometry': files['geometry.csv'], 'terminals': pd.DataFrame()},
+        'synthesis.prepared.crossborder': {'diagnostics': None},
+        'synthesis.prepared.facilities': SimpleNamespace(facilities=pd.DataFrame()),
         'matsim.scenario.population': files['population'],
         'matsim.scenario.facilities': files['facilities'],
         'matsim.scenario.vehicles': files['vehicles'],
@@ -154,10 +165,10 @@ def stage_inputs(tmp_path, base, pt_parameters):
                                        {k: files['zones.csv'] for k in ('products', 'stations')}),
         'calibration.pt_routing.pt_routing_parameters': pt_parameters,
         'calibration.car_routing_vot.optimal_value': .73,
-        'analysis.counts.target': '/calibration/counts.csv',
-        'analysis.travel_times.APIs.target': '/calibration/trips.csv',
-        'calibration.road_regions.penalty_calibration': '/calibration/penalties.yml',
-        'calibration.road_regions.freespeed_calibration': '/calibration/speeds.yml',
+        'analysis.counts.target': files['counts.csv'],
+        'analysis.travel_times.APIs.target': files['trips.csv'],
+        'calibration.road_regions.penalty_calibration': files['penalties.yml'],
+        'calibration.road_regions.freespeed_calibration': files['speeds.yml'],
     }
 
 
@@ -183,22 +194,34 @@ def test_prepare_preserves_local_calibration_and_files(tmp_path, monkeypatch, ba
     context = Context(tmp_path / 'prepare', {
         'input_downsampling': .1, 'threads': 4, 'random_seed': 7,
         'network_calibration.activate': active, 'useScheduleBasedTransport': schedule,
+        'cross_border_route_repair':False,
     }, stages)
     calls = []
     monkeypatch.setattr(prepare.eqasim, 'run', fake_java(calls))
-    monkeypatch.setattr(prepare, 'patch_directional_border_links', lambda *args, **kwargs: None)
     prepare.configure(context)
     prepared = prepare.execute(context)
-    result = Path(prepared['config'])
+    result = Path(prepared)
     assert base.read_bytes() == original
     assert 'matsim.config.config' in context.dependencies
     assert value(result, 'eqasim.routingDistanceUtility') == '0.73'
     assert value(result, 'custom.marker') == 'keep this'
-    assert value(result, 'ptPricing.ptZonesFilePath') == str(context.directory / 'gtfs_zones.csv')
+    zones_path=value(result, 'ptPricing.ptZonesFilePath')
+    assert not Path(zones_path).is_absolute()
+    assert (result.parent/zones_path).read_bytes()==Path(stages['data.pt_pricing.pt_pricing'][1]).read_bytes()
+    assert 'matsim.scenario.network.final' in context.dependencies
+    assert 'matsim.scenario.network.mapped' not in context.dependencies
     if active:
-        assert value(result, 'eqasim:networkCalibration.countsFile') == '/calibration/counts.csv'
-        assert value(result, 'eqasim:networkCalibration.freespeedCalibration.observedTripsFile') == '/calibration/trips.csv'
-        assert value(result, 'eqasim:networkCalibration.costCalibration.specialRegionPath') == '/calibration/penalties.yml'
+        calibration_inputs={
+            'eqasim:networkParameters.countsFile':'analysis.counts.target',
+            'eqasim:networkParameters.freespeedCalibration.observedTripsFile':'analysis.travel_times.APIs.target',
+            'eqasim:networkParameters.costCalibration.regionsFile':'calibration.road_regions.penalty_calibration',
+            'eqasim:networkParameters.freespeedCalibration.regionsFile':'calibration.road_regions.freespeed_calibration',
+        }
+        for parameter,stage in calibration_inputs.items():
+            local_path=Path(value(result,parameter))
+            assert not local_path.is_absolute()
+            assert local_path.parts[0]=='network_calibration_files'
+            assert (result.parent/local_path).read_bytes()==Path(stages[stage]).read_bytes()
     assert (context.directory / 'switzerland_population.xml.gz').exists()
     assert not (context.directory / 'prepared_population.xml.gz').exists()
 
@@ -227,11 +250,11 @@ def test_mode_choice_resolves_inputs_and_overrides_costs(tmp_path, base):
     original = base.read_bytes()
     context = Context(tmp_path / 'mode', stages={
         'matsim.config.pt': str(base),
-        'dmc.parameter_files': ('/fit/mode.yml', '/fit/cost.yml'),
+        'dmc.static_parameters': SimpleNamespace(cost_path='/static/cost.yml'),
     })
     result = mode_routing.execute(context)
     assert value(result, 'transit.transitScheduleFile') == (base.parent / 'switzerland_transit_schedule.xml.gz').as_uri()
-    assert value(result, 'eqasim.costParametersPath') == '/fit/cost.yml'
+    assert value(result, 'eqasim.costParametersPath') == '/static/cost.yml'
     assert base.read_bytes() == original
 
 
@@ -241,6 +264,7 @@ def test_external_scenario_keeps_custom_config_and_updates_local_inputs(tmp_path
     shutil.copyfile(base, inputs / 'my_config.xml')
     for name in ('network','population','facilities','households','transit_schedule','transit_vehicles','vehicles'):
         (inputs / f'custom_{name}.xml.gz').write_text(name)
+    tools.change_params(inputs / 'my_config.xml', tools.scenario_input_parameters(inputs, 'custom_'), create=True)
     original = (inputs / 'my_config.xml').read_bytes()
     context = Context(tmp_path / 'run_external', {
         'simulation_inputs_path': str(inputs), 'simulation_config_path': 'my_config.xml',
@@ -250,17 +274,18 @@ def test_external_scenario_keeps_custom_config_and_updates_local_inputs(tmp_path
     def java(ctx, command, arguments):
         assert command.endswith('RunSimulation')
         flags = dict(zip(arguments[::2], arguments[1::2]))
-        folder = Path(flags['--config:controler.outputDirectory'])
+        folder = Path(value(flags['--config-path'], 'controller.outputDirectory'))
         folder.mkdir()
         (folder / 'output_events.xml.gz').touch()
         calls.append(command)
-    monkeypatch.setattr(run_from_inputs.eqasim, 'run', java)
-    run_from_inputs.configure(context)
-    run_from_inputs.execute(context)
-    path = context.directory / 'experiment/my_config.xml'
+    monkeypatch.setattr(run.eqasim, 'run', java)
+    run.configure(context)
+    run.execute(context)
+    path = context.directory / 'my_config.xml'
     assert value(path, 'custom.marker') == 'keep this'
-    assert value(path, 'qsim.flowCapacityFactor') == '0.2'
-    assert value(path, 'vehicles.vehiclesFile') == 'custom_vehicles.xml.gz'
+    assert 'matsim.simulation.prepare' not in context.dependencies
+    assert value(path, 'controller.lastIteration') == '140'
+    assert value(path, 'vehicles.vehiclesFile') == (inputs / 'custom_vehicles.xml.gz').as_uri()
     assert value(path, 'eqasim.costParametersPath') == (inputs / 'cost_parameters.yml').as_uri()
     assert (inputs / 'my_config.xml').read_bytes() == original
     assert len(calls) == 1
@@ -268,16 +293,16 @@ def test_external_scenario_keeps_custom_config_and_updates_local_inputs(tmp_path
 
 def test_nested_paths_survive_config_relocation(tmp_path, base):
     tools.change_params(base, {
-        'eqasim:networkCalibration.freespeedCalibration.observedTripsFile': 'targets/trips.csv',
-        'eqasim:networkCalibration.costCalibration.specialRegionPath': 'regions/a.yml;regions/b.yml',
+        'eqasim:networkParameters.freespeedCalibration.observedTripsFile': 'targets/trips.csv',
+        'eqasim:networkParameters.costCalibration.regionsFile': 'regions/a.yml;regions/b.yml',
     }, create=True)
     result = tmp_path / 'relocated.xml'
     tools.copy_config(base, result, input_paths={
-        'eqasim:networkCalibration.freespeedCalibration': ('observedTripsFile',),
-        'eqasim:networkCalibration.costCalibration': ('specialRegionPath',),
+        'eqasim:networkParameters.freespeedCalibration': ('observedTripsFile',),
+        'eqasim:networkParameters.costCalibration': ('regionsFile',),
     })
-    assert value(result, 'eqasim:networkCalibration.freespeedCalibration.observedTripsFile') == (base.parent / 'targets/trips.csv').as_uri()
-    assert value(result, 'eqasim:networkCalibration.costCalibration.specialRegionPath') == ';'.join((base.parent / f'regions/{letter}.yml').as_uri() for letter in ('a','b'))
+    assert value(result, 'eqasim:networkParameters.freespeedCalibration.observedTripsFile') == (base.parent / 'targets/trips.csv').as_uri()
+    assert value(result, 'eqasim:networkParameters.costCalibration.regionsFile') == ';'.join((base.parent / f'regions/{letter}.yml').as_uri() for letter in ('a','b'))
 
 
 def test_mapper_preserves_geometry_and_assignment_options(tmp_path):
@@ -317,13 +342,17 @@ def test_osm_converter_preserves_modes_speeds_and_restrictions(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize('freight', [True,False])
-def test_external_adaptation_is_idempotent(base, freight):
+@pytest.mark.parametrize('storage_exponent',[None,.75])
+def test_external_adaptation_is_idempotent(base, freight, storage_exponent):
+    options={} if storage_exponent is None else {'storageCapExponent':storage_exponent}
     for _ in range(2):
-        tools.adapt_existing_scenario(base, .1, 'local_', freight)
+        tools.adapt_existing_scenario(base, .1, 'local_', freight, **options)
     tree = tools.read_config(base)
     strategies = tree.findall("module[@name='replanning']/parameterset")
     assert len(strategies) == (6 if freight else 4)
-    assert value(base, 'qsim.storageCapacityFactor') == str(.1 ** .75)
+    exponent=1. if storage_exponent is None else storage_exponent
+    assert float(value(base,'qsim.storageCapacityFactor'))==pytest.approx(.1**exponent)
+    assert value(base,'qsim.flowCapacityFactor')=='0.1'
     assert value(base, 'custom.marker') == 'keep this'
 
 
@@ -338,6 +367,7 @@ def test_prepare_writes_complete_simulation_config_and_run_only_launches(
         'input_downsampling': .1, 'threads': 24, 'random_seed': 7,
         'last_iteration': 101, 'use_vdf': vdf, 'useScheduleBasedTransport': False,
         'network_calibration.activate': True,
+        'cross_border_route_repair':False,
         'calibrate_alphas_in_matsim': calibration == 'alpha',
         'calibrate_betas_in_matsim': calibration == 'beta',
         'alphaCalibration.level': 'canton',
@@ -353,10 +383,10 @@ def test_prepare_writes_complete_simulation_config_and_run_only_launches(
                 "module[@name='eqasim:alphaCalibration' or @name='eqasim:calibration']/param[@name='activate'][@value='true']")
         original_java(ctx, command, args)
     monkeypatch.setattr(prepare.eqasim, 'run', prepare_java)
-    monkeypatch.setattr(prepare, 'patch_directional_border_links', lambda *args, **kwargs: None)
     prepare.configure(context)
     simulation = prepare.execute(context)
-    path = simulation['config']
+    path = simulation
+    assert isinstance(path,str) and Path(path).is_absolute()
     assert value(path, 'controller.lastIteration') == '101'
     assert value(path, 'controller.writeEventsInterval') == '50'
     assert value(path, 'controller.writePlansInterval') == '50'
@@ -365,12 +395,12 @@ def test_prepare_writes_complete_simulation_config_and_run_only_launches(
     assert value(path, 'linkStats.averageLinkStatsOverIterations') == '8'
     assert value(path, 'qsim.numberOfThreads') == ('16' if vdf else '12')
     assert value(path, 'eqasim.useScheduleBasedTransport') == ('true' if vdf else 'false')
-    assert value(path, 'eqasim.costParametersPath') == str(context.directory / 'cost_parameters.yml')
-    assert value(path, 'eqasim.modeParametersPath') == str(context.directory / 'dmc_parameters.yml')
+    assert value(path, 'eqasim.costParametersPath') == 'cost_parameters.yml'
+    assert value(path, 'eqasim.modeParametersPath') == 'dmc_parameters.yml'
     assert value(path, 'eqasim:intersectionDelays.activateTl') == 'false'
     assert value(path, 'eqasim:intersectionDelays.activateUnsignalized') == 'true'
-    assert value(path, 'eqasim:networkCalibration.calibrate') == 'penalty,freespeed,agent,subpopulations'
-    assert value(path, 'eqasim:networkCalibration.minSpeed') == '1.0'
+    assert value(path, 'eqasim:networkParameters.calibrate') == 'penalty,freespeed,agent,subpopulations'
+    assert value(path, 'eqasim:networkParameters.minSpeed') == '1.0'
     if calibration == 'alpha':
         assert value(path, 'eqasim:alphaCalibration.carModeShare') == '0.4'
         assert value(path, 'eqasim:alphaCalibration.carPassengerModeShare') == '0.05'
@@ -378,12 +408,15 @@ def test_prepare_writes_complete_simulation_config_and_run_only_launches(
     elif calibration == 'beta':
         assert value(path, 'eqasim:calibration.runCalibration') == 'true'
         assert value(path, 'eqasim:calibration.maxEval') == '4000'
-        assert value(path, 'eqasim:calibration.eqasimCachePath') == context.working_directory
+        cache_path=Path(value(path, 'eqasim:calibration.eqasimCachePath'))
+        assert not cache_path.is_absolute()
+        assert (Path(path).parent/cache_path).resolve()==Path(context.working_directory).resolve()
     if not vdf:
         assert value(path, 'scoring.writeExperiencedPlans') == 'true'
     expected_arguments = ['--generateNetworkEvents', 'true'] if vdf else ['--preventwaitingtoentertraffic', 'y']
-    assert simulation['arguments'] == expected_arguments
-    run_context = Context(tmp_path / 'launch', stages={'matsim.simulation.prepare': simulation})
+    expected_arguments += ['--config:global.numberOfThreads','24']
+    run_context = Context(tmp_path / 'launch', values={'threads':24,'use_vdf':vdf,
+        'preventwaitingtoentertraffic':True}, stages={'matsim.simulation.prepare': simulation})
     snapshot = Path(path).read_bytes()
     calls = []
     def launch(ctx, main, arguments):
@@ -394,8 +427,9 @@ def test_prepare_writes_complete_simulation_config_and_run_only_launches(
     monkeypatch.setattr(run.eqasim, 'run', launch)
     run.configure(run_context)
     run.execute(run_context)
-    assert calls == [(simulation['main_class'], ['--config-path', path, *expected_arguments])]
-    assert run_context.values.keys() == {'java_memory'}
+    main_class='org.eqasim.switzerland.ch_cmdp.RunVDFSimulation' if vdf else 'org.eqasim.switzerland.ch_cmdp.RunSimulation'
+    assert calls == [(main_class, ['--config-path', path, *expected_arguments])]
+    assert set(run_context.values)=={'simulation_inputs_path','java_memory','threads','use_vdf','use_dsim','preventwaitingtoentertraffic'}
     assert Path(path).read_bytes() == snapshot
 
 

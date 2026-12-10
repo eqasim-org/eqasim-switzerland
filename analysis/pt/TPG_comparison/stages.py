@@ -12,6 +12,8 @@ import plotting
 import tpg_data
 from analysis.pt import dashboard
 
+from analysis.pt.counts_matching import filter_to_simulated_flow
+
 
 def _resolve_tpg_stats_path(processed_counts_dir, year, suffix = ""):
     """Latest tpg<year>_agg_workday_<date><suffix>.csv (suffix "_by_direction": the counts per direction)"""
@@ -82,7 +84,7 @@ def _build_lemanis_period_mofr(data):
     matsim_lines = set(matsim_counts["line_name"])
     missing_lines = [line for line in lex_lines if line not in matsim_lines]
     if missing_lines:
-        print(f"WARNING: Lemanis line(s) with no MATSim counterpart (compared against 0): {missing_lines}")
+        print(f"Lemanis line(s) without simulated movements, left out: {missing_lines}")
     print(f"Lemanis lines matched to MATSim line names: {sorted(set(lex_lines) - set(missing_lines))}")
 
     matsim_counts = matsim_counts[matsim_counts["line_name"].isin(lex_lines)].copy()
@@ -96,6 +98,12 @@ def _build_lemanis_period_mofr(data):
     matsim_side = matsim_counts.groupby(
         ["stop_id_gtfs_base", "line_name", "period"], as_index = False
     )[["boardings", "alightings"]].sum()
+
+    lemanis_stats = filter_to_simulated_flow(
+        lemanis_stats,
+        matsim_side.rename(columns = {"stop_id_gtfs_base": "gtfs_code", "line_name": "line_direction"}),
+        ["gtfs_code", "line_direction"],
+    )
 
     lemanis_mofr = lemanis_stats.merge(
         matsim_side.rename(columns = {"boardings": "boardings_matsim", "alightings": "alightings_matsim"}),
@@ -129,10 +137,13 @@ def _build_tpg_mofr(data, year):
     print(f"Loading {year} TPG stats from {tpg_stats_path}")
     tpg_mofr = pd.read_csv(tpg_stats_path)
     tpg_mofr["gtfs_code"] = tpg_mofr["gtfs_code"].astype(str)
+    tpg_mofr["line_direction"] = tpg_mofr["line_direction"].astype(str)
 
     counts_ge["stop_id_gtfs_base"] = counts_ge["stop_id_gtfs_base"].astype(str)
 
     has_direction = tpg_mofr["line_direction"].astype(str).str.endswith(("_H", "_R")).all()
+    line_column = "line_direction" if has_direction else "line_alone"
+    counts_ge[line_column] = counts_ge[line_column].astype(str)
 
     if has_direction:
         # one row per key: the MATSim counts have one row per vehicle, which would repeat the TPG rows in the merge
@@ -144,7 +155,18 @@ def _build_tpg_mofr(data, year):
         matsim_side = counts_ge.groupby(["stop_id_gtfs_base", "line_alone", "hour"], as_index = False)[["boardings", "alightings"]].sum()
         merge_right = ["stop_id_gtfs_base", "line_alone", "hour"]
 
-    tpg_mofr = tpg_mofr.merge(
+    # Keep a common daily cohort before filling zero hours within matched pairs.
+
+    simulated_pairs = matsim_side.rename(columns = {
+        merge_right[0]: "gtfs_code", merge_right[1]: "line_direction",
+    })
+    matched = filter_to_simulated_flow(tpg_mofr, simulated_pairs, ["gtfs_code", "line_direction"])
+    excluded = tpg_mofr.loc[~tpg_mofr.index.isin(matched.index)]
+    data.tpg_excluded_simulated_flow = excluded.groupby(["gtfs_code", "line_direction"], as_index = False)[
+        ["boardings_raw_mean", "alightings_raw_mean"]
+    ].sum()
+    print(f"Excluding {len(data.tpg_excluded_simulated_flow)} TPG stop/line pairs without daily simulated movements")
+    tpg_mofr = matched.merge(
         matsim_side.rename(columns = {"boardings": "boardings_matsim", "alightings": "alightings_matsim"}),
         right_on = merge_right,
         left_on  = ["gtfs_code", "line_direction", "hour"], how = "left",
@@ -329,6 +351,7 @@ def run_global_comparison(data, output_dir, year, border_crossing_df = None, sbb
     gtfs_stops, tpg_stops, tpg_mofr, stops_in_ge, lemanis_period_mofr = _build_tpg_mofr(data, year)
 
     os.makedirs(output_dir, exist_ok = True)
+    data.tpg_excluded_simulated_flow.to_csv(f"{output_dir}/tpg_excluded_simulated_flow.csv", index = False)
 
     stop_hour_df     = comparison.build_stop_hour_table(tpg_mofr, gtfs_stops, stops_in_ge)
     full_day_df      = comparison.build_full_day_table(stop_hour_df)

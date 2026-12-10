@@ -1,10 +1,12 @@
 import datetime
 import glob
+import math
 import os
 import re
 import sys
 import unicodedata
 from concurrent.futures import ProcessPoolExecutor
+from itertools import combinations
 
 import pandas as pd
 
@@ -26,6 +28,13 @@ _COUNT_COLUMNS = [("monte", "boardings"), ("descendu", "alightings")]
 _STATS = ["min", "max", "mean", "std", "q10", "q20", "q50", "q80", "q90"]
 _QUANTILES = {"q10": 0.1, "q20": 0.2, "q50": 0.5, "q80": 0.8, "q90": 0.9}
 
+# Candidate area covers the Lausanne bus network and LEB north to Bercher.
+_NETWORK_AREA = {"lat": (46.45, 46.71), "lon": (6.50, 6.75)}
+_SAME_STATION_DISTANCE_M = 150.0  # Same station radius as the TL comparison.
+
+# Exclude temporary diversions served on fewer than half a line's weekdays.
+MIN_DAY_SHARE = 0.5
+
 
 def configure(context):
     # TL stops are matched to the stops of the GTFS of the simulation
@@ -37,14 +46,21 @@ def configure(context):
     context.config("analysis.pt.tl_workers",               default = 8)
 
 def execute(context):
+
+    # Resolve the source data and destination for the processed counts.
+
     data_path = context.config("data_path")
     out_dir   = os.path.join(data_path, context.config("analysis.pt.tl_processed_counts_path"))
+
+    # Match stops and aggregate the weekday observations.
 
     result, directions, crosswalk = aggregate_workday_stats(
         os.path.join(data_path, context.config("analysis.pt.tl_raw_counts_path")),
         "%s/output" % context.path("data.gtfs.cleaned"),
         context.config("analysis.pt.tl_workers"),
     )
+
+    # Write the counts and the matching audit.
 
     base = write_outputs(result, directions, crosswalk, out_dir)
     print(f"Wrote {base}.csv and its companion files")
@@ -128,16 +144,6 @@ def build_directions(runs):
     ]
 
 
-# The TL stops of the other communes of the network are named "Commune, Stop" in the GTFS; the area of the
-# network (lat/lon) restricts the matching of the names without commune.
-_NETWORK_AREA = {"lat": (46.45, 46.62), "lon": (6.50, 6.75)}
-
-
-# A stop must be served on at least this share of the weekdays of its line direction. The stops of a temporary
-# diversion are only counted on a few days: averaged over these days alone, they would look like regular stops.
-MIN_DAY_SHARE = 0.5
-
-
 def drop_occasional_stops(daily, min_day_share = MIN_DAY_SHARE):
     line_days = daily.groupby("line_direction")["date"].nunique()
     stop_days = daily.groupby(["line_direction", "gtfs_code"])["date"].nunique().rename("stop_days").reset_index()
@@ -175,40 +181,69 @@ def build_stop_crosswalk(gtfs_path, tl_stops):
     with gtfs_utils.open_gtfs_file(gtfs_path, "stops.txt") as f:
         gtfs = pd.read_csv(f, dtype = {"stop_id": str, "stop_name": str}, usecols = ["stop_id", "stop_name", "stop_lat", "stop_lon"])
 
+    # Exclude namesakes outside the TL/LEB area before any name lookup.
+
+    gtfs = gtfs.loc[
+        gtfs["stop_lat"].between(*_NETWORK_AREA["lat"])
+        & gtfs["stop_lon"].between(*_NETWORK_AREA["lon"])
+    ].copy()
+
+    # The station code shared with the comparison (gtfs_utils.stop_code: UIC numbers, SLOIDs).
+
     gtfs["gtfs_code"] = gtfs["stop_id"].map(gtfs_utils.stop_code)
     gtfs["name"]      = gtfs["stop_name"].map(_normalize_name)
     gtfs["tail"]      = gtfs["stop_name"].str.partition(", ")[2].map(_normalize_name)
-    gtfs["in_area"]   = gtfs["stop_lat"].between(*_NETWORK_AREA["lat"]) & gtfs["stop_lon"].between(*_NETWORK_AREA["lon"])
-    gtfs["has_commune"] = gtfs["stop_name"].str.contains(", ", regex = False)
 
     def candidates_by(column, frame):
-        stops = frame.groupby([column, "gtfs_code"]).agg(n_stops = ("stop_id", "size"), has_commune = ("has_commune", "max")).reset_index()
-        stops = stops.sort_values(["has_commune", "n_stops"], ascending = False)
+        stops = frame[[column, "gtfs_code"]].drop_duplicates().sort_values([column, "gtfs_code"])
         return {key: group["gtfs_code"].tolist() for key, group in stops.groupby(column)}
 
     by_name = candidates_by("name", gtfs)
-    by_tail = candidates_by("tail", gtfs[gtfs["in_area"] & (gtfs["tail"] != "")])
+    by_tail = candidates_by("tail", gtfs[gtfs["tail"] != ""])
+    locations = gtfs.groupby("gtfs_code").agg(
+        lat = ("stop_lat", "mean"), lon = ("stop_lon", "mean"), n_stops = ("stop_id", "nunique"),
+    ).to_dict("index")
 
     stops = tl_stops.drop_duplicates("code_arret").copy()
-    codes, status = [], []
+    codes, status, candidates = [], [], []
 
     for libelle in stops["libelle_arret"]:
         found = []
         # the GTFS writes the stops of Renens "Renens VD, gare" where the TL has "Renens-Gare" or "Renens, Piscine"
         renens = re.sub(r"^Renens(-|, )", "Renens VD, ", libelle)
 
-        for lookup, key in ((by_name, libelle), (by_name, f"Lausanne, {libelle}"), (by_name, renens), (by_tail, libelle)):
+        for lookup, key in ((by_name, f"Lausanne, {libelle}"), (by_name, renens), (by_name, libelle), (by_tail, libelle)):
             found = lookup.get(_normalize_name(key), [])
             if found:
                 break
 
-        codes.append(found[0] if found else None)
-        status.append("unmatched" if not found else ("ambiguous" if len(found) > 1 else "matched"))
+        code = _resolve_station_candidates(found, locations)
+        codes.append(code)
+        status.append("unmatched" if not found else ("matched" if code is not None else "ambiguous"))
+        candidates.append("|".join(found))
 
     stops["gtfs_code"] = codes
     stops["match"]     = status
+    stops["candidate_gtfs_codes"] = candidates
 
-    return stops[["code_arret", "libelle_arret", "gtfs_code", "match"]]
+    return stops[["code_arret", "libelle_arret", "gtfs_code", "match", "candidate_gtfs_codes"]]
+
+
+def _resolve_station_candidates(codes, locations):
+    """Accept one station, including nearby bus/rail codes; leave distant namesakes unresolved."""
+    if not codes:
+        return None
+    for first, second in combinations(codes, 2):
+        a, b = locations[first], locations[second]
+        distance = 111_320 * math.hypot(
+            a["lat"] - b["lat"],
+            (a["lon"] - b["lon"]) * math.cos(math.radians((a["lat"] + b["lat"]) / 2)),
+        )
+        if distance > _SAME_STATION_DISTANCE_M:
+            return None
+    # Use the code covering most platforms as the station representative. The
+    # comparison subsequently remaps it to each line's actual served stop.
+    return min(codes, key = lambda code: (-locations[code]["n_stops"], code))
 
 
 def aggregate_workday_stats(results_dir, gtfs_path, workers = 8):

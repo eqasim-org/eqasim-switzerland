@@ -45,7 +45,7 @@ def domestic_pools(pools, border):
     }
 
 
-def fixed_endpoints(frame, originals, border):
+def fixed_endpoints(frame, originals, border, return_locks=False):
     """Freeze newly introduced border anchors, leaving domestic activity ends movable."""
     original = originals.select(
         pl.col("id").alias("_base"),
@@ -73,7 +73,7 @@ def fixed_endpoints(frame, originals, border):
     )
     region = read_region(border)
     shapely.prepare(region)
-    points = []
+    points, locks = [], {}
     for name in ("origin", "destination"):
         xy, previous = endpoint_xy(paired, name), endpoint_xy(paired, "_old_" + name)
         outside = ~shapely.intersects_xy(region, previous[:, 0], previous[:, 1])
@@ -82,7 +82,10 @@ def fixed_endpoints(frame, originals, border):
             if name == "origin"
             else (paired["_visit"] < paired["_last_visit"])
         ).to_numpy()
+        locks["_" + name + "_fixed"] = outside | intermediate
         points.append(xy[outside | intermediate])
+    if return_locks:
+        return pl.DataFrame({"id": paired["id"], **locks})
     values = np.concatenate(points)
     return pl.DataFrame({"x": values[:, 0], "y": values[:, 1]}).unique()
 
@@ -96,3 +99,22 @@ def lock_border_anchors(anchors, path):
         )
         locked = np.isfinite(distances)
     return anchors.with_columns(pl.Series("_fixed", locked))
+
+
+def lock_trip_endpoints(frame, source):
+    """Apply exact cut flags and freeze endpoints outside the effective cut polygon."""
+    path = source.get("endpoint_locks")
+    if path:
+        frame = frame.join(read_table(path), on="id", how="left", validate="1:1", maintain_order="left")
+    polygon = read_region(source["border"]) if source.get("border") else None
+    if polygon is not None:
+        shapely.prepare(polygon)
+    for name in ("origin", "destination"):
+        key = "_" + name + "_fixed"
+        outside = np.zeros(frame.height, dtype=bool)
+        if polygon is not None:
+            xy = endpoint_xy(frame, name, source["border"]["crs"])
+            outside = ~shapely.intersects_xy(polygon, xy[:, 0], xy[:, 1])
+        flags = pl.col(key).fill_null(False) if key in frame.columns else pl.lit(False)
+        frame = frame.with_columns((flags | pl.Series(outside)).alias(key))
+    return frame

@@ -1,10 +1,36 @@
-"""Launch the simulation fully configured by matsim.simulation.prepare."""
-import os.path
+"""Run a pipeline-prepared scenario or an existing scenario selected by config."""
+import hashlib
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
 import matsim.runtime.eqasim as eqasim
 from matsim.config import tools
 
+INPUT_PATHS = {
+    "plans": ("inputPlansFile",),
+    "households": ("inputFile",),
+    "facilities": ("inputFacilitiesFile",),
+    "network": ("inputNetworkFile",),
+    "transit": ("transitScheduleFile", "vehiclesFile"),
+    "vehicles": ("vehiclesFile",),
+    "eqasim": ("modeParametersPath", "costParametersPath"),
+    tools.PT_PRICING_MODULE: tuple(tools.PT_PRICING_FILES),
+    "eqasim:alphaCalibration": ("filePath",),
+    "eqasim:calibration": ("filePath", "eqasimCachePath"),
+    "eqasim:networkParameters": ("countsFile",),
+    "eqasim:networkParameters.costCalibration": ("regionsFile",),
+    "eqasim:networkParameters.freespeedCalibration": ("regionsFile", "observedTripsFile"),
+}
+
+
 def configure(context):
-    context.stage("matsim.simulation.prepare")
+    context.config("simulation_inputs_path", "")
+    if context.config("simulation_inputs_path"):
+        context.config("simulation_config_path", "")
+        context.config("output_prefix", "switzerland_")
+        context.config("last_iteration", 140)
+    else:
+        context.stage("matsim.simulation.prepare")
     context.stage("matsim.runtime.java")
     context.stage("matsim.runtime.eqasim")
 
@@ -16,34 +42,86 @@ def configure(context):
 
 
 def execute(context):
-    config_path = context.stage("matsim.simulation.prepare")
 
-    # whether to use vdf or qsim
+    # Select a prepared config or copy an existing one without rebuilding inputs.
+
+    external = bool(context.config("simulation_inputs_path"))
+    config_path = prepare_external_config(context) if external else context.stage("matsim.simulation.prepare")
+
+    # Select the engine and its required launch switches.
+
     vdf = tools.parse_boolean(context.config("use_vdf"))
+    dsim = tools.parse_boolean(context.config("use_dsim"))
     arguments = []
     if vdf:
-        # Java resets this engine switch unless it is supplied on launch.
         arguments = ["--generateNetworkEvents", "true"]
     elif tools.parse_boolean(context.config("preventwaitingtoentertraffic")):
-        # The QSim capacity-easing setter is not exposed as an XML parameter.
         arguments = ["--preventwaitingtoentertraffic", "y"]
-
-    # whether to use qsim
-    dsim = tools.parse_boolean(context.config("use_dsim"))
-    if dsim:
-        arguments.extend([
-            "--use-dsim", "true",
-            "--config:dsim.threads", str(context.config("threads"))
-        ])
-
-    # Keep the explicit replanning limit even when preparation came from cache.
+    if dsim and not vdf:
+        arguments.extend(["--use-dsim", "true", "--config:dsim.threads", str(context.config("threads"))])
+    elif external and not vdf:
+        arguments.extend(["--use-dsim", "false", "--config:controller.mobsim", "qsim"])
     arguments.extend(["--config:global.numberOfThreads", str(context.config("threads"))])
 
-    # Run the simulation with the prepared config. The main class is chosen based on the engine.
-    main_class= "org.eqasim.switzerland.ch_cmdp.RunVDFSimulation" if vdf else "org.eqasim.switzerland.ch_cmdp.RunSimulation"
-    eqasim.run(context, main_class, ["--config-path", config_path, *arguments])
+    # Run both input modes through the same CMDP launcher and output directory.
 
-    # when using dsim, and with matsim 2026, the default compression is zst, withthe older version it was gz
-    assert (os.path.exists(os.path.join(context.path(), "simulation_output", "output_events.xml.gz")) or
-            os.path.exists(os.path.join(context.path(), "simulation_output", "output_events.xml.zst")))
+    main_class = "org.eqasim.switzerland.ch_cmdp.RunVDFSimulation" if vdf else "org.eqasim.switzerland.ch_cmdp.RunSimulation"
+    eqasim.run(context, main_class, ["--config-path", str(config_path), *arguments])
+
+    # Verify events and return the standard simulation-stage directory.
+
+    tools.resolve_output_file(Path(context.path()) / "simulation_output" / "output_events.xml")
     return context.path()
+
+
+def external_config_path(context):
+    directory = Path(context.config("simulation_inputs_path")).expanduser().resolve()
+    filename = context.config("simulation_config_path") or f"{context.config('output_prefix')}config.xml"
+    return (directory / filename).resolve()
+
+
+def prepare_external_config(context):
+    """Keep supplied inputs/settings intact and localize only the run config."""
+    source = external_config_path(context)
+    target = Path(context.path()) / source.name
+    if source == target.resolve():
+        raise ValueError("External scenario config must be outside the simulation cache directory")
+    tools.copy_config(source, target, input_paths=INPUT_PATHS)
+    tools.change_params(target, {
+        "controller.outputDirectory": str(Path(context.path()).resolve() / "simulation_output"),
+        "controller.lastIteration": context.config("last_iteration"),
+    }, create=True)
+    return str(target.resolve())
+
+
+def validate(context):
+    """Track supplied configs and referenced inputs without reading large XMLs."""
+    digest = hashlib.sha256(Path(tools.__file__).read_bytes())
+    if not context.config("simulation_inputs_path"):
+        return digest.hexdigest()
+    source = external_config_path(context)
+    digest.update(str(source).encode())
+    digest.update(source.read_bytes())
+    tree = tools.read_config(source)
+    for module_path, names in INPUT_PATHS.items():
+        parts = module_path.split(".")
+        selector = f"module[@name='{parts[0]}']"
+        selector += "".join(f"/parameterset[@type='{part}']" for part in parts[1:])
+        for field in tree.findall(selector + "/param"):
+            if field.get("name") not in names:
+                continue
+            for value in field.get("value", "").split(";"):
+                if value in ("", "null"):
+                    continue
+                parsed = urlparse(value)
+                if parsed.scheme not in ("", "file"):
+                    continue
+                path = Path(unquote(parsed.path)) if parsed.scheme else Path(value)
+                path = (source.parent / path).resolve()
+                digest.update(str(path).encode())
+                if path.exists():
+                    stat = path.stat()
+                    digest.update(f"{stat.st_mtime_ns}:{stat.st_size}".encode())
+                else:
+                    digest.update(b"missing")
+    return digest.hexdigest()

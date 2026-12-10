@@ -1,4 +1,4 @@
-"""Optional daily car controls shared by Swiss and foreign survey demand."""
+"""Daily car controls shared by Swiss and foreign survey demand."""
 
 from numbers import Real
 from pathlib import Path
@@ -8,13 +8,13 @@ import pandas as pd
 
 from data.cross_border.reference_files import file_versions
 
+DEFAULT_CAR_CROSSING_TARGETS = {"Vallorbe (544)": 18}
+
 
 def configure(context):
     context.config("data_path")
     context.config("specific_day_scenario", default="workday")
-    # Synpp drops empty dictionaries while flattening stage configuration.
-    # A scalar None keeps the disabled option available during execution.
-    context.config("cross_border_car_crossing_targets", default=None)
+    context.config("cross_border_car_crossing_targets", DEFAULT_CAR_CROSSING_TARGETS)
 
 
 def execute(context):

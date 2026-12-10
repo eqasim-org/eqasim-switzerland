@@ -210,13 +210,13 @@ resident's diary with the dedicated crossing.
 
 ### Optional manual car targets
 
-`cross_border_car_crossing_targets` defaults to `null` (no overrides); an empty
-mapping `{}` also disables it. To replace a
-survey control with a more recent car count, add a mapping under `config`:
+`cross_border_car_crossing_targets` defaults to `{"Vallorbe (544)": 18}`
+(full-population daily passages in both directions). Set it to `null` to disable
+manual targets. An explicit mapping replaces the default mapping; for example:
 
 ```yaml
 cross_border_car_crossing_targets:
-    "Vallorbe (544)": 18600
+    "Vallorbe (544)": 18
     "Gruppe M: GE -> F. Dép. Haute-Savoie": 136244
     # Includes an explicitly assumed 2,858 passages at unmeasured FID 186.
     "Gruppe N: GE/VD -> F. Dép. Ain": 126629
@@ -266,11 +266,12 @@ Set `cross_border_car_target_method: journey` to enable it. The working
 
 ### Gotthard road tunnel weekday transit target
 
-Set `cross_border_gotthard_transit_target: 5013` to calibrate foreign transit
-drivers in `matsim.simulation.prepare`, after initial routing. Omit the
-setting or set it to `null` to disable it. This option requires cross-border
-demand and directional boundary endpoints. It works with either upstream
-car crossing target method.
+`cross_border_gotthard_transit_target` defaults to **5013** when cross-border
+demand and directional boundary endpoints are enabled, and to `null` otherwise.
+It calibrates foreign transit drivers in `synthesis.prepared.crossborder`, after
+initial routing. Set it to `null` to disable it. An explicit target requires
+cross-border demand and directional boundary endpoints. It works with either
+upstream car crossing target method.
 
 The source is the 2015 A+GQPV Alpine road survey. Select
 `BEFRAGUNGSORT=Gotthardtunnel`, `VERKEHRSTRAEGER=1`, `UEBERGANGSART=2`,
@@ -877,86 +878,30 @@ coverage without fitting routing rules to individual observations. The optional
 `cross_border_reference_path` selects an input release; it does not change the
 direction-inference method or its thresholds.
 
-## Boundary endpoints for foreign car visitors and transit
+## Boundary facilities for foreign car visitors and transit
 
-`matsim.simulation.prepare` replaces the foreign approaches of
-**all survey-generated From-To car visitors and Through car agents**, regardless
-of origin distance, with short directional terminal links.
-`cross_border_boundary_endpoints` defaults to `true` when cross-border demand is
-included; set it to `false` to keep the original foreign origins and approaches.
-Car passengers, PT, the separate French
-population and Swiss residents are unchanged.
+Foreign car approaches are truncated in `synthesis.prepared.crossborder` using
+separate source and sink facilities on existing foreign approach and continuation
+links next to the reviewed crossing. Directed adjacency and legal car turns
+determine their links. Each facility is placed one metre right of its directed detailed geometry.
+The network receives no artificial terminal links. Facility IDs, coordinates and
+links persist through shared demand, mode-choice routing and MATSim XML.
 
-Transit uses its surveyed entry and mapped reported exit. When no mapped exit
-facility exists, its existing route-inferred exit link supplies the sink instead;
-the diagnostics retain `exit_source` and `inferred_exit_link` so this is distinguishable
-from a reported exit. The default return-crossing field on destinations is never
-used as a transit exit fallback. Missing or unsuitable exit links retain the original
-plan with a diagnostic reason. Explicit entry/exit activities and their times stay
-fixed. For inferred exits there is no explicit planned exit time: the final activity
-keeps its original start time, while routing and QSim determine actual arrival.
-Terminals do not prevent intermediate exits/re-entries on the route through CH.
+Visitors keep their assigned entry/exit sites and Swiss activities. Transit uses
+its surveyed entry and mapped reported exit; if the exit is inferred, its reviewed
+route-exit link supplies the sink. `exit_source` and `inferred_exit_link` retain
+that distinction. Unsupported chains keep their original treatment with a reason.
+Survey entry/exit times stay fixed; access times follow the real approach and
+continuation roads. Counted crossing links remain inside routes so normal
+link-entry events remain observable.
+Actual admission delays and passage counts still depend on QSim congestion.
 
-The change runs after directional crossing assignment and before population
-routing. A source link joins the exterior node of the assigned entry link; a
-separate sink leaves the exterior node of the assigned exit link. They normally
-extend 100 m outside Switzerland, with shorter/rotated alternatives where the
-border bends. These are artificial injection/removal links, not real roads or
-residential locations. Both connectors must remain wholly outside Switzerland;
-ambiguous directional matches retain their original treatment and are reported.
-Existing links, restrictions, facilities and Swiss destinations are preserved.
-New terminal facilities keep the relocated activities' coordinates and link IDs
-consistent with eqasim's scenario validator; they offer the original endpoint
-activity types.
-Connector speeds use the corresponding crossing link. Artificial terminals have
-at least 1,000,000 vehicles/hour of flow capacity and 75,000 lane-metres of storage
-(about 10,000 cars at the usual 7.5 m cell size), before QSim's sampling factors.
-The lane count is a technical storage provision, not a physical road width:
-it increases for shorter fallback connectors without changing their geometry or
-travel time. At 5% sampling these provisions give about 13.9 vehicles/second and
-500 cars of storage. Existing roads keep their original capacities. These finite
-buffers avoid imposing an additional artificial bottleneck; congestion on the
-real network can still delay admission. Connectors carry no toll or intersection
-attributes and are classified as outside for network calibration. Their geometry
-is appended to the local prepared detailed-network CSV with matching directed IDs.
-
-A standalone QSim regression using the scenario's MATSim 2026.0 JAR compared
-old/new terminals in six fixtures (12 runs): clustered injection at 1%, 5% and
-10% sampling, sink receiving capacity, a 1 m fallback, and a real-road storage
-bottleneck. All 1,240 simulated trips completed. With 100 simultaneous departures
-at 5% and sufficient receiving-road storage, maximum source injection delay fell
-from 14,256 s to 7 s; the real-road bottleneck kept the final arrival times
-identical. In the sink fixture, maximum additional upstream waiting fell from
-7 s to zero. The narrow-road fixture still backpressured the source, confirming
-that generous terminals do not bypass congestion on real links. These deliberately
-clustered stress tests are not forecasts of national travel-time savings. They
-use standard queue dynamics and a long stuck-time threshold so forced movements
-cannot hide blocked links; nationwide performance still requires simulation.
-
-The first departure is moved to the existing planned entry time minus the
-short approach's free-flow time. Entry, Swiss-activity and exit times stay fixed;
-the final external activity starts after the short return leg. This preserves a
-**nominal** entry time, not a guarantee of realised QSim arrival times. Queueing
-at injection and actual crossing counts still require simulation validation.
-
-Preparation writes `border_endpoints_persons.csv` (patched, unsupported or absent
-persons, reasons and timing) and `border_endpoints_links.csv` (terminal geometry
-and reference crossing links). All modifications affect prepared copies only.
-Before adding terminals, it checks directed connectivity separately for every
-configured network-routing mode and writes `border_endpoints_connectivity.csv`.
-An unrelated disconnected road component raises an error. Once terminals are
-added, the prepared config sets `routing.networkRouteConsistencyCheck=disable`:
-MATSim's default check removes intentional one-way sources/sinks and then aborts.
-The setting remains in the exported simulation config; no manual override is
-needed. Without added terminals, preparation leaves the setting unchanged.
-Regenerate preparation and its network dependencies after changing the road
-buffer; existing scenario outputs do not acquire these changes automatically.
-The minor-road retention buffer is now 5 km around the modelled region,
-registered as `minor_road_border_buffer=5000.0` (metres) in
-`matsim.scenario.network.convert_osm` so changes invalidate the network cache.
-A local
-turn-aware check retained both BCP_190 directions with 5 km; they were removed
-with 2 km. This does not guarantee that every border crossing is preserved.
+The shared stage writes `border_endpoints_persons.csv` and
+`border_endpoints_facilities.csv`. Preparation copies them beside the scenario.
+Normal network connectivity checks remain enabled. Existing road capacities,
+restrictions and detailed geometries remain unchanged. See
+[shared preparation](../../synthesis/prepared/crossborder.md) for the complete
+contract, cloning controls and validation scope.
 
 ### Repairing detours within grouped interview places
 
@@ -1181,13 +1126,16 @@ Configuration (under `config`):
   be met. This is a common ceiling, not a Group O-specific adjustment.
 
 - `cross_border_count_group_max_extra_minutes` can override the ceiling for
-  an individual survey group by its full interview-place name.
+  an individual survey group by its full interview-place name. The default is
+  `{"Gruppe F: GR -> I": 65}`; all other groups use the common ceiling.
 - `cross_border_count_fid_targets` sets absolute, full-population daily
   passages in both directions at measured crossing FIDs. Within a group,
   these sites receive their specified targets and the remaining measured
   crossings share the remaining demand in proportion to their references.
-  The original published counts remain available for comparison. Both
-  options default to `null`.
+  The original published counts remain available for comparison. The default is
+  `{"89": 1400}` for Müstair / Taufers. Set either mapping option to `null` to
+  disable its overrides; an explicit mapping replaces that option's defaults.
+  Use `null` rather than `{}`, which Synpp drops while flattening configuration.
 
 A JSON record needs `fid`, LV95 reference-point `x`/`y`, and positive `low`;
 `high` is optional and defaults to `low`. Keep `name`, `period`, `day_type`,

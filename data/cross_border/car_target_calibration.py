@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from data.cross_border.car_targets import survey_paths
+from data.cross_border.car_targets import DEFAULT_CAR_CROSSING_TARGETS, survey_paths
 from data.cross_border.journey_weights import road_journey_class
 from data.cross_border.reference_files import file_versions
 from data.cross_border.survey_calibration import calibrate_demand
@@ -15,7 +15,7 @@ def configure(context):
     context.config("data_path")
     context.config("specific_day_scenario", "workday")
     context.config("cross_border_car_2015_mix_groups", [])
-    requested = context.config("cross_border_car_crossing_targets", None)
+    requested = context.config("cross_border_car_crossing_targets", DEFAULT_CAR_CROSSING_TARGETS)
     context.config("cross_border_car_target_method", "entry_group")
     context.stage("data.cross_border.car_targets")
     if requested:

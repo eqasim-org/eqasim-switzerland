@@ -43,9 +43,12 @@ def adjust_field(field, grid, centres, ceiling):
         result[:, :, 0][area] += dx[ix, None] * scale
         result[:, :, 1][area] += dy[None, iy] * scale
         touched[area] |= scale > 0
-    vectors = result[touched]
+    result[touched] = cap_vectors(result[touched], ceiling)
+    return result
+
+
+def cap_vectors(vectors, ceiling):
     magnitude = np.linalg.norm(vectors, axis=1)
     above = magnitude > ceiling
     vectors[above] *= (ceiling / magnitude[above])[:, None]
-    result[touched] = vectors
-    return result
+    return vectors

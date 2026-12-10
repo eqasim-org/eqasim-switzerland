@@ -5,6 +5,9 @@ import logging
 
 logger = logging.getLogger("synpp")
 
+from analysis.travel_times.trips.network import configure_network, source_token
+
+
 def configure(context):
     context.stage("data.spatial.cantons")
     
@@ -13,15 +16,8 @@ def configure(context):
     context.config("geneva_trip_distance_max_m", default=20_000)
     context.config("random_seed")
     
-    # here we check if any of the stages that require the network from prepare are requested, to avoid unnecessary dependencies and re-running prepare when not needed
-    stages_to_check = [ "matsim.output", "matsim.simulation.run", "matsim.simulation.prepare"]
-    get_network_from_prepare = any(requested_stage.__name__ in stages_to_check for requested_stage in context.config_requested_stages)
+    configure_network(context)
 
-    if get_network_from_prepare:
-        context.stage("analysis.counts.matching.network_from_prepare", alias="network")
-    else:
-        context.stage("analysis.counts.matching.network", alias="network")
-    
 
 def execute(context):
     # load network (do not create dependency on the network stage to avoid running the prepare (maybe the whole pipeline) again)
@@ -130,3 +126,7 @@ def execute(context):
     )
 
     return trips[['identifier', 'origin_x', 'origin_y', 'destination_x', 'destination_y', 'departure_time']]
+
+
+def validate(context):
+    return source_token()

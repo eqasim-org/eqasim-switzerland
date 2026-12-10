@@ -7,6 +7,7 @@ from pathlib import Path
 from lxml import etree
 
 from sumo.functions.config import tools as config_tools
+from sumo.functions.macro_scenario import assignment_area
 from sumo.functions.scenario import modes
 from sumo.functions.scenario.demand_tools import TripSpool
 
@@ -27,11 +28,10 @@ def configure(context):
         context.stage("sumo.macro_scenario.vehicles")
     modes.require_mode_choice(context)
     context.config("clip_trips_to_border_in_sumo", True)
-    if (
-        context.config("clip_trips_to_border_in_sumo")
-        and context.config("sumo_assignment_trip_files") is not None
-    ):
-        config_tools.configure_network(context)
+    if context.config("sumo_assignment_trip_files") is not None:
+        assignment_area.configure(context)
+        if context.config("clip_trips_to_border_in_sumo") or context.config("sumo_assignment_regional"):
+            config_tools.configure_network(context)
     context.config("sumo_assignment_all_as_car", False)
     context.config("sumo_population_crs", "EPSG:2056")
 
@@ -51,7 +51,10 @@ def execute(context):
 
     resolver = (
         EndpointResolver(lambda: config_tools.network_path(context))
-        if context.config("clip_trips_to_border_in_sumo")
+        if (context.config("clip_trips_to_border_in_sumo") or (
+            context.config("sumo_assignment_trip_files") is not None
+            and context.config("sumo_assignment_regional")
+        ))
         else None
     )
     with TripSpool(cache / "demand.arrow", endpoint_resolver=resolver) as records:

@@ -17,7 +17,7 @@ from lxml import etree as ET
 
 from data.cross_border.count_assignment_inputs import assigned_reference
 from matsim.runtime import eqasim
-from matsim.simulation.border_endpoints import select_visitors
+from synthesis.prepared.crossborder.endpoints import select_visitors
 
 logger = logging.getLogger("synpp")
 FOREIGN_SNAP_DISTANCE = 1000.0
@@ -43,7 +43,7 @@ def repair_grouped_crossings(context, network_path, population_path, facilities_
 
     # Evaluate existing routes first; do not redistribute already working trips.
 
-    car_links, crossing_times = network_metadata(network_path, border, root / "inside_nodes.txt")
+    car_links, crossing_times = network_metadata(network_path, border, root / "inside_nodes.txt", context=context)
     baseline_pairs = {pair for person in people.values() for pair in person["pairs"]}
     baseline = route_queries(context, root, "baseline", network_path, baseline_pairs)
     pending = {}
@@ -243,35 +243,17 @@ def collect_people(path, swiss, groups, border_links, foreign):
     return people, audit
 
 
-def network_metadata(path, border, inside_path):
-    """Classify all nodes, including crossings absent from the reference layer."""
-    shapely.prepare(border)
-    inside, car_links, times = set(), set(), {}
-    ids, xs, ys = [], [], []
-    with gzip.open(path, "rb") as stream, open(inside_path, "w") as target:
-        for _, element in ET.iterparse(stream, events=["end"], tag=["node", "link"],
-                                       resolve_entities=False, no_network=True):
-            if element.tag == "node":
-                ids.append(element.get("id")); xs.append(float(element.get("x"))); ys.append(float(element.get("y")))
-                if len(ids) == 10000:
-                    inside.update(i for i, yes in zip(ids, shapely.intersects_xy(border, np.array(xs), np.array(ys))) if yes)
-                    ids, xs, ys = [], [], []
-            else:
-                if ids:
-                    inside.update(i for i, yes in zip(ids, shapely.intersects_xy(border, np.array(xs), np.array(ys))) if yes)
-                    ids, xs, ys = [], [], []
-                if "car" in element.get("modes", "").split(","):
-                    link = element.get("id")
-                    car_links.add(link)
-                    if (element.get("from") in inside) != (element.get("to") in inside):
-                        times[link] = float(element.get("length")) / float(element.get("freespeed"))
-            element.clear()
-            while element.getprevious() is not None:
-                del element.getparent()[0]
-        if ids:
-            inside.update(i for i, yes in zip(ids, shapely.intersects_xy(border, np.array(xs), np.array(ys))) if yes)
-        target.writelines(node + "\n" for node in sorted(inside))
-    return car_links, times
+def network_metadata(path, border, inside_path, context=None):
+    """Classify the final road core through the shared cached network reader."""
+    from matsim.readers import read_network
+    network = read_network(path, skip_attributes=True, context=context)
+    nodes = network.nodes
+    inside = set(nodes.loc[shapely.intersects_xy(border, nodes.x.to_numpy(), nodes.y.to_numpy()), "node_id"])
+    car = network.links.loc[network.links.modes.str.split(",").map(lambda modes: "car" in modes)]
+    crossings = car.loc[car.from_node.isin(inside) != car.to_node.isin(inside)]
+    times = dict(zip(crossings.link_id, crossings.length / crossings.freespeed))
+    Path(inside_path).write_text("".join(node + "\n" for node in sorted(inside)))
+    return set(car.link_id), times
 
 
 def route_queries(context, root, name, network_path, pairs, exterior=False):

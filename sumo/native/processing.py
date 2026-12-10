@@ -15,7 +15,7 @@ from sumo.functions.source import source_digest
 
 def configure(context):
     command = context.config("sumo_native_processing_command", "all")
-    if command not in {"all", "index", "realize", "cut", "export"}:
+    if command not in {"all", "index", "realize", "cut", "export", "buffer"}:
         raise ValueError("Unknown SUMO native processing component")
 
 

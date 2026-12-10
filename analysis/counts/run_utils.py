@@ -394,7 +394,51 @@ Cities:
     # Display plot
     plt.close()
 
-def create_simple_scatter_plot(df, stats_dict, output_path=None):
+def create_target_scatter_plot(df, simulation_path, output_path, target_path=None):
+    """Compare stations whose complete directed-link footprint is in the saved target."""
+    simulation_path = Path(simulation_path)
+    candidates = ([Path(target_path).expanduser()] if target_path else [
+        simulation_path / "network_calibration_files" / "target_counts.csv",
+        simulation_path.parent / "network_calibration_files" / "target_counts.csv",
+    ])
+    target_file = next((path for path in candidates if path.is_file()), None)
+    if target_file is None:
+        if target_path:
+            raise FileNotFoundError(f"Calibration target not found: {target_path}")
+        logger.warning("No saved calibration target found for %s; skipping target scatter plot.", simulation_path)
+        return None
+    target = pd.read_csv(target_file, dtype={"linkId": str})
+    selected = select_target_counts(df, target).dropna(subset=["flow", "simulated_flow"])
+    logger.info("Target scatter: %d of %d stations included using %s.", len(selected), len(df), target_file)
+    if selected.empty:
+        logger.warning("No compared stations have their complete footprint in the calibration target.")
+        return None
+    output_path = Path(output_path)
+    output_path.mkdir(parents=True, exist_ok=True)
+    stats = compute_statistics(selected)
+    create_simple_scatter_plot(selected, stats, output_path=output_path,
+                               filename="simple_scatter_plot_target.png")
+    selected.drop(columns=["geometry", "road_geometry"], errors="ignore").to_csv(
+        output_path / "simple_scatter_plot_target_points.csv", index=False)
+    with (output_path / "simple_scatter_plot_target_stats.json").open("w") as stream:
+        json.dump({"target_file": str(target_file.resolve()), **stats}, stream, indent=2)
+    return selected
+
+
+def select_target_counts(df, target):
+    """Require every matched direction, rather than accepting a partial station match."""
+    if "linkId" not in target:
+        raise ValueError("Calibration target must contain a linkId column")
+    links = set(target.linkId.dropna().astype(str))
+
+    def included(value):
+        footprint = value if isinstance(value, (list, tuple, np.ndarray, set)) else [value]
+        return len(footprint) > 0 and all(str(link) in links for link in footprint)
+
+    return df.loc[df.link_id.map(included)].copy()
+
+
+def create_simple_scatter_plot(df, stats_dict, output_path=None, *, filename="simple_scatter_plot.png"):
     """Create a simple scatter plot of observed vs simulated flows."""
     logger.info("\n" + "=" * 60)
     logger.info("CREATING SIMPLE SCATTER PLOT")
@@ -415,7 +459,7 @@ def create_simple_scatter_plot(df, stats_dict, output_path=None):
     colors = plt.cm.Set1(np.linspace(0, 1, len(cities)))
     
     total_number_of_points = len(df_clean)
-    city_labels = {"ch": "Federal traffic counting stations (ASTRA)", "transcality": "Geneva"}
+    city_labels = {"ch": "Federal traffic counting stations (ASTRA)", "geneva_transcality": "geneva_transcality", "lausanne_transcality": "lausanne_transcality"}
     for i, city in enumerate(cities):
         city_data = df_clean[df_clean['city'] == city]
         n_city = len(city_data)
@@ -458,7 +502,7 @@ def create_simple_scatter_plot(df, stats_dict, output_path=None):
     
     # Save plot
     if output_path is not None:
-        output_file = os.path.join(output_path, "simple_scatter_plot.png")
+        output_file = os.path.join(output_path, filename)
         plt.savefig(output_file, dpi=300, bbox_inches='tight')
         logger.info(f"✅ Simple scatter plot saved as: {output_file}")
         
@@ -609,6 +653,16 @@ def get_average_flow_veh_h_by_category(df, output_path=None):
 def save_as_target(network, df, path_to_output):
     if 'weight' not in df.columns:
         df['weight'] = 1.0
+
+    # Preserve source-specific observations before combining overlapping authorities.
+
+    if 'city' in df.columns:
+        sources = df[['link_id', 'city', 'obs_vphpl', 'weight']].explode('link_id').rename(
+            columns={'link_id': 'linkId', 'city': 'source', 'obs_vphpl': 'count'})
+        sources['linkId'] = sources.linkId.astype(str)
+        sources.groupby(['source', 'linkId'], as_index=False).agg(
+            {'count': 'mean', 'weight': 'mean'}).to_csv(
+                os.path.join(path_to_output, 'target_sources.csv'), index=False)
 
     df = df[['link_id', 'obs_vphpl', 'weight']].copy()
     df = df.explode("link_id")

@@ -13,6 +13,15 @@ cached fits even when the estimator's own module has not changed.
 
 ## Specification
 
+- Car and PT each include destination-municipality dummies for Zurich, Geneva,
+  Basel, Lausanne, Lucerne and Bern. Car coefficients have an upper bound of
+  -0.01; PT coefficients have a lower bound of +0.01. These signs are imposed
+  estimation assumptions; a coefficient on its bound should not be interpreted
+  as an unconstrained empirical effect. JAX and Biogeme share these terms and
+  export them as `car.betaDestination<City>_u` and `pt.betaDestination<City>_u`.
+  The Java runtime must implement the PT city fields/utility terms before
+  consuming these newly estimated exports.
+
 - PT transfers use the increasing, concave count transform
   `((1 + transfers)**q - 1)/(2**q - 1)`, multiplied by
   `1 + amplitude * ((distance/peak) * exp(1-distance/peak))**shape`.
@@ -100,10 +109,89 @@ retain the original estimate. The short-distance curve vanishes at 5 km.
 There are no categorical long-distance or very-long-distance dummies.
 There is no compatibility export branch or implicit coefficient default.
 
-Fitted ASCs are preserved. `dmc.parameter_files` returns the estimator's exports
-or explicitly supplied current fitted artifacts, without substituting old
-calibrated ASCs or selecting old default parameter files. With
-`estimate_dmc: false`, both fitted paths must be supplied. Older parameter files
+`dmc.parameter_files` selects production parameters as follows:
+
+- Explicit `dmc_mode_parameters_path` and `dmc_cost_parameters_path` take
+  precedence for utility coefficients. Both paths must be supplied together.
+  The resolver writes a local copy with the shared static settings applied.
+- With no explicit paths and `estimate_dmc: false`, `calibration.dmc.default`
+  supplies the bundled calibrated mode and cost parameters.
+- With no explicit paths and `estimate_dmc: true`, the selected JAX or Biogeme
+  estimator runs. Its mode parameters receive the bundled `swissCanton` maps
+  for all five modes and the bundled `alpha_u` values for car, car passenger,
+  bike and walk. The fitted PT ASC and all other fitted utility coefficients
+  are retained; costs come from the shared static stage. The adjusted mode file
+  is written in the consuming stage's cache; upstream estimation files remain unchanged. The passenger
+  long-distance coefficient is already adjusted by the estimator's writer and
+  is not multiplied again here.
+
+The bundled snapshots are `calibration/dmc/default_params.yml` and
+`calibration/dmc/default_cost_params.yml`, from the standard RDA simulation's
+mode and cost files of 2026-11-30. They include utilities, canton adjustments and
+their calibrated static settings. Numeric values are rounded to four decimal
+places. The default stage is independent of `dmc.static_parameters`.
+
+`dmc.static_parameters` owns all shared DMC settings: monetary costs, parking
+search times, scales, reference income/distance, density transforms and radii,
+distance/income thresholds, the fixed transfer peak and passenger distance threshold, car-cost model, MS-region map,
+and passenger long-distance export multiplier. Estimation controls, parameter
+bounds, identification restrictions and fitted coefficients remain with the
+estimators. The income-curve normalization computed from the training sample
+also remains with the fit.
+
+Value precedence, from lowest to highest:
+
+1. Definitions in `dmc.constants` (income thresholds from `data.constants`).
+2. With `estimate_dmc: false`, static fields from `calibration.dmc.default`.
+3. Corresponding static fields in explicitly supplied mode/cost YAML files.
+4. Explicit configuration overrides. An unset/null numeric override retains the
+   preceding source; it does not overwrite calibrated values.
+
+The stage writes `static_mode_parameters.yml` and `cost_parameters.yml` in its
+own cache and returns a picklable `StaticParameters` object:
+
+```python
+static = context.stage("dmc.static_parameters")
+parameters = static.parameters  # shared numeric Parameters mapping, read-only by convention
+car_cost = parameters["carCost_CHF_km"]
+mode_path, cost_path = static.paths
+# Also available: static.mode_parameters, static.cost_parameters,
+# static.mode_path, static.cost_path, static.car_cost_model, static.ms_regions,
+# static.passenger_long_distance_export_multiplier.
+```
+
+`Parameters.from_static_context(context)` returns that same in-memory mapping;
+it does not read YAML. Call `.copy()` before modifying it. The cached numeric
+values and exported files use the same four-decimal precision. Python-only density radii remain in the in-memory
+mapping and are omitted from MATSim YAML, whose Java reader rejects unknown keys.
+
+Costs, survey/spatial features, JAX/Biogeme utility evaluation, VOT reporting and
+VOT constraints use these resolved values. The population utility implementation
+uses the corresponding fields in the resolved full parameter file. All three
+parameter sources (supplied, estimated, bundled) receive the same static overlay
+in `dmc.parameter_files`; upstream files remain untouched. Only the estimator's
+writer applies the configured passenger long-distance multiplier, once.
+
+Static option names include the existing parking/cost/reference settings and
+`time_scale_min`, `distance_scale_km`, `age_scale_year`, `population_density_scale`,
+`population_density_exponent`, `employees_density_scale`,
+`employees_density_exponent`, `companies_density_scale`,
+`companies_density_exponent`, `population_density_radius_m`,
+`employees_density_radius_m`, `short_distance_km`, `long_distance_km`,
+`very_long_distance_km`, `low_income_threshold`, `high_income_threshold`,
+`dmc_transfer_peak_km`, `passenger_long_distance_threshold_km`,
+`passenger_long_distance_export_multiplier`, `car_cost_model`, and `ms_regions`
+(a canton-ID to cluster-ID mapping).
+
+Routing, pricing, parking and feature preparation depend only on the static
+stage, with no dependency on fitted parameters or model estimation. Normal
+Synpp tracking controls this stage; it has no additional validation hook.
+Changing only an optimizer option or fitted coefficient does not invalidate
+these upstream stages. Utility evaluation retains its model-version and
+coefficient checks. Cached-only DMC analysis loads the exact static result
+recorded as a dependency of the fitted model, alongside its training cohort.
+
+All branches require the current utility model version. Older parameter files
 are rejected by the production entry points rather than interpreted through
 another utility specification.
 

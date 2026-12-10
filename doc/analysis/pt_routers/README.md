@@ -44,7 +44,7 @@ Optional existing-cache sources are:
 Source paths must describe the same scenario and service day. Use only trusted
 Synpp pickle files. The comparison disables road assignment for its private Java
 server and requests PT only. Set `prepare_sumo: false` and
-`route_population_once: false`, as FLASH cannot export population itineraries.
+Java population routing for final itineraries, as FLASH cannot export them.
 The full feed is retained; sampling requests does not reduce preprocessing size.
 
 FLASH preprocessing is shared automatically with production mode choice under
@@ -192,7 +192,6 @@ config:
   flash_tb_preprocessing_threads: 24
   flash_tb_query_threads: 24
   use_marouter_in_mode_choice: false
-  route_population_once: false
   prepare_sumo: false
 ```
 

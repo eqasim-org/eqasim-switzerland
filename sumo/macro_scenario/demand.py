@@ -65,7 +65,7 @@ def execute(context):
     return {
         **result,
         **{
-            key: raw[key] for key in ("border_clipping", "scaling_report") if key in raw
+            key: raw[key] for key in ("border_clipping", "scaling_report", "assignment_selection") if key in raw
         },
     }
 

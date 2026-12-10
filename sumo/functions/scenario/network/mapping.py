@@ -1,9 +1,9 @@
 """Mode-specific turn connectivity and reachable SUMO trip endpoints."""
 
-import copy
 import json
 import logging
 import time
+import threading
 from pathlib import Path
 
 import igraph as ig
@@ -23,7 +23,6 @@ from sumo.functions.scenario.network.search import (
 )
 from sumo.functions.scenario.network.tools import lane_allows, position, read_network
 from sumo.functions.scenario.population.tools import xml_stream
-from sumo.functions.scenario.tools import elements
 
 logger = logging.getLogger("synpp")
 
@@ -179,6 +178,7 @@ class EndpointIndex:
             )
             shapely.prepare(self.region)
         self.trees, self.cache = {}, {}
+        self.tree_lock = threading.Lock()
 
     def match(self, attributes, side, vehicle_class):
         column = side + "_" + vehicle_class
@@ -231,15 +231,7 @@ class EndpointIndex:
         key = (column, *point.coords[0], *(direction if direction is not None else ()))
         if key in self.cache:
             return self.cache[key]
-        if column not in self.trees:
-            indices = np.flatnonzero(self.frame[column].to_numpy())
-            shapes = self.shapes[indices]
-            self.trees[column] = (
-                indices,
-                shapely.STRtree(shapes),
-                shapely.total_bounds(shapes) if len(shapes) else np.zeros(4),
-            )
-        indices, tree, bounds = self.trees[column]
+        indices, tree, bounds = self.tree(column)
         if not len(indices):
             raise ValueError(f"Network has no reachable {vehicle_class} {side} edges")
         nearest, distances = tree.query_nearest(
@@ -285,6 +277,19 @@ class EndpointIndex:
             best["search_radius_m"] = min(self.radius, best["search_radius_m"])
         self.cache[key] = best
         return best
+
+    def tree(self, column):
+        """Share one immutable compiled spatial index per endpoint role/class."""
+        with self.tree_lock:
+            if column not in self.trees:
+                indices = np.flatnonzero(self.frame[column].to_numpy())
+                shapes = self.shapes[indices]
+                self.trees[column] = (
+                    indices,
+                    shapely.STRtree(shapes),
+                    shapely.total_bounds(shapes) if len(shapes) else np.zeros(4),
+                )
+            return self.trees[column]
 
     def choose(self, point, candidates, direction=None):
         best = None
@@ -345,9 +350,13 @@ class EndpointIndex:
         return None if best is None else best[1]
 
 
-def map_trips(source, target, manifest, radius, border=None):
+def map_trips(source, target, manifest, radius, border=None, threads=1):
     """Map all geographic inputs and repair unreachable explicit endpoints, preserving demand."""
+    from sumo.functions.config.tools import positive
+
+    threads = positive(threads, "threads", integer=True)
     started = time.monotonic()
+    logger.info("SUMO endpoint mapping: up to %d worker threads", threads)
     logger.info("Loading cached SUMO road geometry for endpoint mapping")
     index = EndpointIndex(manifest, radius, border)
     logger.info(
@@ -371,8 +380,9 @@ def map_trips(source, target, manifest, radius, border=None):
     ):
         writer.write_declaration()
         with writer.element("routes"):
-            for element in elements(source, ("vType", "trip")):
-                element = copy.deepcopy(element)
+            from sumo.functions.scenario.network.mapping_batch import mapped_batches
+
+            for element in mapped_batches(index, source, types, workers=threads):
                 if element.tag == "vType":
                     types[element.get("id")] = element.get("vClass", "passenger")
                 else:

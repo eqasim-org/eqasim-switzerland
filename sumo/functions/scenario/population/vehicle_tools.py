@@ -229,6 +229,8 @@ def _coordinates(frame):
             output[fallback] = values[fallback]
     valid = (kind <= 0) | empty
     home = frame["purpose"].eq("home").fill_null(False).to_numpy()
+    if "crossborder_corrected" in frame.columns:
+        home &= ~frame["crossborder_corrected"].fill_null(False).to_numpy()
     if home.any():
         coordinates = (
             frame.filter(pl.Series(home))

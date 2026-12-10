@@ -80,8 +80,11 @@ without reading national routes or modifying cached results. `sumo.output`
 copies its products to `<output_path>/sumo/quality/`:
 
 - `index.html`: local report with the overview figure and bottleneck table.
-- `quality.png`: vehicle outcomes, queues, largest road delays and a regional map.
+- `quality.png`: vehicle outcomes, queues with a 15-minute teleport-start profile,
+  largest road delays and a regional map.
 - `quality.json`: simulation statistics and report definitions.
+- `teleport_profile.csv`: teleport starts in 15-minute simulation-time intervals,
+  including intervals with zero events.
 - `bottlenecks.csv`: normal edges ranked by accumulated vehicle time loss, with
   mean speeds, waiting time, teleport counts and the worst reporting interval.
 
@@ -90,7 +93,10 @@ Travel-time summaries use completed trips, with one-second bins for median and
 95th-percentile durations. Mean edge speeds are weighted by sampled
 vehicle-seconds. Summed edge `timeLoss` is a total across vehicles, not a per-trip
 average. Teleport totals and reasons come from SUMO's structured `statistic-output`;
-summary counters are not added together. For older cached outputs without this
+summary counters are not added together. The teleport profile uses timestamps
+from `warnings.log`, counting only teleport starts and excluding endings or
+reinsertion messages. Its logged total is checked against `statistic-output`;
+missing logs are marked unavailable, and mismatches are marked partial. For older cached outputs without this
 file the total is explicitly unavailable. A high-delay edge is evidence of a
 bottleneck, not proof that its signal controller caused it.
 

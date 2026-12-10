@@ -5,7 +5,7 @@ from dmc.cost.pt import estimate_simple_cost
 
 
 def configure(context):
-    context.stage('dmc.parameter_files')
+    context.stage('dmc.static_parameters')
 
 
 def execute(context, trips, routes):
@@ -24,7 +24,7 @@ def execute(context, trips, routes):
         priced[field] = priced.pt_subscription.isin(codes)
     priced['hasJuniorSubscription'] = False
     priced['hasGleis7Subscription'] = False
-    radius = Parameters.from_context(context)['ptRegionalRadius_km']
+    radius = Parameters.from_static_context(context)['ptRegionalRadius_km']
     costs = estimate_simple_cost(priced, context, radius)
 
     # Return only the trip-keyed monetary output.

@@ -1,10 +1,11 @@
-"""Collect selected Java itineraries for RunPopulationRouting --routes-path."""
+"""Collect selected native/Java itineraries for RunPopulationRouting --routes-path."""
 import json
 from pathlib import Path
 
 import polars as pl
 
 from mode_choice.defaults import ACTIVE_ROUTING_DEFAULTS
+from mode_choice.routing import options
 
 EXPORT_SCHEMA = {
     "person_id": pl.String, "trip_index": pl.Int64, "mode": pl.String,
@@ -16,7 +17,10 @@ EXPORT_SCHEMA = {
 
 
 def configure(context):
-    context.stage("mode_choice.run")
+    options.configure_pt(context)
+    context.stage('mode_choice.run')
+    context.stage("mode_choice.choices")
+    context.stage("synthesis.prepared.trips")
     context.stage("mode_choice.routing_variables.car")
     context.stage("mode_choice.routing_variables.pt")
     for mode in ("walk", "bike"):
@@ -32,16 +36,28 @@ def population_routes(context):
     Omit trip_id: mode choice uses a population-wide ID whereas Java's default
     trip_id is the local trip index. person_id + trip_index is the matching key.
     """
-    choices = context.stage("mode_choice.run")
+    choices = context.stage("mode_choice.choices")
     choices = choices if isinstance(choices, pl.DataFrame) else pl.from_pandas(choices)
     choices = choices.select(pl.col("person_id").cast(pl.String), pl.col("trip_index").cast(pl.Int64),
                              pl.col("mode").alias("chosen_mode")).lazy()
+    # Fixed airport/imported/border plans also have reusable road itineraries.
+    complete = context.stage("synthesis.prepared.trips").lazy().select(
+        "person_id", "trip_index", "mode", "mode_choice_eligible")
+    choices = complete.join(choices, on=["person_id", "trip_index"], how="left", validate="1:1").select(
+        "person_id", "trip_index", pl.when(pl.col("mode_choice_eligible")).then(pl.col("chosen_mode"))
+        .otherwise(pl.col("mode")).alias("chosen_mode"))
     sources = []
     for mode in ("car", "pt", "walk", "bike"):
+        if mode == "car" and context.config("mode_choice_car_routing_backend") == "pandana":
+            continue
+        if mode == "pt" and options.pt_backend(context) != "java":
+            continue
         if mode in ("walk", "bike") and context.config(f"mode_choice_{mode}_routing_backend") != "java":
             continue
         stage = f"mode_choice.routing_variables.{mode}"
         path = Path(context.path(stage)) / f"{mode}_routes.csv"
+        if mode == 'car':
+            path = road_routes_path(context)
         if not path.exists() and context.stage(stage).is_empty():
             continue
         routes = pl.scan_csv(path, schema_overrides=EXPORT_SCHEMA).select(*EXPORT_SCHEMA)
@@ -67,6 +83,17 @@ def population_routes(context):
     target = Path(context.path()) / "mode_choice_routes.csv"
     (pl.concat(sources) if sources else pl.DataFrame(schema=EXPORT_SCHEMA).lazy()).sink_csv(target)
     return str(target.resolve())
+
+
+def road_routes_path(context):
+    """Use the final congestion assignment when network calibration rerouted cars."""
+    pointer = Path(context.path('mode_choice.run')) / 'network_routing.json'
+    if pointer.is_file():
+        path = Path(json.loads(pointer.read_text())['routes'])
+        if not path.is_file():
+            raise FileNotFoundError(f'Missing final network-calibration road routes: {path}')
+        return path
+    return Path(context.path('mode_choice.routing_variables.car')) / 'car_routes.csv'
 
 
 def passenger_route(value):

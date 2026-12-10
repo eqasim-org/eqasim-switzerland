@@ -1,6 +1,7 @@
 """Shared synthetic scenario fields and the household-home location sentinel."""
 
 HOME_DESTINATION_ID = -1
+PRIMARY_HOME_PURPOSE = "home"
 
 VEHICLE_FIELDS = ["mode", "vehicle_id", "owner_id"]
 PERSON_FIELDS = [

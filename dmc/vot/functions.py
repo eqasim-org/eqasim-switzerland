@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from dmc.constants import constants
+from dmc.parameters import Parameters
 
 
 class vot_utils:
@@ -28,11 +28,9 @@ class vot_utils:
     def _cost_marginal_utility(context, df, parameters):
         interaction = pd.Series(1.0, index=df.index)
         if context.config("distance_cost_interaction"):
-            interaction *= (df["euclidean_distance_km"] / context.config(
-                "reference_euclidean_distance_km")) ** parameters.get("lambda_cost_distance", 0.0)
+            interaction *= (df["euclidean_distance_km"] / Parameters.from_static_context(context)["referenceEuclideanDistance_km"]) ** parameters.get("lambda_cost_distance", 0.0)
         if context.config("income_cost_interaction") and context.config("use_income_in_dmc"):
-            interaction *= (df["income"] / context.config(
-                "reference_income_chf")) ** parameters.get("lambda_cost_income", 0.0)
+            interaction *= (df["income"] / Parameters.from_static_context(context)["referenceIncome"]) ** parameters.get("lambda_cost_income", 0.0)
         return parameters["beta_cost_CHF"] * interaction
 
     @staticmethod
@@ -83,7 +81,7 @@ class vot_utils:
         
         beta_car_time = params.get("beta_car_travel_time_min")
         lambda_car_time = params.get("lambda_car_travel_time", 1.0)
-        TIME_SCALE_MIN = constants.TIME_SCALE_MIN
+        TIME_SCALE_MIN = Parameters.from_static_context(context)["timeScale_min"]
         marginal_utility_cost = vot_utils._cost_marginal_utility(context, df, params)
         
         # Calculate car time (same as in model)
@@ -154,7 +152,7 @@ class vot_utils:
         beta_pt_transfer_time = params.get("beta_pt_transfer_time_min")
         lambda_pt_transfer_time = params.get("lambda_pt_transfer_time", 1.0)
         
-        TIME_SCALE_MIN = constants.TIME_SCALE_MIN
+        TIME_SCALE_MIN = Parameters.from_static_context(context)["timeScale_min"]
         marginal_utility_cost = vot_utils._cost_marginal_utility(context, df, params)
         
         # Calculate VOT for each time component

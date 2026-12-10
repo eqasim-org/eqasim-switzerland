@@ -1,7 +1,9 @@
 import os
 import shutil
 import glob
-from matsim.config.tools import change_params, get_regions_path, resolve_output_file, scenario_input_parameters
+from pathlib import Path
+from xopen import xopen
+from matsim.config.tools import change_params, get_regions_path, resolve_output_file, scenario_input_parameters, read_config
 
 def configure(context):
     context.stage("matsim.simulation.run")    
@@ -82,6 +84,12 @@ def execute(context):
     path_to_results =  "%s/simulation_output" % context.path("matsim.simulation.run")
     new_path_to_results = "%s/%s" % (target_path, context.config("simulation_directory"))
     shutil.copytree(path_to_results, new_path_to_results)
+
+    # Export calibrated region values rather than replaying the initial defaults.
+    for kind, stem in (("penalty", "penalties"), ("freespeed", "freespeed")):
+        final = os.path.join(path_to_results, f"final_{kind}_regions.gpkg")
+        if os.path.isfile(final):
+            shutil.copyfile(final, os.path.join(target_path, "network_calibration_files", f"{stem}_regions.gpkg"))
     
     # if calibration is activated, copy the calibrated parameters
     dmc_params = "dmc_parameters.yml"
@@ -104,12 +112,12 @@ def execute(context):
                             ("eqasim:alphaCalibration.filePath","%scantonal_mode_shares.csv" % context.config("output_prefix")),
                             ("eqasim.modeParametersPath",dmc_params),
                             ("eqasim.costParametersPath","cost_parameters.yml"),
-                            ("eqasim:networkCalibration.countsFile", "network_calibration_files/target_counts.csv"
+                            ("eqasim:networkParameters.countsFile", "network_calibration_files/target_counts.csv"
                              if os.path.isfile(os.path.join(target_path, "network_calibration_files/target_counts.csv")) else ""),
-                            ("eqasim:networkCalibration.freespeedCalibration.observedTripsFile", "network_calibration_files/target_travel_times.csv"
+                            ("eqasim:networkParameters.freespeedCalibration.observedTripsFile", "network_calibration_files/target_travel_times.csv"
                              if os.path.isfile(os.path.join(target_path, "network_calibration_files/target_travel_times.csv")) else ""),
-                            ("eqasim:networkCalibration.costCalibration.specialRegionPath",get_regions_path(target_path, kind="penalty")),
-                            ("eqasim:networkCalibration.freespeedCalibration.specialRegionPath",get_regions_path(target_path, kind="freespeed")),
+                            ("eqasim:networkParameters.costCalibration.regionsFile",get_regions_path(target_path, kind="penalty")),
+                            ("eqasim:networkParameters.freespeedCalibration.regionsFile",get_regions_path(target_path, kind="freespeed")),
                             ("ptZones.ptZonesFilePath", "gtfs_zones.csv"),
                             ("ptZones.sbbDistancesPath", "SBB_all_distances.csv"),
                             ("ptZones.pricingDescriptionPath", "pricingDescription.xml")
@@ -133,27 +141,91 @@ def execute(context):
             os.path.exists(regional_model_results_path)):
             shutil.copytree(regional_model_results_path, target_regional_results_path)
 
-        # replace the config file (output_config contains all the parameters used in the simulation)
-        config_file = "%s/%sconfig.xml" % (target_regional_model_path, context.config("extent_prefix") )
-        output_config_file = "%s/output_config.xml" %target_regional_results_path
-        assert os.path.exists(output_config_file), "Output config file does not exist: %s" % output_config_file
-        if os.path.exists(config_file): os.remove(config_file)
-        shutil.copyfile(output_config_file, config_file)
-        # make sure all calibrations are deactivated
-        change_params(config_path = config_file, 
-                      output_path = config_file,
-                      params = [*scenario_input_parameters(target_regional_model_path, context.config("extent_prefix")).items(),
-                            ("eqasim:calibration.activate", "false"),
-                            ("eqasim:calibration.runCalibration","false"),
-                            ("eqasim:alphaCalibration.activate","false"),
-                            ("eqasim:networkCalibration.activate","true"),  # this will not calibrate, but just activate the module to use penalties and speed factors
-                            ("eqasim:networkCalibration.calibrate","false"),
-                            ("eqasim:networkCalibration.objective",""),
-                            ("eqasim:networkCalibration.costCalibration.activate","false"),
-                            ("eqasim:networkCalibration.freespeedCalibration.activate","false"),
-                            ("eqasim:networkCalibration.agentAscsCalibration.activate","false"),
-                            ("eqasim:networkCalibration.subpopulationsCalibration.activate","false"),
-                            ("eqasim:networkCalibration.subpopulationsCalibration.calibrateCrossBorder","false"),
-                            ] )
+        # Make the exported regional scenario restart from its final simulation state.
+        if os.path.isfile(os.path.join(target_regional_results_path, "output_config.xml")):
+            prepare_regional_model(target_regional_model_path, context.config("extent_prefix"))
 
     return {}
+
+
+
+def prepare_regional_model(directory, prefix):
+    """Replace exported regional inputs with final outputs, retaining input paths.
+
+    Only files inside the exported scenario are modified; simulation caches and
+    the copied simulation_output directory remain available for analysis.
+    """
+    directory = Path(directory).resolve()
+    results = directory / "simulation_output"
+    config_path = directory / f"{prefix}config.xml"
+    tree = read_config(config_path)
+    outputs = {
+        "plans.inputPlansFile": "output_plans.xml",
+        "households.inputFile": "output_households.xml",
+        "facilities.inputFacilitiesFile": "output_facilities.xml",
+        "network.inputNetworkFile": "output_network.xml",
+        "transit.transitScheduleFile": "output_transitSchedule.xml",
+        "transit.vehiclesFile": "output_transitVehicles.xml",
+        "vehicles.vehiclesFile": "output_vehicles.xml",
+    }
+
+    # Resolve every output and its existing input path before replacing files.
+
+    replacements = []
+    for parameter, filename in outputs.items():
+        module, name = parameter.split(".")
+        field = tree.find(f"module[@name='{module}']/param[@name='{name}']")
+        if field is None or not field.get("value"):
+            raise ValueError(f"Missing regional input path: {parameter}")
+        target = (directory / field.get("value")).resolve()
+        if not target.is_relative_to(directory) or target.is_relative_to(results):
+            raise ValueError(f"Regional input must be inside the exported scenario: {target}")
+        source = Path(resolve_output_file(results / filename))
+        replacements.append((source, target))
+
+    # Copy final XMLs under the original names, converting compression if needed.
+
+    for source, target in replacements:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.suffix == target.suffix:
+            shutil.copyfile(source, target)
+        else:
+            with xopen(source, "rb") as reader, xopen(target, "wb") as writer:
+                shutil.copyfileobj(reader, writer, length=1024 * 1024)
+
+    # Retain final mode constants and region values when the run wrote them.
+
+    final_tree = read_config(results / "output_config.xml")
+    for parameter, source in [
+        ("eqasim.modeParametersPath", None),
+        ("eqasim:networkParameters.costCalibration.regionsFile", results / "final_penalty_regions.gpkg"),
+        ("eqasim:networkParameters.freespeedCalibration.regionsFile", results / "final_freespeed_regions.gpkg"),
+    ]:
+        parts = parameter.split(".")
+        selector = f"module[@name='{parts[0]}']"
+        selector += "".join(f"/parameterset[@type='{part}']" for part in parts[1:-1])
+        selector += f"/param[@name='{parts[-1]}']"
+        field = tree.find(selector)
+        if field is None or field.get("value", "") in ("", "null"):
+            continue
+        if source is None:
+            final_field = final_tree.find(selector)
+            if final_field is None or final_field.get("value", "") in ("", "null"):
+                continue
+            source = results / final_field.get("value")
+        target = (directory / field.get("value")).resolve()
+        if not target.is_relative_to(directory) or target.is_relative_to(results):
+            raise ValueError(f"Regional parameter file must be inside the exported scenario: {target}")
+        if source.is_file() and source.resolve() != target:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+
+    # Disable calibration for reruns while applying the stored network parameters.
+
+    change_params(config_path, {
+        "eqasim:calibration.activate": False,
+        "eqasim:calibration.runCalibration": False,
+        "eqasim:alphaCalibration.activate": False,
+        "eqasim:networkParameters.activate": True,
+        "eqasim:networkParameters.calibrate": "",
+    }, create=True)

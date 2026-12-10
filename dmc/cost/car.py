@@ -1,4 +1,5 @@
 import numpy as np
+from dmc.parameters import Parameters
 
 def car_cost_weiss(distance_km):
     # for the record:
@@ -12,9 +13,9 @@ def car_cost_simple(distance_km, cost_per_km):
 
 
 def car_cost(context, distance_km):
-    car_cost_model = context.config("car_cost_model")
+    car_cost_model = context.stage("dmc.static_parameters").car_cost_model
     if car_cost_model.lower() == "simple":
-        car_cost_per_km = context.config("car_cost_per_km")
+        car_cost_per_km = Parameters.from_static_context(context)["carCost_CHF_km"]
         return car_cost_simple(distance_km, car_cost_per_km)
     elif car_cost_model.lower() == "weiss":
         return car_cost_weiss(distance_km)

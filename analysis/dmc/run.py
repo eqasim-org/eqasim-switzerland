@@ -23,6 +23,7 @@ def configure(context):
         raise ValueError('dmc_estimator must be jax or biogeme')
     context.stage(f'dmc.models.model_{estimator}', alias='dmc_model')
     context.stage('dmc.data.training_data')
+    context.stage('dmc.static_parameters')
     context.stage('data.microcensus.trips')
     # Declare the same fit-defining defaults used by both estimators.
     context.config('ignore_car_passenger', False)
@@ -30,14 +31,10 @@ def configure(context):
     context.config('use_income_in_dmc', True)
     context.config('distance_cost_interaction', True)
     context.config('income_cost_interaction', True)
-    context.config('dmc_transfer_peak_km', 7.)
     context.config('use_weights_for_vot', False)
     context.config('dmc_vot_constraints', True)
     context.config('dmc_vot_car_target', 32.)
     context.config('dmc_vot_pt_target', 18.)
-    from dmc.constants import constants
-    context.config('reference_income_chf', constants.REF_INCOME_CHF)
-    context.config('reference_euclidean_distance_km', constants.REF_EUCLIDEAN_DISTANCE_KM)
 
 
 def execute(context):

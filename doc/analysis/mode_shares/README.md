@@ -77,6 +77,101 @@ analyzers as well as the final report. This does not rebuild the population or
 run MATSim. Simulation selection follows `analysis.counts.simulation_path`, or
 `output_path/output_id/simulation_directory` when that override is empty.
 
+## Survey confidence intervals
+
+Set `mode_shares.use_confidence_intervals: true` to have
+`analysis.mode_shares.run` call `analysis.mode_shares.confidence_intervals` and
+add thin black confidence bars to the survey targets in the global, canton,
+distance, age, income, sex and purpose figures. Cantonal bars are horizontal;
+other bars are vertical. French survey overall and distance figures receive the
+same treatment. These intervals describe survey target uncertainty; no uncertainty
+is assigned to the simulated point estimates. Distance-density histograms and
+interactive spatial queries are separate outputs and do not use these intervals.
+
+The stage reuses `ModeShareAnalyzer.get_observations()` to obtain exactly the
+filtered trips used by the target, with respondent IDs, modes, weights and the
+requested grouping variable. `compute_confidence_interval()` at the end of the
+stage computes weighted trip-share estimates and percentile bootstrap bounds.
+The default options are:
+
+```yaml
+mode_shares.use_confidence_intervals: false
+analysis.mode_shares.confidence_level: 0.95
+analysis.mode_shares.bootstrap_samples: 1000
+```
+
+With the switch omitted or false, the run does not register or load the interval
+stage, perform resampling, draw confidence bars, or export interval CSVs. Existing
+interval artifacts from earlier enabled runs are not deleted.
+
+Resampling uses `random_seed`. A draw samples respondents with replacement,
+keeping all of each sampled person's trips in the plotted group together and
+retaining their original survey weights. Resampling occurs within each plotted
+group, conditional on its contributing respondents. Cantonal groups use the
+pooled observations and copy the identical bounds back to every member canton.
+French targets use their own survey respondents, weights, distance bins and
+Switzerland-involvement selection; they are never labelled as MZ observations.
+
+These are **pointwise** intervals, not simultaneous bands or official MZ survey-
+design confidence intervals: the procedure accounts for repeated trips within a
+respondent but does not reconstruct the survey's full stratification or household
+sampling design. Fewer than two contributing respondents produce undefined
+bounds. An unobserved mode has a zero-width empirical bootstrap interval; this
+does not demonstrate a zero population share. Empty French distance bins remain
+undefined. Interval bars show the actual percentile endpoints even if a point
+estimate falls outside them.
+
+Numeric results and methodology are exported below
+`<mode-share-figures>/confidence_intervals/`, one CSV per plotted dimension plus
+French overall/distance CSVs when enabled. Each row records the point estimate,
+lower/upper bounds, mode and group, unweighted mode/group trip counts, contributing
+respondents and weighted totals. The dedicated stage also saves these files in
+its own cache. It can be run independently without reading a simulation.
+
+## Pooled cantonal survey targets
+
+`data.microcensus.shares.CANTON_GROUPS` defines three groups using BFS canton IDs:
+SG/AR/AI, GL/SZ, and OW/NW/UR. Edit this dictionary to change the groups;
+a canton may appear in only one group. Cantons outside these groups retain their
+own estimates.
+
+The producer sums the original person-weighted trips within each group and
+normalizes those sums by the group's total weighted trips. It then assigns that
+same vector to each member canton in `cantonalModeShares.csv`. It does not average
+cantonal percentages or change residence IDs, global shares, French targets or
+individual survey trips. The analysis survey `canton` summary uses the same
+helper. MATSim/eqasim canton summaries and interactive spatial selections remain
+based on their actual trips. Thus a static cantonal survey target can differ
+from the raw survey shares selected for that canton on the interactive map.
+
+The target stage's validation hash includes the shared producer module, so a
+group change invalidates its cached analysis summary. The production shares
+stage also changes its module hash normally. Existing downstream calibration
+consumers retain their per-canton CSV contract; no shared ASC is introduced.
+
+A diagnostic run on 1 December 2026 used the config_dib_10 MZ 2015 inputs and
+existing weekday/Swiss-internal trip filters. It compared the unpooled estimates
+with the new targets using 2,000 respondent bootstrap resamples within each
+canton (configured random seed). Each draw retains all of a respondent's trips
+and their existing weights. Intervals are exploratory percentile 95% intervals,
+without a multiple-comparison correction; they do not establish equivalence.
+
+| Group | Respondents | Main observation before pooling |
+| --- | ---: | --- |
+| SG/AR/AI | 1,910 | SG/AR car shares 43.7%/45.8%; AI 61.8%, based on only 30 respondents. Pooling stabilizes a very uncertain AI estimate but equality is not established. |
+| GL/SZ | 1,090 | Car 47.9%/50.5%, PT 9.9%/10.7%; cycling 10.4%/5.2%. Pooling is more plausible for car/PT than for all modes. |
+| OW/NW/UR | 875 | PT 10.1%/9.4%/11.5%; car 49.5%/48.1%/40.6%. Broadly similar PT, with uncertain car differences involving Uri. |
+
+Thurgau and Schaffhausen retain separate targets: their observed car shares
+were 52.9%/39.0% and PT shares 8.0%/18.6%, so the initially proposed TG/SH
+group was removed.
+
+Diagnostic artifacts are stored under
+`analysis_path/mode_shares_canton_pooling_20261201/`: original and pooled shares,
+per-canton respondent/trip/effective-sample sizes, pairwise difference intervals,
+a comparison figure, and freshly generated global/cantonal target CSVs. These
+are diagnostic copies; upstream caches are not modified.
+
 ## Distance statistics
 
 The distance panel uses the same selected trips as mode shares. Microcensus

@@ -10,6 +10,8 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+from analysis.pt.counts_matching import filter_to_simulated_flow
+
 # The comparison machinery (GTFS and MATSim readers, tables, maps) is the one of the TPG comparison
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "TPG_comparison"))
 
@@ -250,6 +252,19 @@ def build_tl_mofr(data, tl_stats_path, mbc_stats_path = None):
     merged   = {code: station for code, station in stations.items() if code != station}
     print(f"{len(merged)} GTFS stops merged into the station within {STATION_DISTANCE:.0f} m that has the most MATSim passengers")
 
+    # Compare the same station/line pairs on both sides. Missing daily simulated
+    # movements exclude a pair; a missing hour within a retained pair remains zero.
+
+    reference_stations = tl_mofr.assign(gtfs_code = tl_mofr["gtfs_code"].map(lambda c: stations.get(c, c)))
+    simulated_stations = counts.assign(gtfs_code = counts["stop_id_gtfs_base"].map(lambda c: stations.get(c, c)))
+    matched = filter_to_simulated_flow(reference_stations, simulated_stations, ["gtfs_code", "line_name"])
+    excluded = tl_mofr.loc[~tl_mofr.index.isin(matched.index)]
+    data.tl_excluded_simulated_flow = excluded.groupby(["gtfs_code", "line_name"], as_index = False)[
+        ["boardings_raw_mean", "alightings_raw_mean"]
+    ].sum()
+    print(f"Excluding {len(data.tl_excluded_simulated_flow)} TL stop/line pairs without daily simulated movements")
+    tl_mofr = tl_mofr.loc[matched.index].copy()
+
     # the stops of a station are drawn as one per submode: each keeps the name of its own stop of that submode, e.g.
     # "Lausanne, gare" for the metro and not the name of the train station that the station code comes from
     origins = pd.concat([
@@ -334,6 +349,7 @@ def run(gtfs_path, perimeter_shapefile, tl_processed_counts_path, matsim_output_
     os.makedirs(output_dir, exist_ok = True)
 
     tl_mofr = build_tl_mofr(data, resolve_tl_stats_path(tl_processed_counts_path), mbc_stats_path)
+    data.tl_excluded_simulated_flow.to_csv(os.path.join(output_dir, "tl_excluded_simulated_flow.csv"), index = False)
 
     stop_hour_df = comparison.build_stop_hour_table(tl_mofr, data.gtfs_stops, data.stops_in_perimeter)
 

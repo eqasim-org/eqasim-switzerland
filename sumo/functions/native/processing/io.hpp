@@ -4,6 +4,7 @@
 #include <arrow/io/api.h>
 #include <arrow/io/buffered.h>
 #include <arrow/ipc/api.h>
+#include <arrow/util/compression.h>
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -309,6 +310,43 @@ class Json {
         if (cursor != data.size())
             fail();
     }
+    std::map<std::string, std::string_view> object_values() {
+        std::map<std::string, std::string_view> result;
+        expect('{');
+        if (!consume('}')) {
+            do {
+                auto key = string();
+                expect(':');
+                space();
+                size_t begin = cursor;
+                skip();
+                result[key] = data.substr(begin, cursor - begin);
+            } while (consume(','));
+            expect('}');
+        }
+        finish();
+        return result;
+    }
+    std::vector<std::string_view> array_values() {
+        std::vector<std::string_view> result;
+        expect('[');
+        if (!consume(']')) {
+            do {
+                space();
+                size_t begin = cursor;
+                skip();
+                result.push_back(data.substr(begin, cursor - begin));
+            } while (consume(','));
+            expect(']');
+        }
+        finish();
+        return result;
+    }
+    std::string string_value() {
+        auto result = string();
+        finish();
+        return result;
+    }
     std::vector<std::string> selected_path(int choice) {
         expect('[');
         int index = 0;
@@ -491,10 +529,14 @@ struct IpcOutput {
     std::shared_ptr<arrow::io::FileOutputStream> file;
     std::shared_ptr<arrow::io::BufferedOutputStream> buffer;
     std::shared_ptr<arrow::ipc::RecordBatchWriter> writer;
-    explicit IpcOutput(const std::string &path, std::shared_ptr<arrow::Schema> schema) {
+    explicit IpcOutput(const std::string &path, std::shared_ptr<arrow::Schema> schema,
+                       bool compressed = false) {
         file = take(arrow::io::FileOutputStream::Open(path));
         buffer = take(arrow::io::BufferedOutputStream::Create(1 << 20, arrow::default_memory_pool(), file));
-        writer = take(arrow::ipc::MakeFileWriter(buffer, schema));
+        auto options = arrow::ipc::IpcWriteOptions::Defaults();
+        if (compressed)
+            options.codec = take(arrow::util::Codec::Create(arrow::Compression::LZ4_FRAME));
+        writer = take(arrow::ipc::MakeFileWriter(buffer, schema, options));
     }
     void write(const std::shared_ptr<arrow::RecordBatch> &batch) {
         check(writer->WriteRecordBatch(*batch));

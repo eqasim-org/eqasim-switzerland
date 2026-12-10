@@ -14,6 +14,7 @@ from sumo.functions.native import processing
 SCHEMA = {"id": pl.String, "depart": pl.Float64, "xml": pl.Binary}
 
 logger = logging.getLogger("synpp")
+_PROCESS_INPUTS = None
 
 
 def _native_parts(context, loaded, region):
@@ -129,3 +130,31 @@ def _process(batch, mapping, source, cut, transitions, kernel):
                 }
             )
     return rows, counts
+
+
+def process_inputs(source, transitions, cache):
+    """Share only lengths and turns with Python workers, not full road geometry."""
+    cache = Path(cache)
+    lengths = cache / "source_lengths.arrow"
+    pl.DataFrame({"id": list(source["edges"]),
+                  "length": [edge["length"] for edge in source["edges"].values()]},
+                 schema={"id": pl.String, "length": pl.Float64}).write_ipc(lengths)
+    turns = cache / "allowed_turns.arrow"
+    pl.DataFrame(sorted(transitions), schema=[("from", pl.String), ("to", pl.String)],
+                 orient="row").write_ipc(turns)
+    return str(lengths), str(turns)
+
+
+def initialize_process(lengths, turns, mapping):
+    """Load compact immutable inputs once in each spawned fallback worker."""
+    global _PROCESS_INPUTS
+
+    source = {"edges": {key: {"length": length}
+                        for key, length in pl.read_ipc(lengths).iter_rows()}}
+    transitions = set(pl.read_ipc(turns).iter_rows())
+    selected = {key: pieces for key, pieces in json.loads(Path(mapping).read_text()).items() if pieces}
+    _PROCESS_INPUTS = (selected, source, None, transitions, None)
+
+
+def process_batch(batch):
+    return _process(batch, *_PROCESS_INPUTS)

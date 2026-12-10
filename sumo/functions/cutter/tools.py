@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import logging
 from pathlib import Path
 
 import igraph as ig
@@ -27,6 +28,10 @@ from sumo.functions.scenario.network.tools import (
 )
 from sumo.functions.scenario.population.tools import xml_stream
 from sumo.functions.scenario.tools import elements, write_xml
+from sumo.functions.cutter.network_parallel import edge_geometries
+from sumo.functions.config.tools import positive
+
+logger = logging.getLogger("synpp")
 
 
 def geometry_token(filename):
@@ -131,9 +136,10 @@ def _merge_intervals(intervals):
 
 
 def build_network(
-    context, source, region, keep_outside, components="largest", minimum_length=0.01
+    context, source, region, keep_outside, components="largest", minimum_length=0.01,
+    whole_edges=False,
 ):
-    """Clip/split plain definitions and let native netconvert rebuild the network."""
+    """Select whole edges or clip plain definitions, then rebuild with netconvert."""
     cache = Path(context.path()).resolve()
     prefix = cache / "source"
     sumo.run(
@@ -160,27 +166,15 @@ def build_network(
     }
     edge_ids = {element.get("id") for element in edge_root.findall("edge")}
     fragments, edges, mapping = {}, {}, {}
-    for element in edge_root.findall("edge"):
-        edge_id = element.get("id")
-        if edge_id not in source_data["edges"]:
-            continue
-        start_node, end_node = nodes[element.get("from")], nodes[element.get("to")]
-        shape = element.get("shape")
-        line = (
-            LineString(coordinates(shape))
-            if shape
-            else LineString(
-                [
-                    (float(start_node.get("x")), float(start_node.get("y"))),
-                    (float(end_node.get("x")), float(end_node.get("y"))),
-                ]
-            )
-        )
-        if line.length <= 1e-9:
-            line = source_data["edges"][edge_id]["shape"]
-            if line.length <= 1e-9:
-                raise ValueError(f"Cannot cut zero-length edge geometry: {edge_id}")
-        inside = inside_intervals(line, region)
+    workers = positive(context.config("threads"), "threads", integer=True)
+    source_elements = edge_root.findall("edge")
+    logger.info("SUMO network cut: %d edges; up to %d geometry threads", len(source_elements), workers)
+    for number, (element, edge_id, line, inside) in enumerate(
+        edge_geometries(source_elements, nodes, source_data, region, workers,
+                        inside_intervals, whole_edges=whole_edges), 1
+    ):
+        if number % 10000 == 0:
+            logger.info("SUMO network cutting: %d/%d edges", number, len(source_elements))
         intervals = inside
         if keep_outside:
             boundaries = sorted(
@@ -426,6 +420,7 @@ def build_network(
         "components_before_filter": component_count,
         "discarded_edges": discarded,
         "connectivity": "weak graph of permitted turns",
+        "boundary_policy": "whole_edges" if whole_edges else "intersections",
     }
 
 

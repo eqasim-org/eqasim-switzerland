@@ -97,7 +97,7 @@ def identify_affected(counts, sites, city, radius):
     affected = sites[sites.affected & sites.geometry.notna()].to_crs(2056)
     records = []
     for _, row in metric.iterrows():
-        if city.startswith("transcality"):
+        if city.startswith(("geneva_transcality", "transcality")):
             tokens = [str(row["detector_ids"])]
         else:
             # Geneva OBJECTID is counter_id + '_' + directional denomination.
@@ -124,7 +124,7 @@ def annotate_counts(context, counts, matched, network, city):
     evidence = identify_affected(counts.counts, sites, city, context.config("analysis.counts.construction_radius_m"))
     excluded = set(evidence.id)
 
-    if city.startswith("transcality") and not matched.empty:
+    if city.startswith(("geneva_transcality", "transcality")) and not matched.empty:
         links = matched.link_id
         affected_links = set(links[matched.id.isin(excluded)])
         shared_ids = set(matched.loc[links.isin(affected_links), "id"]) - excluded

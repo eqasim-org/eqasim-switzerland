@@ -18,19 +18,15 @@ CHIASSO = "Chiasso Autostrada (421)"
 NODES = ("5066257662", "6406319663")
 
 
-def screenline(network):
-    links = {}
-    with gzip.open(network, "rb") as stream:
-        for _, link in ET.iterparse(stream, tag="link", events=("end",)):
-            pair = (link.get("from"), link.get("to"))
-            if set(pair) == set(NODES) and "car" in link.get("modes", "").split(","):
-                if pair in links:
-                    raise ValueError(f"Ambiguous Gotthard car screenline at {pair}")
-                links[pair] = link.get("id")
-            clear(link)
-    if len(links) != 2:
-        raise ValueError(f"Expected two Gotthard car links at {NODES}, found {links}")
-    return set(links.values())
+def screenline(network, context=None):
+    from matsim.readers import read_network
+    links = read_network(network, skip_attributes=True, context=context).links
+    selected = links.loc[((links.from_node.eq(NODES[0]) & links.to_node.eq(NODES[1]))
+                         | (links.from_node.eq(NODES[1]) & links.to_node.eq(NODES[0])))
+                         & links.modes.str.split(",").map(lambda modes: "car" in modes)]
+    if len(selected) != 2 or len(selected[["from_node", "to_node"]].drop_duplicates()) != 2:
+        raise ValueError(f"Expected two Gotthard car links at {NODES}, found {selected.link_id.tolist()}")
+    return set(selected.link_id)
 
 
 def clear(element):
@@ -66,7 +62,7 @@ def inventory(population, metadata, links, chiasso_links):
         if (row["label"] == "From-To" and row["status"] == "patched"
                 and row["entry_interview_point_id"].removesuffix("_entry")
                 == row["exit_interview_point_id"].removesuffix("_exit")):
-            entry, exit_ = terminals(row)
+            entry, exit_ = gateway_links(row)
             sites.union(entry, exit_)
     if chiasso_links:
         sites.union(*sorted(chiasso_links))
@@ -119,10 +115,10 @@ def inventory(population, metadata, links, chiasso_links):
                 count += sum(link in links for link in sequence)
             total += count
         if row and row["status"] == "patched":
-            ends = terminals(row)
+            ends = gateway_links(row)
             if (activities[0].get("link"), activities[-1].get("link")) != (
-                    row["entry_terminal"], row["exit_terminal"]) or not all(car_trips):
-                raise ValueError(f"Assigned terminals disagree with routed driver {pid}")
+                    row["source_link"], row["sink_link"]) or not all(car_trips):
+                raise ValueError(f"Assigned boundary links disagree with routed driver {pid}")
         else:
             ends = [a.get("link") for i, a in enumerate(activities)
                     if a.get("type") == "border" and any(car_trips[max(0, i - 1):i + 1])]
@@ -141,8 +137,8 @@ def inventory(population, metadata, links, chiasso_links):
     return gateways, journeys, total, largest_id, chiasso
 
 
-def terminals(row):
-    return tuple(row[field].split(":", 2)[2] for field in ("entry_terminal", "exit_terminal"))
+def gateway_links(row):
+    return tuple(row[field] for field in ("entry_link", "exit_link"))
 
 
 def balance(before, journeys, total, goal, chiasso, chiasso_goal):

@@ -25,6 +25,9 @@ Run commands from the repository root unless a document explicitly says otherwis
 - Use paths and values from the configuration or stage context instead of
   hard-coding cluster locations. Do not print entire private configurations:
   they can contain API keys.
+- Use the repository's `uv` environment. Check `pyproject.toml` and `uv.lock`
+  for dependency versions and source overrides; do not patch installed packages
+  in `.venv/` or rely on a version described only in prose documentation.
 
 ## Where things belong
 
@@ -44,6 +47,10 @@ Run commands from the repository root unless a document explicitly says otherwis
 
 - After imports and module-level constants, define `configure(context)` first
   and `execute(context)` second.
+- All pipeline stages under `mode_choice/` and `sumo/` must decorate
+  `execute(context)` with `@monitored`, imported with
+  `from scripts.monitoring import monitored`. Use this shared decorator for
+  stage timing and memory monitoring, including when adding or moving stages.
 - Import reusable helper functions from the appropriate module. Define helpers
   specific to the stage below `execute(context)`, rather than placing them
   between `configure` and `execute` or before those stage functions.
@@ -82,6 +89,9 @@ def execute(context):
 - Treat upstream caches as read-only. Copy inputs into the consuming stage before
   editing them. Export copies of simulation results so cached simulations remain
   usable; do not move their files out of the cache.
+- When moving logic into imported helpers or reading configurable external files,
+  check cache invalidation. Include relevant helper code and file identities or
+  contents in stage validation when Synpp would not otherwise detect changes.
 - Use the configured random seed for sampling. Preserve person/trip identifiers,
   row alignment and reproducibility. Avoid unseeded global RNG state and Python's
   process-dependent `hash()` for persistent cache keys.
@@ -95,13 +105,37 @@ def execute(context):
   paths in the prepared config. `matsim.output` copies these prepared files.
 - Preparation returns the completed config path. Check the current run-stage
   contract before changing how Java main classes and launch arguments are chosen.
+- Check the Java contract against the runtime selected by `matsim.runtime.eqasim`;
+  a nearby Java checkout may differ from the configured branch, commit or JAR.
+- Network parameters use `eqasim:networkParameters` and one `regionsFile` per
+  component. `calibration.road_regions.penalty_calibration` and
+  `freespeed_calibration` return GeoPackage paths; embedded text at the bottom
+  of each stage defines its defaults. Share these tables between conversion and
+  simulation, preserve bounds and v2 metadata, and match named regions by car-link
+  midpoint with `global` fallback. See [network regions](doc/calibration/network_regions.md).
+- MATSim files may be plain XML, `.gz` or `.zst`, including mixed formats in one
+  scenario. Use the resolution helpers in `matsim.config.tools`; preserve actual
+  compression or transcode when retaining an existing filename. Renaming a
+  compressed file's extension does not convert its contents.
 - Keep link IDs and detailed geometries aligned through filtering, merging,
   splitting and PT correction. Existing detailed curves must survive; new or
   reversed links need matching directed shapes. Counts match current simulated
   IDs directly, without reconstructing old merged-link fragments.
 - The mapper feeds optional `matsim.scenario.network.corrected`, followed by
-  `matsim.scenario.network.pt`. Consumers of the final PT network must use its
-  corresponding geometry and schedule rather than mixing stages.
+  `matsim.scenario.network.pt` and then `matsim.scenario.network.final`. Final-network
+  consumers use the latter's network, matching geometry and schedule. Its source
+  path is only for survey algorithms explicitly preserving pre-adjustment
+  lengths. The final stage adds no boundary nodes or links.
+- Shared cross-border demand corrections belong in `synthesis.prepared.crossborder`.
+  Population, trips, facilities, households and vehicles must consume the same
+  corrected bundle. Prepared facilities own permanent link IDs, including
+  directional border source/sink
+  facilities one metre to the right of their real directed road links. Preserve
+  these assignments in routing and XML (`facility.linkId`, `activity.link`). Java
+  preparation fills missing assignments and must retain existing valid IDs.
+  MATSim preparation copies these inputs; it must not rematch crossings, restore
+  assignments or rebalance demand again. See
+  [cross-border preparation](doc/synthesis/prepared/crossborder.md).
 - Preserve turn restrictions, `old_osm_id` provenance, toll boundaries and summed
   tolls when merging links. Maintain car and truck connectivity; disconnected
   truck access is removed from allowed modes rather than deleting those links.
@@ -112,6 +146,22 @@ def execute(context):
 - MATSim output households may omit custom attributes. Mode-share analysis reads
   output households first, then falls back to the parent scenario's
   `<output_prefix>households.xml.gz` if income classes are absent.
+
+## Regional simulation and export
+
+- Use `matsim.cutter.cantons.regional_calibration_cantons` to select cantons with
+  strictly more than 40% of their full area inside `extent_path`, measured in
+  EPSG:2056. Get names and geometries from `data.spatial.cantons`; its optional
+  French canton is `fr`, not Fribourg. Do not hard-code a canton list.
+- During regional runs, `keep_canton` alpha calibration targets the cut input
+  plans' initial shares for the selected home cantons, not full national canton
+  totals. Java requires eligible trips in every selected canton. See
+  [regional mode shares](doc/calibration/regional_mode_shares.md).
+- After a completed regional run, `matsim.output.prepare_regional_model` replaces
+  exported inputs with final outputs under the existing input paths, copies final
+  parameter files when available, and disables alpha/beta calibration and network
+  updates (`calibrate` empty). Preserve this distinction between calibration
+  during the regional run and fixed-parameter replay of its exported results.
 
 ## DMC and population conventions
 

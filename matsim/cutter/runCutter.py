@@ -86,12 +86,12 @@ def execute(context):
                             ("eqasim:calibration.runCalibration","false"),
                             ("eqasim:alphaCalibration.activate","false"),
                             ("eqasim:alphaCalibration.filePath",""),
-                            ("eqasim:networkCalibration.activate","false"),
-                            ("eqasim:networkCalibration.calibrate",""),
-                            ("eqasim:networkCalibration.countsFile",""),
-                            ("eqasim:networkCalibration.costCalibration.specialRegionPath",""),
-                            ("eqasim:networkCalibration.freespeedCalibration.observedTripsFile",""),
-                            ("eqasim:networkCalibration.freespeedCalibration.specialRegionPath",""),
+                            ("eqasim:networkParameters.activate","false"),
+                            ("eqasim:networkParameters.calibrate",""),
+                            ("eqasim:networkParameters.countsFile",""),
+                            ("eqasim:networkParameters.costCalibration.regionsFile",""),
+                            ("eqasim:networkParameters.freespeedCalibration.observedTripsFile",""),
+                            ("eqasim:networkParameters.freespeedCalibration.regionsFile",""),
                             ] )
 
 

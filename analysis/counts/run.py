@@ -2,27 +2,31 @@ import logging
 import os
 import pandas as pd
 import geopandas as gpd
-import json
+from pathlib import Path
 from .run_utils import (filter_data, compute_statistics, save_as_target,
-                        create_comprehensive_plot, create_simple_scatter_plot, plot_by_road_cat,
+                        create_comprehensive_plot, create_simple_scatter_plot, create_target_scatter_plot, plot_by_road_cat,
                         print_detailed_statistics, get_average_flow_veh_h_by_category)
 from .matching.plots import Plotter
-from .paths import configure_simulation_path, get_analysis_output_path
+from .paths import configure_simulation_path, get_analysis_output_path, get_simulation_path
 
 
 logger = logging.getLogger("synpp")
 # Peak totals must never be mixed into the daily comparison.
-runs = [i.split('.')[0] for i in os.listdir("analysis/counts/runs") if not (i.startswith("_") or i.startswith(".") or i == "transcality_peak_hour.py")]
+runs = sorted(
+    path.stem for path in Path(__file__).with_name("runs").glob("*.py")
+    if not path.name.startswith("_") and not path.name.endswith("_peak_hour.py")
+)
 
 
 def configure(context):    
-    geneva_source = context.config("analysis.counts.geneva_source", default="transcality")
-    if geneva_source not in ("geneva", "transcality"):
-        raise ValueError("analysis.counts.geneva_source must be 'geneva' or 'transcality'")
+    geneva_source = context.config("analysis.counts.geneva_source", default="geneva_transcality")
+    if geneva_source not in ("geneva", "geneva_transcality"):
+        raise ValueError("analysis.counts.geneva_source must be 'geneva' or 'geneva_transcality'")
     context.stage("analysis.counts.matching.network")
     context.stage("data.spatial.swiss_border")
     configure_simulation_path(context)
     context.config("only_weekday", default=True)
+    context.config("analysis.counts.target_path", default="")
     for run in runs:
         logger.info(f"Staging analysis.counts.runs.{run}")
         context.stage(f"analysis.counts.runs.{run}",
@@ -38,7 +42,7 @@ def execute(context):
     # Load all count files
     files = {"geneva": context.stage("geneva_counts")}
     for run in runs:
-        if run not in ("geneva", "transcality") and 'annemasse' not in run.lower():
+        if run not in ("geneva", "geneva_transcality") and 'annemasse' not in run.lower():
             files[run] = context.stage(f"analysis.counts.runs.{run}")
 
     # Combine all count files into a single file
@@ -85,6 +89,13 @@ def execute(context):
 
     # plot simple scatter plot
     create_simple_scatter_plot(df, stats, output_path=path_to_output)
+
+    # Compare only counts saved in this simulation's calibration target.
+
+    create_target_scatter_plot(
+        df, get_simulation_path(context), path_to_output,
+        target_path=context.config("analysis.counts.target_path"),
+    )
 
     # Plot by road category
     plot_by_road_cat(df, output_path=path_to_output)

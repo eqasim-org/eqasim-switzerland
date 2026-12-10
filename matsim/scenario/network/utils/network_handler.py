@@ -42,6 +42,8 @@ class NetworkHandler:
             attach_link_geometries(self.net, self.detailed_network_path)
         self._add_tolls_if_requested()
         self._simplify_network_if_requested()
+        # Merging changes link endpoints: refresh the endpoint-based centre feature.
+        self.net.links = NetworkAttributeAssigner(self.context, self.net).assign_city_center_score()
         self._correct_link_capacity_if_requested()
         self._adjust_capacity_outside_border_if_requested()
         self._adjust_uphill_speed_if_requested()

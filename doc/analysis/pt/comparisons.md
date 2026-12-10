@@ -117,6 +117,35 @@ same export as 2024, with the counts named `Nb Montées Arrêt [Brut]` /
 `analysis.pt.tpg_raw_counts_path_2024`) and `tpg_raw_stats_2025`
 (`analysis.pt.tpg_raw_counts_path`). The rebuilt tables are written to the processed
 folder of `data_path` and the stages are cached afterwards.
+
+TL stop matching first restricts GTFS candidates to the Lausanne/LEB area
+(latitude 46.45–46.71, longitude 6.50–6.75, including Bercher). It then tries
+the Lausanne-qualified name, the supplied full name (including Renens naming
+variants), and finally the name without its commune. Platforms are grouped
+under the station code of `gtfs_utils.stop_code` (UIC numbers, SLOIDs), as in the
+comparison. Multiple matching codes are accepted as one station only when
+all their mean positions are within 150 m. The code covering the most platforms
+represents that station; the comparison then remaps by served line. Distinct
+namesakes remain unresolved instead of being assigned arbitrarily.
+
+The generated `_stop_crosswalk.csv` records `candidate_gtfs_codes` for auditing.
+Ambiguous matches have no assigned `gtfs_code` and are excluded from the counts;
+both ambiguous and unmatched entries appear in `_unmatched_stops.csv`. After
+changing these matching rules, rebuild TL counts once before regenerating the
+comparison, otherwise previously processed matches are reused.
+
+TL and TPG station maps and hourly totals compare only station/line pairs with
+positive daily simulated boardings or alightings after stop remapping and station
+grouping.
+Pairs with no recorded daily movements are omitted from both sides, rather than
+plotted against a simulated zero. Zero hours within a retained pair remain in the
+profiles. `tl_excluded_simulated_flow.csv` and `tpg_excluded_simulated_flow.csv`
+audit the omitted operator stop/line pairs. TPG direction identity is also retained
+when the observed data provides it. Line comparison profiles likewise restrict
+both sources to matched stops
+with recorded daily simulated movements. These profiles describe the retained
+cohort, not total passenger demand across the entire operator network.
+
 Without processed 2025 direction counts the aggregate stage omits the TPG line
 tabs with a warning; the stop comparison can still run. Rebuild the TPG counts
 once to produce the companion `_by_direction.csv` file.

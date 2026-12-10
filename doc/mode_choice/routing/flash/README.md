@@ -28,7 +28,6 @@ flash_tb_query_batch_size: 10000
 flash_tb_preprocessing_threads: 1
 flash_tb_query_threads: null  # Use the pipeline's threads; set 1 for serial queries.
 flash_tb_partition_cells: 32
-route_population_once: false
 prepare_sumo: false
 ```
 
@@ -77,7 +76,7 @@ It is never used as a fallback when a GTFS source changes.
 - **Distance:** in-vehicle distance sums great-circle segments between consecutive stops of the recovered boarded segment; it does not follow rail/road network geometry or GTFS shapes. Walking distance is also geometric. Do not interpret these as MATSim network distances.
 - **Access:** only the configured nearest stops within the radius are queried. A useful farther platform may be missed. Walking access is beeline with detour/speed factors, not a street-network search.
 - **GTFS semantics:** this inherits the upstream importer (calendar/frequency support, its stop-buffer/transfer conventions and any unsupported GTFS restrictions). Accessibility, pickup/drop-off and production transfer-rule parity have not been certified against pt2matsim. Frequency-based services are not part of the measured comparison.
-- **Exports:** native stop/leg IDs are not MATSim schedule references. `route_population_once` and `prepare_sumo` are rejected rather than exporting misleading Java-compatible routes. Exact fare pricing and MATSim itinerary mapping remain future integration work.
+- **Exports:** native stop/leg IDs are not MATSim schedule references. `prepare_sumo` is rejected because these PT paths cannot be exported as Java-compatible itineraries. Exact fare pricing and MATSim itinerary mapping remain future integration work.
 - This task did not replace departure correction's separate router or remove the existing early Java server dependency used by car routing.
 
 ## Run regression checks and benchmarks

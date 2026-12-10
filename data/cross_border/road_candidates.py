@@ -14,7 +14,7 @@ logger = logging.getLogger("synpp")
 def configure(context):
     context.stage("data.cross_border.interview_places")
     context.stage("data.spatial.swiss_border")
-    context.stage("matsim.scenario.network.pt")
+    context.stage("matsim.scenario.network.final")
 
 
 def execute(context):
@@ -23,7 +23,7 @@ def execute(context):
 
     points = context.stage("data.cross_border.interview_places").to_crs(2056).copy()
     roads = points[points.label.eq("road")].copy()
-    network = context.stage("matsim.scenario.network.pt")
+    network = context.stage("matsim.scenario.network.final")
     facilities = roads.assign(
         entry_interview_point_id=roads.border_crossing_point_id + "_entry",
         exit_interview_point_id=roads.border_crossing_point_id + "_exit",
@@ -32,7 +32,7 @@ def execute(context):
         trip_mode="car",
     )
     assignments = build_directional_border_link_table(
-        facilities, None, network["network"], context.stage("data.spatial.swiss_border"),
+        facilities, None, network["source_network"], context.stage("data.spatial.swiss_border"),
         geometry_path=network["geometry"], context=context)
 
     # Collapse aliases only within each interview group, never across survey totals.

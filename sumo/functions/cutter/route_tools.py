@@ -71,6 +71,7 @@ class RoutedBorderClipper:
             raise ValueError("Duplicate completed road routes")
         self.matcher = SumoEndpointMatcher(sumo_network, self.region, distance)
         self.types = types or {}
+        self.segment_prefix = "swiss"
         self.report = {
             "method": "extended mode-choice road paths",
             "input": 0,
@@ -196,7 +197,7 @@ class RoutedBorderClipper:
             for number, visit in enumerate(visits, 1):
                 result = {key: row[key] for key in frame.columns}
                 result["id"] = row["id"] + (
-                    f"__swiss_{number}" if len(visits) > 1 else ""
+                    f"__{getattr(self, 'segment_prefix', 'swiss')}_{number}" if len(visits) > 1 else ""
                 )
                 result["source_trip_id"] = row["source_trip_id"] or row["id"]
                 result["depart"] = row["depart"] + visit["begin"]

@@ -35,6 +35,81 @@ Execution stages copy their configs and generated additional files to their own
 cache directories. Inputs are read-only and all execution outputs stay in the
 execution stage; cached config producers and cached simulations are preserved.
 
+## Optional buffered assignment
+
+Assignment defaults to the simulation region plus a 50 km buffer and requires
+`sumo_region_geometry`. These options may be omitted; to set them explicitly:
+
+```yaml
+sumo_assignment_regional: true
+sumo_assignment_buffer: 50000  # Metres beyond sumo_region_geometry.
+```
+
+`sumo.macro_scenario.assignment_region` buffers the configured polygon in
+EPSG:2056. `sumo.routing.assignment_paths` reuses saved mode-choice itineraries
+and completes only missing or changed routes, using the existing road router.
+`sumo.macro_scenario.assignment_area` clips original car/truck/LCV trips after
+the original Swiss endpoint selection and before upsampling. When Swiss clipping
+is enabled, the routed cut uses the intersection of Switzerland and the buffer
+in one pass, avoiding a second route-completion step. It retains wholly inside trips and
+outside-to-outside trips whose itineraries cross the buffer. Separate visits
+become distinct segments with stable `__assignment_N` suffixes.
+
+Boundary times distribute each routed trip's total travel time proportionally to
+its links' free-flow costs. For this coarse assignment cut, a boundary link is
+identified only by its nodes: outside→inside is an entry, inside→outside is an
+exit. Boundary nodes count as inside. Boundary links are retained in full;
+curved links with both nodes outside are ignored even if their geometry enters
+the polygon. New anchors use the retained link endpoints and remain fixed during
+spatial upsampling. These clocks and anchors are approximate. The final regional
+cutter retains whole SUMO links whose geometry intersects the region, including
+links crossing it with both endpoints outside. Newly cut trips begin at the
+first retained link's origin and end at the last retained link's destination;
+original in-link activity endpoints remain unchanged. The simulated network
+therefore extends slightly beyond the requested polygon.
+
+`sumo.macro_scenario.assignment_network` cuts a local copy of the SUMO network
+to the buffer, retaining intersecting links whole. Per-class endpoint
+reachability checks then run on that smaller network; no final-region boundary
+splitting is performed before assignment. MAROUTER assigns this
+buffered demand; the usual final-region cutter and micro/mesoscopic simulation
+follow. The detailed simulation region is unchanged.
+
+With `sumo_assignment_regional: false`, the selection stage returns the
+original demand and adds no itinerary-completion or buffer dependencies. The
+network stays national. `sumo_assignment_buffer` defaults to 50,000 metres and
+may be zero. Buffered assignment requires `sumo_region_geometry`; omitting the
+region does not silently switch to national assignment.
+
+Selection is based on the saved reference routes: congestion-driven alternatives
+that would attract initially unrelated trips are not reconstructed. Compare
+different buffer sizes when assessing boundary sensitivity. The existing Swiss
+policy still discards entirely foreign trips; this option does not change it.
+`assignment_selection.json` records input, retained/outside trips, clipped
+segments, repeated visits and itinerary reuse/completion counts.
+
+`sumo.macro_scenario.assignment_index` decodes and validates saved itinerary JSON
+in parallel C++, storing numeric link arrays in uncompressed Arrow IPC. It is
+cached independently of the buffer: changing the region or radius reuses the
+indexed itineraries. The cut classifies network nodes once with vectorized
+Shapely predicates. C++ then scans numeric paths, identifies directed entry/exit
+links, extracts separate visits and estimates their times in parallel batches.
+It uses `threads`, optionally reduced by `sumo_route_processing_threads`. Polars
+joins the results back to demand; only existing commercial XML payloads need
+individual XML updates. Progress is logged after each native batch; deterministic
+output is sorted by departure and ID. Upstream caches remain read-only.
+
+The final regional cutter is shared by microscopic and mesoscopic scenarios.
+Its default Arrow/C++ path uses `threads` for both route-membership scanning and
+cutting retained routes, without the previous eight-worker default cap. The
+optional `sumo_route_processing_threads` setting can still lower this limit.
+Legacy XML with the native kernel uses threads; `sumo_native_routes: false` uses
+spawned Python processes with compact shared length/turn tables. Ordered output
+writing and dependent network-topology assembly remain serial. Independent
+network-edge geometry predicates run in bounded thread batches,
+using `threads`, for both assignment-buffer cutting and final-region cutting.
+Fragment IDs and connections are then assembled in source order.
+
 ## Microscopic urban preset
 
 The default uses Krauss car following, a **0.5 s** integration step, **1 s** action
@@ -248,3 +323,19 @@ sumo_micro_options:
 
 File destinations remain managed by the pipeline so execution outputs remain
 inside the consuming stage. All profiles use the configured `random_seed`.
+
+## Submitting and resuming the full pipeline
+
+From the repository root, use `sbatch run_sumo.sh`. The script defaults to
+`config_dib_sumo.yml`, independent of the Slurm job name, with 48 CPUs, 8 GiB per
+CPU and a three-day limit. An alternative configuration can be supplied as the
+first argument: `sbatch run_sumo.sh /path/to/config.yml`. Reruns use the existing
+Synpp working directory normally; the script does not clear caches or enable
+debug mode.
+
+Travel-time calibration probes use the pipeline's prepared final MATSim network
+and matching detailed geometry during SUMO construction. They do not require a
+previous MATSim export in the SUMO output directory. Standalone travel-time
+analysis continues to use the simulation export by default. The shared
+`travel_times_network_source` option accepts `auto` (default), `prepared`, or
+`simulation` to make this choice explicit.

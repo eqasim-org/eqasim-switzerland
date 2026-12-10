@@ -25,8 +25,13 @@ flowchart TB
     POP --> VEH["macro_scenario.vehicles\nFreight and LCV XML"]
     POP --> TRIPS["macro_scenario.trips\nOriginal vehicle trips"]
     VEH --> TRIPS
-    TRIPS --> SELECT["macro_scenario.selected\nSwiss endpoint selection"]
-    SELECT --> CLIP["macro_scenario.clipped\nClip crossing originals"]
+    TRIPS --> SELECT["macro_scenario.selected\nOriginal Swiss endpoint selection"]
+    SELECT --> AREA["macro_scenario.assignment_area\nOptional buffered itinerary cut"]
+    SELECT --> APATH["routing.assignment_paths\nEnabled only for buffered assignment"]
+    APATH --> AINDEX["macro_scenario.assignment_index\nNative numeric itinerary cache"]
+    AINDEX --> AREA
+    BUFFER["macro_scenario.assignment_region\nRegion + 50 km by default"] --> AREA
+    AREA --> CLIP["macro_scenario.clipped\nSwiss cut, or reuse buffered cut"]
     PATHS["routing.paths\nReuse or complete road paths"] --> CLIP
     SELECT --> PATHS
     JAVA[/"Mode-choice road router and saved paths"/] --> PATHS
@@ -36,10 +41,11 @@ flowchart TB
     FAC[/"synthesis.prepared.facilities"/] --> SCALE
     SCALE --> DEMAND["macro_scenario.demand\nSorted SUMO trip XML"]
     NETIN[/"OSM or prepared SUMO network"/] --> NET["macro_scenario.network"]
-    NET --> SPLIT["macro_scenario.split_network\nSplit region crossings; keep full network"]
-    GEO["micro_scenario.region\nProject region polygon"] --> SPLIT
+    NET --> ANET["macro_scenario.assignment_network\nOptional buffered network"]
+    BUFFER --> ANET
+    GEO["micro_scenario.region\nProject region polygon"] --> CUTNET
     REGION[/"Region geometry"/] --> GEO
-    SPLIT --> CONNECT["macro_scenario.connected_network\nPer-class reachability index"]
+    ANET --> CONNECT["macro_scenario.connected_network\nPer-class reachability index"]
     CONNECT --> MAP["macro_scenario.mapped\nMap endpoints"]
     DEMAND --> MAP
     MAP --> ASSIGN["macro_scenario.assignment\nmarouter: CCH, 20 increments"]
@@ -48,7 +54,6 @@ flowchart TB
     ALLOC --> ROUTES["macro_scenario.routes\nNative validation, clocks and IPC metrics"]
     ROUTES --> MACRO["sumo.macro_scenario\nPublish national manifest"]
     MACRO --> CUTNET["micro_scenario.network\nRetain regional roads and turns"]
-    GEO --> CUTNET
     MACRO --> CUTROUTES["micro_scenario.routes\nCut IPC batches in C++"]
     CUTNET --> CUTROUTES
     CUTROUTES --> EXPORT["micro_scenario.demand\nSort IPC; write regional XML"]
@@ -62,7 +67,8 @@ flowchart TB
 
 Stage labels without the `sumo.` prefix belong to SUMO. The diagram omits
 runtime/compiler dependencies and repeated input arrows. Without a region,
-assignment uses the unsplit network. Explicit trip files replace the population
+assignment uses the original network. Boundary links stay whole in both buffered
+assignment and final regional networks. Explicit trip files replace the population
 adapter; setting `clip_trips_to_border_in_sumo: false` skips Swiss clipping.
 
 The prepared population already contains corrected plans and optional external,

@@ -1,14 +1,17 @@
 #pragma once
 #include "io.hpp"
+#include <arrow/util/thread_pool.h>
 namespace sumo_native {
 inline void index_xml(const Options &opts) {
+    // Arrow compresses independent column buffers in its bounded native pool.
+    check(arrow::SetCpuThreadPoolCapacity(opts.threads));
     auto source_schema =
         arrow::schema({arrow::field("id", arrow::utf8()), arrow::field("payload", arrow::utf8())});
     auto assignment_schema = arrow::schema(
         {arrow::field("attributes", arrow::utf8()), arrow::field("choices", arrow::utf8()),
          arrow::field("probabilities", arrow::utf8()), arrow::field("alternative_count", arrow::int64())});
     IpcOutput sources(opts.at("sources"), source_schema),
-        assignments(opts.at("assignments"), assignment_schema);
+        assignments(opts.at("assignments"), assignment_schema, true);
     std::vector<std::string> ids, payloads, attrs, choices, probabilities;
     std::vector<int64_t> counts;
     size_t bytes = 0, total = 0;

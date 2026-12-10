@@ -5,7 +5,7 @@ from numbers import Real
 import shutil
 
 from matsim.runtime.java import get_memories
-from mode_choice.defaults import ROUTING_DEFAULTS, SERVER_DEFAULTS, ROUTER_SERVER_CLASS, RUN_DEFAULTS
+from mode_choice.defaults import ROUTING_DEFAULTS, SERVER_DEFAULTS, ROUTER_SERVER_CLASS
 from mode_choice.routing.eqasim.client import RoutingServer
 from mode_choice.routing.options import input_path
 from mode_choice.routing import options
@@ -16,21 +16,19 @@ from scripts.monitoring import monitored
 def configure(context):
     options.configure(context)
     context.stage("mode_choice.defaults")
+    context.stage("dmc.static_parameters")
     context.stage("matsim.runtime.eqasim")
     context.stage("matsim.runtime.java")
-    context.stage("matsim.scenario.network.pt")
+    context.stage("matsim.scenario.network.final")
     context.stage("mode_choice.routing.eqasim.config")
     context.stage("calibration.car_routing_vot.optimal_value")
     context.config("threads", volatile=True)
-    context.config("car_cost_model", RUN_DEFAULTS["car_cost_model"])
     for name, default in {**ROUTING_DEFAULTS, **SERVER_DEFAULTS}.items():
         context.config(name, default)
     context.config("random_seed")
     context.config("input_downsampling")
     context.config("mode_choice_marouter_iterations", 3)
     context.config("mode_choice_use_rust_pt_router", False)
-    if context.config("route_population_once"):
-        context.stage("mode_choice.routing.eqasim.preparation")
 
 
 @monitored
@@ -76,25 +74,25 @@ def execute(context):
     # This coefficient is distinct from tolls-value-of-time/tolls-sigma, which
     # remain inherited from the supplied MATSim config.
 
-    cost_model = context.config("car_cost_model").lower()
+    cost_model = context.stage("dmc.static_parameters").car_cost_model.lower()
     if cost_model not in ("simple", "weiss"):
         raise ValueError(f"Unknown car_cost_model: {cost_model}")
 
     # Start asynchronously; routing stages wait for readiness when needed.
 
-    network = (context.stage("mode_choice.routing.eqasim.preparation")["network"] if context.config("route_population_once")
-               else context.stage("matsim.scenario.network.pt")["network"])
+    network = context.stage("matsim.scenario.network.final")["network"]
     command = [binary, "-cp", jar, "-Xmx" + xmx, "-Xms" + xms, "-XX:+UseParallelGC",
                "-Djava.io.tmpdir=" + str(temporary), "-Dmatsim.useLocalDtds=true", "-Djava.awt.headless=true",
                ROUTER_SERVER_CLASS, "--network-path", str(network),
                "--config-path", config, "--routingDistanceUtility", str(float(distance_utility)),
                "--compute-cost", "true", "--car-cost-model", cost_model,
-               "--marouter", str(context.config("use_marouter_in_mode_choice")).lower(),
+               "--marouter", str(context.config("use_marouter_in_mode_choice")
+                                 and context.config('mode_choice_car_routing_backend') == 'java').lower(),
                "--marouter-iterations", str(sizes["mode_choice_marouter_iterations"]),
                "--use-rust-pt-router", str(context.config("mode_choice_use_rust_pt_router")).lower(),
                "--marouter-seed", str(context.config("random_seed")),
                "--marouter-sample-size", str(context.config("input_downsampling")),
-               "--export-routes", str(context.config("route_population_once") or context.config("prepare_sumo")).lower(),
+               "--export-routes", "true",
                "--host", "127.0.0.1", "--port", "0",
                "--threads", str(sizes["threads"]), "--batch-size", str(sizes["mode_choice_routing_batch_size"]),
                "--chunk-size", str(sizes["mode_choice_server_chunk_size"])]

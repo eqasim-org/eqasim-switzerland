@@ -1,7 +1,8 @@
 # Prepared scenario tables and MATSim XML writers
 
-The four preparation stages under `synthesis.prepared` assemble cached,
-inspectable dataframes without writing XML. Existing stage names remain the
+The public preparation stages under `synthesis.prepared` expose cached,
+inspectable dataframes. Cross-border Java corrections use internal interchange
+files while retaining dataframes as their public results. Existing stage names remain the
 serialization entry points and keep returning their original `.xml.gz` paths:
 
 | Preparation stage | Writer stage | Result |
@@ -11,11 +12,52 @@ serialization entry points and keep returning their original `.xml.gz` paths:
 | `synthesis.prepared.population` | `matsim.scenario.population` | `population.xml.gz` |
 | `synthesis.prepared.vehicles` | `matsim.scenario.vehicles` | `vehicles.xml.gz` |
 
-The preparation stages now live under synthesis and contain no imports from
-MATSim. The unused empty `ready` placeholders are replaced by `synthesis.prepared`. Writers read
+The public preparation results are simulator-independent dataframes. The shared
+cross-border stage uses a bounded internal MATSim/Java adapter to retain the
+established road corrections. The unused empty `ready` placeholders are replaced by `synthesis.prepared`. Writers read
 only their prepared stage plus writer configuration (population compression).
 All raw-data dependencies and scenario-population switches belong to preparation.
 No full scenario build or simulation is required to test or inspect these stages.
+
+## One complete scenario before mode choice
+
+`synthesis.prepared.crossborder` applies the common road corrections to source
+population, facility, household and vehicle tables. `population_base` exposes its
+corrected population before mode choice. Source preparation normalizes domestic
+plans, applies departure corrections, appends optional populations and injects
+airport plans. Airport residents' ordinary plans are removed there. The shared
+correction stage has no mode-choice dependency. See [cross-border preparation](crossborder.md)
+for the final-network contract, correction order and equivalence checks.
+
+`synthesis.prepared.trips` calls the reusable `get_all_trips(population)` helper
+and returns a Polars view of every exported leg. It pairs prepared activities
+and uses the same normalized optional demand tables as the population writer.
+The view includes stable `trip_id`, MATSim `person_id`, `trip_index`, endpoint
+coordinates, facility/link IDs, departure/arrival times, mode and vehicle identity.
+Freight/LCV keep their existing prefixed request identifiers.
+
+Each trip has `population_kind`, `tour_index`, `mode_choice_eligible`, and
+`mode_choice_exclusion`. Ordinary resident and imported external-population tours are selectable.
+Generated cross-border agents, airport plans, freight/LCV and background crossing
+agents are fixed. External residents use the `fr` residence key and its mode ASCs. A border/airport activity, loop mode or remote walk makes its complete
+resident tour fixed, preserving vehicle continuity. Non-travellers produce no
+trip rows. Classification happens after all scenario replacements and filtering.
+
+`mode_choice.data.trips` selects eligible rows from this shared view. Model
+features use its coordinates and departure times. The mixed road request also
+includes fixed car/truck traffic from this view with weight one, and passenger
+probes with weight zero. Fixed background traffic contributes to count calibration,
+but cannot enter mode-share calibration's eligible-tour batches. External resident
+choices do enter those batches and the eqasim share analysis.
+
+The public `synthesis.prepared.population` stage reads the base and applies only
+eligible chosen modes to a copied activity table. Optional populations remain
+in that same bundle. It preserves the population writer's return contract;
+`mode_choice.choices` exposes all selected agent/trip keys and modes, including
+external residents. `mode_choice.run` preserves its domestic trip-table contract for existing
+consumers such as `synthesis.output`. No `trips_raw`/`activities_raw` stages are
+introduced. When mode choice is disabled the public population stage returns
+the base directly.
 
 ## Return contracts
 
@@ -27,9 +69,11 @@ Shared population-field lists and the home-destination sentinel live in
 `matsim/scenario/schema.py`; existing `population.HOME_DESTINATION_ID` imports
 remain supported, and upstream stages import the generic sentinel directly.
 
-- **Facilities:** `facilities`, with `facility_id`, integer `x`/`y`, and
+- **Facilities:** `facilities`, with `facility_id`, `x`/`y`, permanent `link_id` and
   `activity_options` (tuple of purposes). Includes business sites, resident homes,
-  optional cross-border homes/through endpoints and imported external facilities.
+  optional cross-border homes/through endpoints, directional boundary source/sink
+  facilities and imported external facilities. Boundary coordinates retain their
+  one-metre right-side offset from the directed physical road.
   Identical ID definitions are deduplicated; conflicting coordinates or activity
   definitions fail during preparation. IDs are compared in their serialized
   string representation.

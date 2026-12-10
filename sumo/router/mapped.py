@@ -11,6 +11,7 @@ from sumo.functions.scenario.tools import filter_loading_trips
 
 
 def configure(context):
+    context.config("threads", volatile=True)
     context.stage("sumo.runtime.sumo")
     context.stage("sumo.router.demand")
     tools.configure_network(context)
@@ -53,6 +54,7 @@ def execute(context):
         index,
         context.config("sumo_mapmatch_distance"),
         border,
+        threads=context.config("threads"),
     )
 
     # Map endpoints and validate route connectivity for every requested trip.

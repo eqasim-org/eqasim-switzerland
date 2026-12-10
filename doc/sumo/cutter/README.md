@@ -37,8 +37,8 @@ The routed regional cutter below still follows assigned roads and loaded times.
 | `sumo.macro_scenario.connected_network` | Cached Arrow road geometry and per-class origin/destination reachability on the full assignment network |
 | `sumo.macro_scenario` | Full network, structured `routes.arrow` with edge exit times, edge weights, `trip_metrics.arrow` and `loading_report.json` |
 | `sumo.micro_scenario.region` | Polygon union in the network CRS and local offset, preserving holes |
-| `sumo.macro_scenario.split_network` | Full network split at polygon boundaries, before loading |
-| `sumo.micro_scenario.network` | Region-only directed network and `edge_mapping.json` |
+| `sumo.macro_scenario.assignment_network` | Original network, or optional buffered network with whole boundary links |
+| `sumo.micro_scenario.network` | Whole links intersecting the region, permitted turns and `edge_mapping.json` |
 | `sumo.micro_scenario.routes` | Native IPC batches containing every inside visit |
 | `sumo.micro_scenario.demand` | Sorted regional XML for every inside visit with adjusted departure and endpoint positions, plus `cut_report.json` |
 | `sumo.micro_scenario` | Read-only regional network/route paths, reports and local `microscopic.sumocfg`; portable copies belong to `sumo.output` |
@@ -46,25 +46,25 @@ The routed regional cutter below still follows assigned roads and loaded times.
 | `sumo.simulation.run_mesoscopic` | Mesoscopic execution of the cut scenario, with outputs in its own cache |
 | `sumo.run` | Selects one regional run stage using `sumo_simulation_model` |
 
-Without a region, loading uses the original full network. With a region, its
-dependency splits crossing edges **before** full-network loading. The eventual
-entry departure comes from the recorded exit of the preceding outside edge;
-the cutter need not assume uniform speed along a congested crossing edge.
-Splitting preserves directed road shapes, lane access, permitted turns and
-retained signal programs. It introduces an unregulated zero-radius node on each
-crossing. These additional mesoscopic segment boundaries can slightly change
-numerical loading results.
+Loading uses the original network, or the optional buffered assignment network.
+Links are no longer split at the final simulation boundary before loading.
+Both SUMO network cuts retain complete links whose directed geometry intersects
+the polygon. Their original identifiers and endpoints survive. This includes a
+long or curved link crossing the region with both nodes outside; no artificial
+boundary nodes are added. The simulated footprint therefore extends beyond the
+polygon along these boundary links.
 
-Native `netconvert` exports and rebuilds plain network definitions; Shapely/GEOS
-clips the geometry and igraph computes components. No additional C++ extension
-or installation in the project UV environment is needed. SUMO's standard
-`cut_net.py` and `cutRoutes.py` work at whole-edge boundaries; fractional crossing
-edges need the additional mapping used here.
+Native `netconvert` exports and rebuilds plain definitions, preserving lane
+access, permitted turns and retained signal programs. Vectorized Shapely/GEOS
+predicates select edges, and igraph computes components. Whole-edge mappings
+feed the existing parallel C++ route cutter. The old `split_network` stage is
+kept as a compatibility alias for `assignment_network`; the current workflow
+does not depend on it.
 
 ## Reachable trip endpoints
 
 Before assignment, `sumo.macro_scenario.connected_network` indexes the exact full
-network, including any regional boundary splits. Its `routing_edges.arrow`
+assignment network, without regional boundary splits. Its `routing_edges.arrow`
 contains road shapes and separate origin/destination masks for each simulated
 vehicle class. The graph uses permitted lane-to-lane turns, rather than only
 geometric proximity or shared junctions. A transition must permit the vehicle
@@ -103,23 +103,26 @@ For an unlabelled geometry, set `sumo_region_crs`; for a nongeographic test or
 plain network without projection metadata, set `sumo_network_crs` to its
 unshifted coordinate CRS. Polygon parts are unioned and holes retained.
 
-The cutter follows each loaded route and retains its contiguous inside pieces:
+The cutter follows each loaded route and retains contiguous sequences of selected whole links:
 
 - A crossing trip is included even when both endpoints lie outside the region.
-- A trip wholly outside is omitted.
+- A trip using no retained links is omitted.
 - A trip leaving and re-entering becomes separate vehicles, with suffixes
   `__cut_0`, `__cut_1`, etc. No route connects across the outside gap.
 - Original person/trip metadata survives. `sumo_parent_vehicle_id` and
   `sumo_cut_visit` identify the source and visit; departure and arrival positions
-  follow the retained portion of the route.
+  follow the retained portion of the route. Newly cut entries start at position
+  zero on the first retained link, and exits end at the end of the last link.
+  Original activity endpoints within retained links keep their existing positions.
 - Crossing vehicles enter on the best route-compatible lane at maximum allowed
-  speed, following SUMO's route-cutting defaults; their actual boundary speed
+  speed, following SUMO's route-cutting defaults; their actual entry speed
   and lane are not inferred from an edge travel time.
 - Departures are sorted by the loaded entry clock. Edge exit times describe
   the full-network loading; running the regional scenario recomputes its traffic.
 
-Clipping follows each directed edge's reference shape. Lane widths can straddle
-the polygon, as at any finite-width road boundary. Connectivity means the weak
+Selection follows each directed edge's reference shape, retaining it whole
+when it touches or crosses the polygon. No link/polygon crossing coordinates
+are calculated for regional endpoints. Connectivity means the weak
 graph of **permitted road turns**: one-way entry/exit boundaries prevent demanding
 strong connectivity. By default `sumo_cutter_components: largest` retains the
 largest such component and reports discarded edges. `error` fails on disconnected
@@ -133,9 +136,10 @@ Only the regional export writes route XML, in buffered gzip blocks. See
 [batch and I/O controls](../performance.md#batch-and-io-controls).
 
 The trip report counts omitted trips, repeated visits and visits requiring
-within-edge time interpolation. The standard boundary-split loading workflow
-has no such interpolation; the low-level cutter also supports unsplit routes
-and labels interpolated times explicitly.
+within-edge time interpolation. The standard whole-link workflow
+has no such interpolation: entry time is the preceding edge's loaded exit time
+and exit time is the last retained edge's loaded exit time. The low-level cutter
+still supports fractional mappings and labels their interpolated times explicitly.
 
 ## Loading settings and interpretation
 
@@ -173,7 +177,8 @@ be at least one to retain every original trip. Macroscopic route shares use
 largest-remainder rounding and a configured-seed shuffle of vehicle identities;
 each assigned route count differs from its fractional target by less than one
 vehicle per distribution and departure slice. No new paths are calculated.
-With a region, both macro methods use the boundary-split network. Boundary times
+Both macro methods use the original or optionally buffered network, with intact
+boundary links. Boundary times
 are **estimates** accumulated from loaded edge costs in each trip's departure
 slice, with partial endpoint positions accounted for. They do not model queue
 propagation between slices or demonstrate user equilibrium. The realization
@@ -209,7 +214,9 @@ uv run -m synpp config.yml --run sumo.cutter.scenario \
 ```
 
 These commands can execute uncached synthesis and a full-network assignment.
-Configure the region before loading to reuse its boundary-split result.
+The final region can be cut from an existing assignment without splitting its
+network first. Enable buffered assignment before loading to restrict the macro
+model around that region.
 The local ignored `config_sumo_load.yml` selects the loading stage using the
 current 10% synthesis configuration. The portable
 [cut.example.yml](cut.example.yml) demonstrates existing network/trip inputs.

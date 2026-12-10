@@ -3,9 +3,10 @@
 import hashlib
 import json
 import logging
+import multiprocessing
 import time
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -20,7 +21,11 @@ SCHEMA = {"id": pl.String, "depart": pl.Float64, "xml": pl.Binary}
 
 logger = logging.getLogger("synpp")
 
-from sumo.functions.micro_scenario.routes import _native_parts, _process
+from sumo.functions.micro_scenario.routes import (
+    _native_parts, _process, initialize_process, process_batch, process_inputs,
+)
+from sumo.functions.cutter.parallel import _worker_environment
+from sumo.functions.config.tools import positive
 from scripts.monitoring import monitored
 from sumo.functions.source import source_digest
 
@@ -61,7 +66,12 @@ def execute(context):
             context.stage("sumo.native.routes"), mapping, source, transitions
         )
     cache = Path(context.path()).resolve()
-    workers = max(1, int(context.config("threads")))
+    workers = positive(context.config("threads"), "threads", integer=True)
+    use_processes = kernel is None and workers > 1
+    process_files = process_inputs(source, transitions, cache) if use_processes else None
+    if use_processes:
+        source, cut = None, None
+    logger.info("SUMO regional route cut: %d %s", workers, "processes" if use_processes else "threads")
     types = {}
     pending = deque()
     parts = []
@@ -84,7 +94,21 @@ def execute(context):
             report[key] += value
 
     selected_edges = set(mapping)
-    with ExitStack() as resources, ThreadPoolExecutor(max_workers=workers) as pool:
+    with ExitStack() as resources:
+        if use_processes:
+            resources.enter_context(_worker_environment())
+            pool = resources.enter_context(ProcessPoolExecutor(
+                max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
+                initializer=initialize_process,
+                initargs=(*process_files, region["mapping"]),
+            ))
+        else:
+            pool = resources.enter_context(ThreadPoolExecutor(max_workers=workers))
+
+        def submit(batch):
+            return (pool.submit(process_batch, batch) if use_processes else
+                    pool.submit(_process, batch, mapping, source, cut, transitions, kernel))
+
         route_filter = None
         if kernel is not None:
             from sumo.functions.native.kernels import RouteFilter
@@ -112,18 +136,12 @@ def execute(context):
                 continue
             batch.append(vehicle)
             if len(batch) >= 1024:
-                pending.append(
-                    pool.submit(
-                        _process, batch, mapping, source, cut, transitions, kernel
-                    )
-                )
+                pending.append(submit(batch))
                 batch = []
                 if len(pending) >= 2 * workers:
                     collect(pending.popleft())
         if batch:
-            pending.append(
-                pool.submit(_process, batch, mapping, source, cut, transitions, kernel)
-            )
+            pending.append(submit(batch))
         while pending:
             collect(pending.popleft())
 
@@ -148,7 +166,7 @@ def execute(context):
 
 
 def validate(context):
-    from sumo.functions.cutter import tools
+    from sumo.functions.cutter import tools, parallel
     from sumo.functions.native import kernels
     from sumo.functions.scenario import route_io
     from sumo.functions.scenario import tools as scenario_tools
@@ -157,7 +175,7 @@ def validate(context):
         "inputs": (
             [
                 hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
-                for module in (tools, scenario_tools, kernels, route_io)
+                for module in (tools, scenario_tools, kernels, route_io, parallel, processing)
             ]
         ),
         "helpers": source_digest("sumo.functions.micro_scenario.routes"),

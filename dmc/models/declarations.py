@@ -43,12 +43,12 @@ PARAMETERS = [
     ('beta_car_region_1', 0.223, None, None, False),
     ('beta_car_region_2', -0.467, None, None, False),
     ('beta_car_densities', -0.1, None, None, False),
-    ('beta_car_destination_zurich', -0.1, None, 0, False),
-    ('beta_car_destination_geneva', -0.1, None, 0, False),
-    ('beta_car_destination_basel', 0.0, None, 0, False),
-    ('beta_car_destination_lausanne', -0.01, None, 0, False),
-    ('beta_car_destination_luzern', 0.0, None, 0, False),
-    ('beta_car_destination_bern', 0.0, None, 0, False),
+    ('beta_car_destination_zurich', -0.1, None, -0.01, False),
+    ('beta_car_destination_geneva', -0.1, None, -0.01, False),
+    ('beta_car_destination_basel', -0.01, None, -0.01, False),
+    ('beta_car_destination_lausanne', -0.01, None, -0.01, False),
+    ('beta_car_destination_luzern', -0.01, None, -0.01, False),
+    ('beta_car_destination_bern', -0.01, None, -0.01, False),
     ('beta_pt_asc', 0.0, None, None, True),
     ('beta_pt_access_egress_time_min', -0.716, None, -0.002, False),
     ('beta_pt_in_vehicle_time_min', -0.044, None, -0.002, False),
@@ -69,6 +69,12 @@ PARAMETERS = [
     ('beta_pt_destination_quality', -0.05, None, 0.0, False),
     ('gamma_pt_destination_quality', 1.0, 0.25, 3.0, False),
     ('beta_pt_densities', 0.08, None, None, False),
+    ('beta_pt_destination_zurich', 0.01, 0.01, None, False),
+    ('beta_pt_destination_geneva', 0.01, 0.01, None, False),
+    ('beta_pt_destination_basel', 0.01, 0.01, None, False),
+    ('beta_pt_destination_lausanne', 0.01, 0.01, None, False),
+    ('beta_pt_destination_luzern', 0.01, 0.01, None, False),
+    ('beta_pt_destination_bern', 0.01, 0.01, None, False),
     ('beta_bike_asc', 3.667, None, None, False),
     ('beta_bike_travel_time_min', -2.873, None, -0.002, False),
     ('beta_bike_sex', -0.441, None, None, False),
@@ -164,7 +170,7 @@ PARAMETERS = [
 
 
 def define_parameters(ignore_car_passenger, use_exponents, use_income, *,
-                      income_reference=5000., transfer_peak_km=7.,
+                      income_reference=5000., transfer_peak_km=7., passenger_long_distance_threshold_km=25.,
                       distance_interaction=True, income_interaction=True):
     if not math.isfinite(income_reference) or not math.isfinite(transfer_peak_km) or income_reference <= 0 or transfer_peak_km <= 0:
         raise ValueError('Income reference and transfer peak must be positive')
@@ -177,6 +183,8 @@ def define_parameters(ignore_car_passenger, use_exponents, use_income, *,
             p = replace(p, init_value=float(income_reference))
         elif p.name == 'transfer_peak_km':
             p = replace(p, init_value=float(transfer_peak_km))
+        elif p.name == 'passenger_long_distance_threshold_km':
+            p = replace(p, init_value=float(passenger_long_distance_threshold_km))
         elif not use_exponents and p.name.startswith('lambda_') and not p.name.startswith('lambda_cost_'):
             p = replace(p, init_value=1., fixed=True)
         elif not use_income and p.name.startswith(('income_linear_', 'income_curvature_')):

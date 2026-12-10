@@ -1,4 +1,6 @@
 import geopandas as gpd
+import numpy as np
+import pandas as pd
 from matsim.scenario.network.utils.speed_factors import SpeedFactorProvider
 from matsim.scenario.network.utils.routing_penalty import RoutingPenaltyProvider
 import logging
@@ -13,6 +15,8 @@ class NetworkAttributeAssigner:
     def assign_attributes(self):
         logger.info("Assigning Municipality Types...")
         self.links = self.assign_municipality_type()
+        logger.info("Assigning City Centre Scores...")
+        self.links = self.assign_city_center_score()
         self.links = self.assign_zeros_speed_factor()
         logger.info("Assigning Routing Penalties...")
         self.links = RoutingPenaltyProvider(self.context, self.links, self.network.nodes).process()
@@ -69,3 +73,23 @@ class NetworkAttributeAssigner:
         links_types = joined[["link_id", "municipality_type"]].drop_duplicates(subset=["link_id"])
         links_types["municipality_type"] = links_types["municipality_type"].cat.add_categories(["outside"]).fillna("outside")
         return links_types
+
+    def assign_city_center_score(self):
+        """Use the highest centre score at either endpoint; outside centres is zero."""
+        centers = gpd.read_file(self.context.stage("data.spatial.city_centers")).to_crs(2056)
+        scores = pd.to_numeric(centers["score"], errors="raise")
+        if not (np.isfinite(scores) & scores.isin([1, 2, 3])).all():
+            raise ValueError("City centre polygon scores must be integers from 1 to 3")
+        centers = centers.assign(score=scores.astype(int))
+        nodes = self.network.nodes
+        points = gpd.GeoDataFrame({"node_id": nodes.node_id.to_numpy()},
+            geometry=gpd.points_from_xy(nodes.x, nodes.y), crs=2056)
+        matches = gpd.sjoin(points, centers[["score", "geometry"]], how="inner", predicate="intersects")
+        by_node = matches.groupby("node_id").score.max()
+        values = np.maximum(self.links.from_node.map(by_node).fillna(0).to_numpy(),
+                            self.links.to_node.map(by_node).fillna(0).to_numpy()).astype(int)
+        links = self.links.copy()
+        # Copy dictionaries so assigning scores does not mutate upstream attributes.
+        links["attributes"] = [dict(attr if isinstance(attr, dict) else {}, city_center_score=int(score))
+            for attr, score in zip(links.attributes, values)]
+        return links

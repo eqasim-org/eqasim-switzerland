@@ -1,4 +1,6 @@
 import json
+from contextlib import contextmanager
+import fcntl
 import requests
 import logging
 import os
@@ -8,6 +10,7 @@ from scipy.spatial import cKDTree
 from io import StringIO
 from shapely import contains_xy
 import time
+import tempfile
 from typing import List, Tuple
 
 # os.chdir(os.path.join("..","..","..",".."))
@@ -48,6 +51,7 @@ class ElevationEstimator:
 
         self.elevation_file = os.path.join(data_path, "osm", "elevations.csv")
         self.elevations_df = None        
+        self._pending_elevations = pd.DataFrame(columns=["x", "y", "z"])
         self.session = requests.Session()
 
     def _build_nodes(self):
@@ -108,7 +112,7 @@ class ElevationEstimator:
         """
         Loads elevations from cache, assigns them, and fetches any that are missing or too far away.        
         """
-        self.elevations_df = pd.read_csv(self.elevation_file)        
+        self.elevations_df = self._read_elevations()
         
         if self.elevations_df.empty:
             return self._fetch_all_elevations(nodes)            
@@ -268,20 +272,72 @@ class ElevationEstimator:
                     
     def update_elevations(self, nodes, from_csv, save_to_csv = False):
         if os.path.exists(self.elevation_file) and from_csv:
-            self.elevations_df = pd.read_csv(self.elevation_file)
+            self.elevations_df = self._read_elevations()
         else:
             if self.elevations_df is None:
                 self.elevations_df = pd.DataFrame(columns=["x", "y", "z"])
 
-        self.elevations_df = pd.concat([self.elevations_df, nodes[["x", "y", "z"]].dropna()]).drop_duplicates(subset=["x", "y"], keep="last")
+        additions = nodes[["x", "y", "z"]].dropna()
+        self._pending_elevations = pd.concat([self._pending_elevations, additions]).drop_duplicates(
+            subset=["x", "y"], keep="last")
+        self.elevations_df = pd.concat([self.elevations_df, additions]).drop_duplicates(subset=["x", "y"], keep="last")
 
         if save_to_csv:
             self._save_elevations_to_csv()
 
     def _save_elevations_to_csv(self):
-        """Saves the consolidated node elevations to a CSV file."""
-        self.elevations_df.to_csv(self.elevation_file, index=False)
+        """Merge new coordinates under a lock, then publish a complete CSV atomically."""
+        if self._pending_elevations.empty:
+            return
+        with self._cache_lock(exclusive=True):
+            current = self._read_elevations_unlocked()
+            merged = pd.concat([current, self._pending_elevations]).drop_duplicates(
+                subset=["x", "y"], keep="last")
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(self.elevation_file),
+                                                 prefix=".elevations-", suffix=".csv", delete=False) as stream:
+                    temporary = stream.name
+                    if os.path.exists(self.elevation_file):
+                        os.chmod(temporary, os.stat(self.elevation_file).st_mode & 0o777)
+                    merged.to_csv(stream, index=False)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, self.elevation_file)
+                temporary = None
+            finally:
+                if temporary is not None:
+                    os.unlink(temporary)
+            self.elevations_df = merged
+            self._pending_elevations = self._pending_elevations.iloc[:0].copy()
         self.logger.info(f"Elevations saved to {self.elevation_file}")
+
+    @contextmanager
+    def _cache_lock(self, *, exclusive):
+        # Keep the lock file's inode stable across atomic CSV replacements.
+        os.makedirs(os.path.dirname(self.elevation_file), exist_ok=True)
+        with open(self.elevation_file + ".lock", "a") as stream:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+            try:
+                yield
+            finally:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+    def _read_elevations(self):
+        with self._cache_lock(exclusive=False):
+            return self._read_elevations_unlocked()
+
+    def _read_elevations_unlocked(self):
+        try:
+            frame = pd.read_csv(self.elevation_file)
+        except FileNotFoundError:
+            return pd.DataFrame(columns=["x", "y", "z"])
+        except pd.errors.EmptyDataError:
+            self.logger.warning("Empty elevation cache at %s; missing elevations will be fetched.", self.elevation_file)
+            return pd.DataFrame(columns=["x", "y", "z"])
+        if not {"x", "y", "z"}.issubset(frame.columns):
+            raise ValueError(f"Elevation cache requires x, y, z columns: {self.elevation_file}")
+        return frame[["x", "y", "z"]]
 
 
 

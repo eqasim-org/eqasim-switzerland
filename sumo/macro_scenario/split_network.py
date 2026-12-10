@@ -1,24 +1,15 @@
-"""Split the full network at region boundaries before loading for timed crossings."""
+"""Compatibility stage returning the assignment network without boundary splitting."""
 
-from sumo.functions.config import tools as config_tools
-from sumo.functions.cutter.tools import build_network, read_region
 from scripts.monitoring import monitored
-from sumo.functions.scenario import modes
 
 
 def configure(context):
-    modes.configure(context)
-    config_tools.configure_network(context)
-    context.stage("sumo.micro_scenario.region")
-    context.stage("sumo.runtime.sumo")
+    context.stage("sumo.macro_scenario.assignment_network")
 
 
 @monitored
 def execute(context):
 
-    # Insert boundary nodes in the full network while keeping both sides of every crossing.
+    # Preserve original boundary links; current consumers use assignment_network directly.
 
-    region = read_region(context.stage("sumo.micro_scenario.region"))
-    return build_network(
-        context, config_tools.network_path(context), region, keep_outside=True
-    )
+    return context.stage("sumo.macro_scenario.assignment_network")

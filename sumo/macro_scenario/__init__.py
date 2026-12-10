@@ -67,6 +67,7 @@ def execute(context):
         "boundary_split": realized["boundary_split"],
         "convergence": convergence,
         "endpoint_mapping": endpoint_mapping,
+        **{key: realized[key] for key in ("assignment_selection",) if key in realized},
     }
     result.update(
         {

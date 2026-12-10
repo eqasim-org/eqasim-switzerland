@@ -67,8 +67,8 @@ inline void cut(const Options &opts) {
         auto batch = take(input.reader->ReadRecordBatch(b));
         check_route_batch(batch);
         std::vector<int64_t> selected;
-        for (int64_t row = 0; row < batch->num_rows(); ++row) {
-            ++source_count;
+        std::vector<uint8_t> retained(batch->num_rows(), 0);
+        parallel(batch->num_rows(), opts.threads, [&](size_t row) {
             auto view = list_at(batch->GetColumnByName("edges"), row);
             auto values = std::static_pointer_cast<arrow::Int32Array>(view.values);
             bool inside = false;
@@ -79,7 +79,12 @@ inline void cut(const Options &opts) {
                 if (offsets[edge + 1] > offsets[edge])
                     inside = true;
             }
-            if (inside)
+            retained[row] = inside;
+        });
+        source_count += batch->num_rows();
+        // Preserve input order when gathering parallel membership results.
+        for (int64_t row = 0; row < batch->num_rows(); ++row) {
+            if (retained[row])
                 selected.push_back(row);
             else
                 ++outside;

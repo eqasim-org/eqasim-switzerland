@@ -11,7 +11,7 @@ import logging
 import copy
 from collections.abc import Mapping
 from synthesis.population.spatial.secondary.fallback_repair import SwissFallbackRepair
-from synthesis.population.spatial.secondary.force_model import calibration, errand_centres, school_proximity, subtypes
+from synthesis.population.spatial.secondary.force_model import calibration, errand_centres, facility_density, school_proximity, subtypes
 
 logger = logging.getLogger("synpp")
 
@@ -38,6 +38,10 @@ def configure(context):
     context.stage("synthesis.population.spatial.secondary.distance_distributions")
     if chain_solver == "force_model":
         context.stage("synthesis.population.spatial.secondary.force_model.force_field")
+        strength = context.config(facility_density.OPTION, default=0.)
+        if (isinstance(strength, bool) or not isinstance(strength, (int, float))
+                or not np.isfinite(strength) or strength < 0):
+            raise ValueError(f"{facility_density.OPTION} must be finite and nonnegative")
     selected = subtypes.selected_purposes(context.config(subtypes.OPTION, default=False))
     for purpose, key in errand_centres.CENTRE_KEYS.items():
         option = errand_centres.PREFIX + key
@@ -67,7 +71,7 @@ def configure(context):
     if context.config("consider_detour_factor_in_sl"):
         context.stage("synthesis.population.spatial.secondary.detour_factors.factors")
 
-    context.config("secondary_rda_france_acceptance", 1.0)
+    context.config("secondary_rda_france_acceptance", {"shop": 0.30, "leisure": 0.04, "other": 0.01})
     context.config("secondary_rda_france_repair_attempts", 0)
     context.config("generate_outbound_flows", False)
     acceptance = france_acceptance(context.config("secondary_rda_france_acceptance"))
@@ -145,7 +149,10 @@ def execute(context):
         grid, fields = context.stage("synthesis.population.spatial.secondary.force_model.force_field")
         centres = calibration.get_centres(context, selected) if mode != "off" else {}
         centres = {errand_centres.CENTRE_KEYS[purpose]: areas for purpose, areas in centres.items()}
-        force_field_data = dict(grid, **centres), fields
+        strength = context.config(facility_density.OPTION)
+        destinations = facility_density.weight_destinations(destinations, strength)
+        grid = facility_density.configured_grid(dict(grid, **centres), destinations, strength)
+        force_field_data = grid, fields
     logger.info("Secondary chain solver: %s", context.config("secondary_activities.chain_solver"))
 
     # Resampling for calibration
@@ -489,4 +496,5 @@ def validate(context):
     root = Path(__file__).parent
     return hashlib.sha256(b"".join((root / name).read_bytes() for name in
         ("opening_hours.py", "components.py", "problems.py", "rda.py",
-         "force_model/solver.py", "force_model/errand_centres.py", "force_model/calibration.py"))).hexdigest()
+         "force_model/solver.py", "force_model/errand_centres.py", "force_model/calibration.py",
+         "force_model/facility_density.py"))).hexdigest()

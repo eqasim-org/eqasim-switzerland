@@ -30,6 +30,7 @@ logger = logging.getLogger("synpp")
 
 def configure(context):
     context.stage("synthesis.prepared.population")
+    context.stage("synthesis.prepared.facilities")
     context.config("population_compresslevel", default=1)
     context.config("population_use_pigz", default=True)
     context.config("population_pigz_threads", default=8)
@@ -55,7 +56,8 @@ def execute(context):
 
     with open_file(output, "wb", **options) as stream:
         with io.BufferedWriter(stream, buffer_size=2 * 1024**3) as buffered:
-            writer = matsim.writers.PopulationWriter(buffered)
+            writer = matsim.writers.PopulationWriter(
+                buffered, context.stage("synthesis.prepared.facilities").facilities)
             writer.start_population()
             _write_persons(context, writer, data)
             if data.background_crossings is not None:
@@ -81,6 +83,11 @@ def execute(context):
             ["pigz", "-f", "-p", str(threads), "-" + str(level), xml_path], check=True
         )
     return gzip_path
+
+
+def validate(context):
+    from synthesis.prepared.tables import implementation_token
+    return implementation_token(__file__, matsim.writers.__file__)
 
 
 def _write_persons(context, writer, data):
@@ -131,7 +138,8 @@ def _write_background_crossings(writer, residents, trips):
         writer.start_plan(selected=True)
         home = writer.location(int(trip.home_x), int(trip.home_y), f"home{trip.household_id}")
         point = trip.border_crossing_point
-        border = writer.location(int(point.x), int(point.y), trip.border_facility)
+        border = writer.location(point.x if getattr(trip, "crossborder_corrected", False) else int(point.x),
+                                 point.y if getattr(trip, "crossborder_corrected", False) else int(point.y), trip.border_facility)
         origin, destination = (home, border) if trip.following_purpose == "border" else (border, home)
         writer.add_activity(trip.preceding_purpose, origin, end_time=trip.departure_time)
         writer.add_leg(trip.mode, trip.departure_time, trip.arrival_time - trip.departure_time)
@@ -229,8 +237,8 @@ class PersonWriter:
             if destination_id == HOME_DESTINATION_ID
             or destination_id == str(HOME_DESTINATION_ID)
             else writer.location(
-                int(geometry.x),
-                int(geometry.y),
+                float(geometry.x) if getattr(activity, "crossborder_corrected", False) else int(geometry.x),
+                float(geometry.y) if getattr(activity, "crossborder_corrected", False) else int(geometry.y),
                 (
                     destination_id
                     if isinstance(destination_id, str)
@@ -405,6 +413,9 @@ class PersonWriter:
         writer.end_attributes()
 
     def write(self, writer, first_activity=None, activity_iterator=None):
+        writer.preserve_time_precision = (bool(getattr(first_activity, "crossborder_corrected", False))
+                                          if first_activity is not None else
+                                          any(getattr(a, "crossborder_corrected", False) for a in self.activities))
         p = self.person
         self.start_person(writer)
         writer.start_plan(selected=True)
@@ -447,6 +458,7 @@ class PersonWriter:
 
         writer.end_plan()
         writer.end_person()
+        writer.preserve_time_precision = False
         return written_activities
 
 
@@ -477,8 +489,8 @@ class FreightWriter:
         )
         writer.end_attributes()
         writer.start_plan(selected=True)
-        origin = writer.location(trip.origin_x, trip.origin_y, None)
-        destination = writer.location(trip.destination_x, trip.destination_y, None)
+        origin = writer.location(trip.origin_x, trip.origin_y, trip.origin_facility_id, trip.origin_link_id)
+        destination = writer.location(trip.destination_x, trip.destination_y, trip.destination_facility_id, trip.destination_link_id)
         writer.start_activity("freight_loading", origin, 0, trip.departure_time)
         writer.start_attributes()
         writer.end_attributes()

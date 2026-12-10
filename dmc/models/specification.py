@@ -2,6 +2,7 @@
 
 MODES = ("car", "pt", "bike", "walk", "car_passenger")
 MODEL_VERSION = 2
+DESTINATION_CITIES = ("zurich", "geneva", "basel", "lausanne", "luzern", "bern")
 
 LINEAR_TERMS = {
     'car': [
@@ -18,12 +19,7 @@ LINEAR_TERMS = {
         ('region_1', 'region_1'),
         ('region_2', 'region_2'),
         ('origin_home', 'origin_home'),
-        ('destination_zurich', 'destination_zurich'),
-        ('destination_geneva', 'destination_geneva'),
-        ('destination_basel', 'destination_basel'),
-        ('destination_lausanne', 'destination_lausanne'),
-        ('destination_luzern', 'destination_luzern'),
-        ('destination_bern', 'destination_bern'),
+        *[(f"destination_{city}", f"destination_{city}") for city in DESTINATION_CITIES],
     ],
     'pt': [
         ('sex', 'sex'),
@@ -38,6 +34,7 @@ LINEAR_TERMS = {
         ('region_1', 'region_1'),
         ('region_2', 'region_2'),
         ('origin_home', 'origin_home'),
+        *[(f"destination_{city}", f"destination_{city}") for city in DESTINATION_CITIES],
     ],
     'bike': [
         ('sex', 'sex'),

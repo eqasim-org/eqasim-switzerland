@@ -22,7 +22,7 @@ Each consumer copies the config into its own directory before editing it:
 | `matsim.config.pt` | Local network/schedule/vehicles/pricing files and PT parameters; remove population inputs and freight replanning |
 | `mode_choice.routing.eqasim.config` | Copy the prepared PT config, resolve its transit/pricing paths and select fitted cost parameters |
 | Cutter and output stages | Edit their existing cut or simulation-output config using shared tools; preserve fitted scenario settings |
-| `matsim.simulation.run_from_inputs` | Copy the supplied already-adapted config, preserve custom/fitted settings, resolve supporting paths and update local files, sampling and freight strategies |
+| `matsim.simulation.run` with `simulation_inputs_path` | Copy the supplied config into the run cache, resolve its input paths against the source config, preserve sampling/fitted settings and override run output/iteration settings |
 
 `matsim.config.pt` replaces both PT routing and PT pricing config generators.
 PT calibration requests this same stage with `calibrate_pt_routing_params=False`
@@ -36,7 +36,9 @@ helpers in `matsim.config.tools`. Preparation applies simulation settings after
 population routing and validation, keeping calibration inactive during those steps.
 
 `matsim.simulation.prepare` returns the completed config path.
-`matsim.simulation.run` selects the Java runner and its launch switches. The
+`matsim.simulation.run` selects the Java runner and its launch switches. With a
+nonempty `simulation_inputs_path`, it skips the preparation dependency and uses
+the supplied scenario instead. See [simulation stages](../simulation/README.md). The
 waiting-to-enter-traffic option and VDF network-event generation remain Java
 launch switches because the runners require them.
 PT2MATSim converter and mapper templates are different config formats and remain
@@ -45,22 +47,25 @@ in their respective stages; they use the same shared XML helpers.
 ## Default PT routing preferences
 
 With `calibrate_pt_routing_params: false` (the default), the parameter stage uses
-the fixed preferences integrated from `cmdp_new_version_locations`:
+the following fixed preferences:
 
 | Parameter | Value |
 | --- | ---: |
 | Rail travel time, utility/hour | -1.00 |
-| Bus and other travel time, utility/hour | -1.29 |
-| Tram and subway travel time, utility/hour | -0.95 |
+| Bus travel time, utility/hour | -1.14784 |
+| Other travel time, utility/hour | -1.21536 |
+| Tram and subway travel time, utility/hour | -0.90333 |
 | Waiting time, utility/hour | -1.29 |
 | Walking time, utility/hour | -1.35 |
 | Generic per-transfer utility | 0.00 |
-| Rail/non-rail transfer penalty | 0.16 |
-| Rail/rail transfer penalty | 0.07 |
-| Other transfer penalty | 0.12 |
+| Rail/non-rail transfer penalty | 0.1216 |
+| Rail/rail transfer penalty | 0.11352 |
+| Other transfer penalty | 0.09696 |
 
-These settings reduce the previous penalties for walking, waiting, bus travel
-and transfers; the rail travel-time coefficient stays unchanged. They affect
+These settings reduce the previous transfer penalties by 20%, bus travel-time
+disutility by 15%, and tram/subway and other travel-time disutility by 10%.
+Rail, waiting and walking coefficients retain their previous values. The shared
+XML writer rounds the coefficients to three decimal places. These settings affect
 PT route selection and are not new discrete mode-choice coefficients. Their
 effect on route choice and passenger counts still requires simulation validation.
 Setting `calibrate_pt_routing_params: true` continues to use the calibration

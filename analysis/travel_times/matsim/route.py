@@ -73,7 +73,7 @@ def execute(context):
             "--output-path", output_path,
             "--threads", str(context.config("threads")),
             "--return-links", str(context.config("router_return_links")).lower(),
-            "--routingDistanceUtility", str(context.stage("calibration.car_routing_vot.optimal_value"))
+            "--routingDistanceUtility", "0" #str(context.stage("calibration.car_routing_vot.optimal_value"))
         ]
     )
     os.chdir(cwd)

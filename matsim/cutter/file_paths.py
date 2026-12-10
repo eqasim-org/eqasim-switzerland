@@ -44,7 +44,7 @@ class FilePaths:
             "gtfs_zones.csv": ("data.pt_pricing.pt_pricing", 1),
             "pricingDescription.xml": ("data.pt_pricing.pt_pricing", 2),
             **{filename: ("data.pt_pricing.pt_pricing", (3, name)) for name, filename in TABLE_FILES.items()},
-            "geometry": ("matsim.scenario.network.pt", "geometry"),
+            "geometry": ("matsim.scenario.network.final", "geometry"),
             "counts": ("analysis.counts.target", None),
             "travel_times": ("analysis.travel_times.APIs.target", None),
         }
@@ -55,9 +55,15 @@ class FilePaths:
         return result if key is None else result[key]
 
     def regions(self, kind):
-        """Return the optional special-region files as a semicolon-separated list."""
+        """Return the single shared region table, if available."""
         if self.root is not None:
             prefix = {"penalty": "penalties", "freespeed": "freespeed"}[kind]
-            return ";".join(str(p) for p in sorted(
-                self.root.glob(f"network_calibration_files/{prefix}_special_region_*.yml")) if p.is_file())
-        return self.context.stage(f"calibration.road_regions.{kind}_calibration")
+            path = self.root / "network_calibration_files" / f"{prefix}_regions.gpkg"
+            return str(path) if path.is_file() else ""
+        stage = "penalties" if kind == "penalty" else "freespeed"
+        final_kind = "penalty" if kind == "penalty" else "freespeed"
+        final = Path(self.context.path("matsim.simulation.run")) / "simulation_output" / f"final_{final_kind}_regions.gpkg"
+        if final.is_file():
+            return str(final)
+        path = Path(self.context.path("matsim.simulation.prepare")) / "network_calibration_files" / f"{stage}_regions.gpkg"
+        return str(path) if path.is_file() else ""

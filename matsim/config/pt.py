@@ -15,7 +15,7 @@ def configure(context):
     context.stage("matsim.runtime.java")
     context.stage("matsim.runtime.eqasim")
 
-    context.stage("matsim.scenario.network.pt")
+    context.stage("matsim.scenario.network.final")
     context.stage("data.pt_pricing.pt_pricing")
     context.stage("calibration.pt_routing.pt_routing_parameters")
     
@@ -27,7 +27,7 @@ def configure(context):
 
 
 def execute(context):
-    transit_vehicles_input_path = context.stage("matsim.scenario.network.pt")["vehicles"]
+    transit_vehicles_input_path = context.stage("matsim.scenario.network.final")["vehicles"]
     transit_vehicles_output_path = "%s/%stransit_vehicles.xml.gz" % (context.path(), context.config("output_prefix"))
     sample_size     = context.config("input_downsampling")
     
@@ -60,7 +60,7 @@ def execute(context):
     # PT pricing
     config_tools.copy_pt_pricing_files(context.stage("data.pt_pricing.pt_pricing"), context.path())
 
-    network_input_path = context.stage("matsim.scenario.network.pt")["network"]
+    network_input_path = context.stage("matsim.scenario.network.final")["network"]
     network_output_path = "%s/%snetwork.xml.gz" % (context.path(), context.config("output_prefix"))
 
     shutil.copyfile(network_input_path, network_output_path)
@@ -68,7 +68,7 @@ def execute(context):
     config_path = "%s/%sconfig.xml" % (context.path(), context.config("output_prefix"))
     config_tools.copy_config(context.stage("matsim.config.config"), config_path)
 
-    transit_schedule_input_path = context.stage("matsim.scenario.network.pt")["schedule"]
+    transit_schedule_input_path = context.stage("matsim.scenario.network.final")["schedule"]
     transit_schedule_output_path = "%stransit_schedule.xml.gz" % (context.config("output_prefix"))
 
     eqasim.run(context, "org.eqasim.switzerland.ch.scenario.RunCalculateStopCategories", [

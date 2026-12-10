@@ -25,9 +25,14 @@ def execute(context):
             for row in context.progress(
                 facilities.itertuples(index=False), total=len(facilities)
             ):
-                writer.start_facility(row.facility_id, row.x, row.y)
+                writer.start_facility(row.facility_id, row.x, row.y, row.link_id)
                 for purpose in row.activity_options:
                     writer.add_activity(purpose)
                 writer.end_facility()
             writer.end_facilities()
     return output
+
+
+def validate(context):
+    from synthesis.prepared.tables import implementation_token
+    return implementation_token(__file__, matsim.writers.__file__)

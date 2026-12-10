@@ -1,7 +1,7 @@
 import pandas as pd
 import geopandas as gpd
 import shapely
-from data.microcensus.shares import load_clean_trips
+from data.microcensus.shares import load_clean_trips, compute_cantonal_mode_shares
 import os
 import numpy as np
 import logging
@@ -39,12 +39,14 @@ class ModeShareAnalyzer:
         ModeShareAnalyzer.age_bins = bins
 
 
-    def __init__(self, context, from_matsim=False, *, group_income_classes=False, source=None):
+    def __init__(self, context, from_matsim=False, *, group_income_classes=False, source=None, trips=None):
         """Load trips, optionally grouping incomes into low/medium/high (1-3).
 
         ``source`` selects microcensus, matsim or eqasim. The legacy from_matsim
         argument remains supported. Grouping applies to all sources; enable it
         on both analyzers when comparing results. By default, retain classes 0-8.
+        ``trips`` accepts an already normalized eqasim table for saved-result
+        analysis; it uses the same bins and summaries as the live population.
         """
         self.source = source or ('matsim' if from_matsim else 'microcensus')
         if self.source not in ('matsim', 'microcensus', 'eqasim'):
@@ -52,7 +54,13 @@ class ModeShareAnalyzer:
         self.from_matsim = self.source != 'microcensus'  # population data use unit weights
         self.ex_cst      = context.stage("data.external_population.constants")
 
-        if self.source == 'eqasim':
+        if trips is not None:
+            if self.source != 'eqasim':
+                raise ValueError('Prepared trip tables require source=eqasim')
+            self.trips = trips.copy()
+            self.trips['distance_bin'] = self.get_distance_bins(self.trips)
+            self.trips['age_class'] = self.get_age_bins(self.trips)
+        elif self.source == 'eqasim':
             self.load_eqasim_data(context)
         elif self.source == 'matsim':
             self.load_matsim_data(context)
@@ -321,6 +329,16 @@ class ModeShareAnalyzer:
         return result.reset_index(drop=True)
 
 
+    def get_observations(self, by=None, *, consider_external_population=True):
+        """Return filtered trip observations for uncertainty estimation, without aggregation."""
+        frame = self.trips
+        if not consider_external_population:
+            frame = frame.loc[frame.canton_id != self.ex_cst.canton_id]
+        person_column = "person" if self.from_matsim else "person_id"
+        columns = [person_column, "mode", "person_weight"] + ([by] if by else [])
+        return frame[columns].rename(columns={person_column: "person_id", "person_weight": "weight"}).copy()
+
+
     def compute_mode_shares(self, consider_external_population: bool = True):
         df = self.trips.copy()
 
@@ -343,6 +361,9 @@ class ModeShareAnalyzer:
 
         if not consider_external_population:
             df = df[df.canton_id != self.ex_cst.canton_id].reset_index(drop = True)
+
+        if by == "canton_id" and self.source == "microcensus":
+            return compute_cantonal_mode_shares(df).reindex(columns=FRENCH_MODES, fill_value=0)
 
         mode_share =  (df
                         .groupby([by, "mode"], observed=False)["person_weight"]

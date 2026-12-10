@@ -24,34 +24,28 @@ import pandas as pd
 from scipy.optimize import OptimizeResult, minimize
 import yaml
 
-from dmc.constants import constants
 from dmc.models.declarations import Parameter, define_parameters
 from dmc.models.data import preprocess_data
 from dmc.models.utility import build as build_shared_utilities
 from dmc.models.validation import validate
 from dmc.vot.functions import vot_utils
-from dmc.parameters import writer
+from dmc.parameters import Parameters, writer
 
 
 logger = logging.getLogger(__name__)
 
 MODES = ["car", "pt", "bike", "walk", "car_passenger"]
-TIME_SCALE_MIN = constants.TIME_SCALE_MIN
-DISTANCE_SCALE_KM = constants.DISTANCE_SCALE_KM
-PT_REGIONAL_RADIUS_KM = constants.PT_REGIONAL_RADIUS_KM
-AGE_SCALE_YEAR = constants.AGE_SCALE_YEAR
 
 
 def configure(context):
     context.stage("dmc.data.training_data")
-    context.stage("data.constants")
+    context.stage("dmc.static_parameters")
     context.config("ignore_car_passenger", False)
     context.config("distance_cost_interaction", True)
     context.config("income_cost_interaction", True)
     context.config("use_exponents", True)
     context.config("use_income_in_dmc", True)
     context.config("use_weights_for_vot", False)
-    context.config("dmc_transfer_peak_km", 7.0)
     context.config("dmc_jax_max_iterations", 10000)
     context.config("dmc_jax_gradient_tolerance", 1e-05)
     context.config("dmc_jax_function_tolerance", 1e-15)
@@ -62,19 +56,6 @@ def configure(context):
     context.config("dmc_vot_pt_target", 18.0)
     context.config("dmc_vot_constraint_tolerance", 0.0001)
 
-    # These are consumed by the existing MATSim parameter writer.
-    context.config("urbancore_parking_search_min", constants.URBANCORE_PARKING_SEARCH_MIN)
-    context.config("urban_parking_search_min", constants.URBAN_PARKING_SEARCH_MIN)
-    context.config("suburban_parking_search_min", constants.SUBURBAN_PARKING_SEARCH_MIN)
-    context.config("car_cost_per_km", constants.CAR_COST_PER_KM)
-    context.config("parking_cost_per_hour_CHF_urban", constants.PARKING_COST_PER_HOUR_CHF_URBAN)
-    context.config("parking_cost_per_hour_CHF_urbancore", constants.PARKING_COST_PER_HOUR_CHF_URBANCORE)
-    context.config("parking_cost_per_hour_CHF_suburban", constants.PARKING_COST_PER_HOUR_CHF_SUBURBAN)
-    context.config("parking_price_reduction_for_work", constants.PARKING_PRICE_REDUCTION_FOR_WORK)
-    context.config("car_cost_model", constants.CAR_COST_MODEL)
-    context.config("reference_euclidean_distance_km", constants.REF_EUCLIDEAN_DISTANCE_KM)
-    context.config("reference_income_chf", constants.REF_INCOME_CHF)
-    context.config("pt_regional_radius_km", constants.PT_REGIONAL_RADIUS_KM)
 
 
 def execute(context):
@@ -93,7 +74,8 @@ def execute(context):
         context.config("use_exponents"),
         context.config("use_income_in_dmc"),
         income_reference=float(np.average(df.income, weights=df.person_weight)),
-        transfer_peak_km=context.config("dmc_transfer_peak_km"),
+        transfer_peak_km=Parameters.from_static_context(context)["pt.transferPeak_km"],
+        passenger_long_distance_threshold_km=Parameters.from_static_context(context)["cp.longDistanceThreshold_km"],
         distance_interaction=context.config("distance_cost_interaction"),
         income_interaction=context.config("income_cost_interaction"),
     )

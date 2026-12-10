@@ -56,8 +56,8 @@ def prepare(source, target, refresh=False):
         "eqasim:alphaCalibration.activate": False,
         "eqasim:calibration.activate": False,
         "eqasim:calibration.runCalibration": False,
-        "eqasim:networkCalibration.activate": False,
-        "eqasim:networkCalibration.calibrate": "",
+        "eqasim:networkParameters.activate": False,
+        "eqasim:networkParameters.calibrate": "",
     }
     change_params(source / "switzerland_config.xml", params,
                   output_path=target / "routing_config.xml", create=True)
@@ -79,7 +79,7 @@ def migrate(target):
     # activation flags in older exported configs are no longer accepted.
     for path in (target / "routing_config.xml", target / "simulation_output/output_config.xml"):
         tree = read_config(path)
-        flags = tree.xpath('/config/module[@name="eqasim:networkCalibration"]'
+        flags = tree.xpath('/config/module[@name="eqasim:networkParameters"]'
                            '/parameterset/param[@name="activate"]')
         for flag in flags:
             flag.getparent().remove(flag)

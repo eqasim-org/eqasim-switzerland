@@ -8,10 +8,10 @@ Passenger history starts empty for each tour and persists across its splits.
 from collections import OrderedDict
 from dataclasses import dataclass
 import numpy as np
-from mode_choice.defaults import MODES, SAMPLING_METHOD, SAMPLING_METHODS, MAX_TRIPS_PER_SEGMENT, RANDOM_CACHE_MAX_VALUES
-from mode_choice.selection.cache import TopologyCache
+from mode_choice.defaults import MODES, SAMPLING_METHOD, SAMPLING_METHODS, MAX_TRIPS_PER_SEGMENT, RANDOM_CACHE_MAX_VALUES, SAMPLING_GROUP_SIZE, SAMPLING_BACKENDS, SAMPLING_BACKEND, RANDOM_STRATEGY
+from mode_choice.selection.cache import TopologyCache, nonnegative_integer
 from mode_choice.selection.methods import select
-from mode_choice.selection.random import RandomBudget
+from mode_choice.selection.random import RandomBudget, CircularRandom
 from mode_choice.tours.split import split_tour
 
 
@@ -67,13 +67,26 @@ class TourPlan:
 
 class TourSampler:
     def __init__(self, method=SAMPLING_METHOD, max_trips=MAX_TRIPS_PER_SEGMENT, cache=None,
-                 random_cache_max_values=RANDOM_CACHE_MAX_VALUES):
+                 random_cache_max_values=RANDOM_CACHE_MAX_VALUES, group_size=SAMPLING_GROUP_SIZE, backend=SAMPLING_BACKEND, random_strategy=RANDOM_STRATEGY):
         if method not in SAMPLING_METHODS:
             raise ValueError(f"Sampling method must be one of {SAMPLING_METHODS}")
         split_tour(0, max_trips=max_trips)
         self.method, self.max_trips = method, max_trips
+        self.group_size = nonnegative_integer(group_size, 'mode_choice_sampling_group_size')
+        if not self.group_size:
+            raise ValueError('mode_choice_sampling_group_size must be positive')
+        if backend not in SAMPLING_BACKENDS:
+            raise ValueError(f'mode_choice_sampling_backend must be one of {SAMPLING_BACKENDS}')
+        self.compiled = None
+        if backend == 'jax':
+            from mode_choice.selection.jax import CompiledSampler
+            self.compiled = CompiledSampler()
         self.cache = cache if cache is not None else TopologyCache()
+        if random_strategy not in ("independent", "circular"):
+            raise ValueError("mode_choice_random_strategy must be independent or circular")
         self.random_budget = RandomBudget(random_cache_max_values)
+        self.random_pool = (CircularRandom(random_cache_max_values, method)
+                            if random_strategy == "circular" else None)
         self._plans = OrderedDict()
 
     def prepare(self, origins, destinations, purposes=None, *, passenger_history=(0., 0.)):
