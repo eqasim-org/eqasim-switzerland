@@ -61,6 +61,24 @@ standard corner weights so a grid node returns its own force. All random
 directions use the existing worker's seeded generator. With the option off,
 the gravity solver parameters and random draws remain unchanged.
 
+### Facility density for shopping and leisure
+
+Under `config`, select `locations_algorithm: rda` and
+`secondary_activities.chain_solver: force_model`, then set
+`secondary_activities.force_model.facility_density_strength`. The default is
+`0.0`. Try `1.0` or `2.0` for progressively stronger attraction to malls and
+high streets. This also works with `calibration_mode: "off"`.
+
+- **Chain relaxation.** Each same-purpose facility contributes up to the configured
+  strength in metres per step. The pull peaks at 250 m and tapers to zero at 750 m.
+  Co-located establishments add together. The combined field is capped at 60 m
+  per step and guides chains with two fixed ends.
+- **Facility choice.** Across chain types, the usual facility weight is multiplied by
+  `1 + strength * (sqrt(n) - 1)`, where `n` counts same-purpose facilities within
+  100 m, including the facility itself. With 16 shops the relative weight is 4×
+  at strength `1.0` and 7× at `2.0`. Counts use the full catalogue, including
+  foreign facilities when present. Traveller and opening-hours filters still apply.
+
 ### Employment-density calibration
 
 To test the Vaud scenario under the pipeline's `config` section, use:

@@ -31,6 +31,11 @@ config:
     # Education references: data_path/education_enrolment; residence candidates: data_path/gwr.
     specific_day_scenario: workday # Day to model: workday, weekend, or a weekday name.
 
+    # Optional attraction to dense shopping and leisure locations
+    # locations_algorithm: rda
+    # secondary_activities.chain_solver: force_model
+    # secondary_activities.force_model.facility_density_strength: 1.0 # 0.0 disables the density effect.
+
     # Network and public-transport inputs
     osm_file: # OSM filenames under data_path/osm; one filename or a list is accepted.
         - bayern-251102.osm.pbf
