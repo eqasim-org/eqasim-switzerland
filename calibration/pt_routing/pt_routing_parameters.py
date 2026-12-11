@@ -1,9 +1,13 @@
 
 def configure(context):
     context.config("calibrate_pt_routing_params", default = False)
+    context.config("pt_routing_calibration_method", "legacy")
 
     if context.config("calibrate_pt_routing_params"):
-        context.stage("calibration.pt_routing.calibrate_parameters")
+        method = context.config("pt_routing_calibration_method")
+        if method not in ("legacy", "dib"):
+            raise ValueError("pt_routing_calibration_method must be legacy or dib")
+        context.stage("calibration.pt_routing_dib.parameters" if method == "dib" else "calibration.pt_routing.calibrate_parameters")
 
 
 def execute(context):
@@ -25,7 +29,8 @@ def execute(context):
 
 
     else:
-        params = context.stage("calibration.pt_routing.calibrate_parameters")
+        method = context.config("pt_routing_calibration_method")
+        params = context.stage("calibration.pt_routing_dib.parameters" if method == "dib" else "calibration.pt_routing.calibrate_parameters")
 
     # Return the same parameter schema for routing and simulation config consumers.
 

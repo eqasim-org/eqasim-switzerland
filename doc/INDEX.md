@@ -32,6 +32,7 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [Spatial smoothing chosen for matching fit](analysis/matching/activity_smoothing.md)
 
 - [MOBIS walking-speed and terrain-slope calibration](calibration/walking_speed.md)
+- [Distribution-based PT routing calibration and persistent Java/Rust workers](calibration/pt_routing_dib/README.md)
 - [Shared network parameter regions](calibration/network_regions.md)
 - [Preserve regional input canton mode shares](calibration/regional_mode_shares.md)
 
