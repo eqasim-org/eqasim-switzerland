@@ -17,6 +17,7 @@ COUNT_GROUPS = {'lausanne_transcality': 'Lausanne Transcality',
 def configure(context):
     context.stage('analysis.mode_choice.inputs')
     context.config('analysis.mode_choice.count_sources_path', '')
+    context.config('analysis.mode_choice.filter_like_counts_run', True)
     configure_output(context)
 
 
@@ -32,6 +33,10 @@ def execute(context):
 
     provenance = source_path(inputs, context.config('analysis.mode_choice.count_sources_path'))
     sources = pl.read_csv(provenance, schema_overrides={'linkId': pl.String}) if provenance else None
+    if context.config('analysis.mode_choice.filter_like_counts_run'):
+        from analysis.mode_choice.count_filters import generate as filtered_report
+        return filtered_report(context, inputs, pl.read_parquet(source),
+            json.loads(Path(inputs['calibration']).read_text()), destination(context, 'counts'), str(source), sources)
     return generate(pl.read_parquet(source), json.loads(Path(inputs['calibration']).read_text()),
                     destination(context, 'counts'), str(source), sources=sources)
 
@@ -40,7 +45,12 @@ def validate(context):
     from analysis.mode_choice import report
     configured = context.config('analysis.mode_choice.count_sources_path')
     stamp = [configured, Path(configured).stat().st_size, Path(configured).stat().st_mtime_ns] if configured else None
-    return [report.implementation_token(report.__file__), stamp]
+    from analysis.mode_choice import count_filters
+    from analysis.counts import run_utils, target, construction_sites
+    from analysis.counts.matching import matcher, plots
+    return [report.implementation_token(report.__file__, count_filters.__file__, run_utils.__file__,
+        target.__file__, matcher.__file__, construction_sites.__file__, plots.__file__),
+        target.validate(context), stamp]
 
 
 def source_path(inputs, configured=''):

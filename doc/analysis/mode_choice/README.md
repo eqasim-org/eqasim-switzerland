@@ -11,11 +11,9 @@ under `population_mode_shares/`; calibration mode shares remain under `mode_shar
 Personal ASC figures and statistics live under `agent_ascs/`.
 
 Count reports include separate Lausanne Transcality, Geneva Transcality and CH
-panels when source provenance is available. Each panel includes initial/final
-scatter plots, GEH distributions, MAE/RMSE, bias and downloadable link tables.
-Their observations come from each authority, before cross-source averaging;
-links shared by authorities appear in each applicable panel. Overall calibration
-metrics still use the combined targets exactly as fitted.
+panels. By default, their station selection and plots reuse the production
+`analysis.counts.run` filters. An unfiltered calibration-link report remains
+available under `counts/all_targets/`, with source membership when available.
 
 New count targets save `target_sources.csv` beside `target_flow.csv`; analysis
 discovers it through the completed run's recorded target stage. For older runs,
@@ -134,10 +132,38 @@ even though they are excluded from the population figures. Repeated passages and
 the analysis does not expand again. Passengers do not add a vehicle. CSV exports
 separate selected-car daily vehicles from the fixed background daily contribution.
 
-Only positive-weight observed link targets are compared; capacity-only links are
-excluded. No discrepancy-based filtering is applied. These are the exact matched
-calibration link targets, which can combine multiple raw source observations;
-they must not be described as independent raw stations.
+By default, `analysis.mode_choice.filter_like_counts_run: true` reconstructs
+station footprints from the completed run's exact recorded count inputs and
+network. It sums saved daily vehicle passages across each station's matched
+links, then applies the same source-specific minimum-flow, absolute-error and
+percentage-error exclusions as the production canton analyses. Combined results
+also share the matching-quality, observed-flow IQR, simulated-flow IQR and manual
+station filters in `analysis.counts.run_utils.filter_data`. CH observations use
+the production analysis requirement of eight available months; calibration target
+preparation retains its existing six-month requirement.
+
+No routing or calibration is executed. The original count-stage artifacts and
+network must remain available in the completed run's cache ancestry. Stations
+whose matched footprints include links missing from `network_flows.parquet` are
+excluded explicitly; missing passages are never filled with zero.
+`counts/station_filter_audit.csv` records every reconstructed station, each
+exclusion reason and its final selection. Reasons can overlap.
+
+The retained cohort is selected from final flows and reused for initial/final
+comparisons. GEH uses the production represented-direction normalization: daily
+station totals divided by 24 and by the number of represented directions.
+Reviewed multi-branch CH stations use their actual direction groups. These
+station statistics have a different aggregation and cohort from the calibration's
+link statistics. Filtering depends on predictions and therefore improves reported
+fit by selection; it does not improve the calibrated network itself.
+
+Set `analysis.mode_choice.filter_like_counts_run: false` to publish the original
+unfiltered link diagnostics directly. They always remain accessible under
+`counts/all_targets/` in the filtered report. Only positive-weight link targets
+are included there; capacity-only links are excluded. They are the matched
+calibration targets, potentially combining several sources, rather than independent
+raw stations. The units and files described below refer to this unfiltered link
+report.
 
 For target `T` and prediction `M` recorded in vehicles/hour/lane:
 

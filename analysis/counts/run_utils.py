@@ -10,6 +10,7 @@ from pathlib import Path
 import seaborn as sns
 import logging
 import json
+import hashlib
 from .cantons.ch_overrides import REINSTATED_STATION_IDS
 from .matching.station_overrides import station_key
 
@@ -30,6 +31,31 @@ def manual_exclusion_mask(df, city=None):
              else df.get("city", pd.Series("", index=df.index)).eq("ch"))
     reinstated = swiss & reviewed & ids.isin(REINSTATED_STATION_IDS)
     return ids.isin(IDS_TO_DROP) & ~reinstated
+
+
+
+# Daily station-footprint thresholds used by the production canton analyses.
+SIMULATION_FILTER_LIMITS = {
+    'aargau': (15000, 1000), 'bern': (10000, 1000),
+    'luzern': (10000, 1000), 'vaud': (15000, 1000),
+    'zurich': (15000, 1000), 'ch': (25000, 4800),
+}
+
+
+def filter_implementation_token():
+    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+def simulation_exclusion_reasons(flows, city):
+    """One shared definition for simulation-dependent station exclusions."""
+    reasons = pd.DataFrame(False, index=flows.index,
+        columns=['low_volume', 'large_absolute_error', 'percentage_difference'])
+    if city in SIMULATION_FILTER_LIMITS:
+        maximum_error, minimum_flow = SIMULATION_FILTER_LIMITS[city]
+        reasons['low_volume'] = (flows.flow < minimum_flow) | (flows.simulated_flow < minimum_flow)
+        reasons['large_absolute_error'] = (flows.flow - flows.simulated_flow).abs() > maximum_error
+        reasons['percentage_difference'] = ~flows.pdiff.between(-70, 200)
+    return reasons
 
 
 def filter_data(df, network, require_simulated=True):

@@ -1,3 +1,4 @@
+from ..run_utils import simulation_exclusion_reasons, filter_implementation_token
 from ..matching.counts import Counts
 from ..matching.matcher import TrafficDataMatcher
 from ..matching.plots import Plotter
@@ -53,10 +54,8 @@ def execute(context):
         return None
 
     # Identify the stations that might be mismatched
-    stations_to_drop = flows[(abs(flows.flow-flows.simulated_flow)>15000)|
-                         (flows.simulated_flow<1000)|
-                         (flows.flow<1000)|
-                         (~flows.pdiff.between(-70,200))]["id"].unique()
+    stations_to_drop = flows.loc[
+        simulation_exclusion_reasons(flows, city).any(axis=1), 'id'].unique()
 
     # Plot the network and highligh these links in green  
     plotter = Plotter()
@@ -109,3 +108,7 @@ def execute(context):
 
 
 
+
+
+def validate(context):
+    return filter_implementation_token()

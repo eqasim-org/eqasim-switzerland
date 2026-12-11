@@ -1,3 +1,4 @@
+from ..run_utils import simulation_exclusion_reasons
 from ..matching.counts import Counts
 from ..matching.matcher import TrafficDataMatcher
 from ..matching.plots import Plotter, GEH
@@ -85,10 +86,8 @@ def execute(context):
         return None
 
     # Identify the stations that might be mismatched
-    stations_to_drop = flows[(abs(flows.flow-flows.simulated_flow)>25000)|
-                             (flows.simulated_flow< 200 * 24)|
-                             (flows.flow< 200 * 24)|
-                             (~flows.pdiff.between(-70,200))]["id"].unique()
+    stations_to_drop = flows.loc[
+        simulation_exclusion_reasons(flows, city).any(axis=1), 'id'].unique()
 
     # geh = GEH(flows.flow.values, flows.simulated_flow.values, return_vector=True)
     # stations_to_drop = flows[(geh>50)]["id"].values

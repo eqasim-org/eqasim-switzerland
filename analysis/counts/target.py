@@ -91,7 +91,7 @@ def execute(context):
     return target_file
 
 
-def _load_counts_and_match(context, network, city):
+def _load_counts_and_match(context, network, city, *, ch_minimum_months=6):
     if city in ("geneva", "geneva_transcality"):
         file_path = context.stage("geneva_counts")
         # The two sources have different columns and aggregation requirements.
@@ -127,7 +127,7 @@ def _load_counts_and_match(context, network, city):
             counts_data_file,
             count_stations_file,
             include_incomplete_data=True,
-            minimum_months=6,
+            minimum_months=ch_minimum_months,
             context=context,
             year=year,
         )
