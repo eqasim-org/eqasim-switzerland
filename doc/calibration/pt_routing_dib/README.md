@@ -8,6 +8,17 @@ network/schedule preparation can be substantial.
 
 ## Run and apply
 
+The pipeline's fixed routing defaults use the 2026-12-11 covariance-warmed calibration
+search point at evaluation 1339, rounded to the shared XML writer's three decimals.
+Positive hourly costs are rail 1, bus 2.013, tram/subway 1.412, other PT 0.306,
+walking 2.932 and waiting 1.851. Per-transfer costs are rail–rail 0.328,
+intermodal 0.240 and other 0.116; the common transfer base is zero.
+The selected search point had training objective 0.423606 and validation loss 0.840243.
+It was the current training best in an ongoing search, rather than a certified optimum.
+Calibration stages retain their explicit initial coefficients and prior anchor for
+reproducibility. Configurations enabling parameter calibration still use their selected
+calibration result instead of these fixed defaults.
+
 Copy your working scenario configuration, retaining its network, GTFS date, runtime,
 data paths and resource settings. To estimate without changing pipeline parameters,
 replace its `run` list with:
