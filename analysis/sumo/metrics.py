@@ -64,6 +64,7 @@ def count_agreement(path):
             "rmse_vehicles_day": float((error.pow(2).mean()) ** .5) if len(group) else None,
         })
     return {"observations": len(frame), "compared": len(good),
+            "minimum_daily_flow": float(frame.minimum_daily_flow.iloc[0]) if len(frame) and 'minimum_daily_flow' in frame else None,
             "comparison_coverage_pct": percent(len(good), len(frame)), "by_source": rows}
 
 
@@ -129,6 +130,7 @@ def collect(results, counts):
     missing_arrivals = trips["states"].get("unfinished", 0)
     notes = [
         "Count GEH uses daily all-lane totals divided by 24, summed across represented directions; it is not peak-hour validation.",
+        "Count agreement uses only regional observations with BOTH observed and simulated daily flows above the configured minimum; excluded records and the threshold remain in the count comparison audit.",
         "Source stations can overlap. WMAPE is sum(abs(simulated-observed))/sum(observed); signed bias uses signed errors. These compare observations, not network demand totals.",
         "Teleport events/inserted and distinct affected vehicles/inserted are different measures; affected fractions require the complete warnings log.",
         "Time loss includes junction delays and driving below desired speed, including standing; do not add waiting time to time loss. Departure delay is waiting before insertion.",

@@ -7,11 +7,14 @@ from analysis.counts.matching import plots
 
 
 def configure(context):
+    context.stage("analysis.sumo.counts.inputs")
     context.stage("analysis.sumo.counts.prepare")
     context.stage("analysis.sumo.counts.matching")
     context.stage("analysis.sumo.counts.flows")
     context.config("output_path")
     context.config("output_id")
+    context.config("sumo_region_layer", None)
+    context.config("sumo_counts_min_daily_flow", 240.0)
 
 
 def execute(context):

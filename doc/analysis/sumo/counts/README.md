@@ -21,7 +21,9 @@ percentage difference, absolute difference and GEH, adjust colour ranges and
 accuracy centres, filter stations, and inspect the cumulative GEH curve. Click a
 station to highlight its directed matched edges, inspect its source and matching
 details, and view its simulated hourly profile. Available link flows use the same
-viridis scale clipped at P95. Unmatched stations remain visible in grey.
+viridis scale clipped at P95. Only matched stations with both observed and simulated daily flows above
+`sumo_counts_min_daily_flow` (default 240 vehicles/day) are shown; excluded stations
+remain in the audit.
 The background uses public swisstopo tiles without an API key. Station details
 omit unavailable information, including observed hourly profiles, count bounds
 and vehicle-category breakdowns. The map uses the same GEH values as this report.
@@ -53,6 +55,16 @@ and angle utilities are reused from `analysis.counts.matching`. OSM hints are
 preferences within the search radius. Every chosen SUMO edge represents all its
 lanes: flows are neither divided nor multiplied by lane count.
 
+The exact `sumo_region_geometry` polygon is checked during preparation and again
+when generating the report, including its holes. Boundary points are included.
+The interactive map, scatter plots, GEH curves and agreement statistics share
+the same minimum daily-flow selection: both values must be strictly greater
+than 240 vehicles/day by default (10 vehicles/hour averaged over 24 hours). `comparison.csv` and `.gpkg`
+retain excluded records with `inside_region`, `compared` and
+`comparison_exclusion` fields; matching-coverage charts retain all regional records.
+Changing the minimum flow changes the evaluation cohort, so filtered metrics should
+only be compared with earlier runs using the same selection.
+
 ## Simulation comparison
 
 The default window is 00:00–24:00, with flow defined as `entered + departed` for
@@ -62,8 +74,9 @@ not an exact virtual detector at the count station's position: trips starting or
 ending partway along a matched edge can affect the comparison. Internal junction
 edges are excluded from matching. No second population upscaling is applied.
 
-All matches remain in the report, including large discrepancies. Unknown matches
-and incomplete flow coverage remain visible rather than being converted to zero.
+Matches above the configured minimum flow remain in the figures even when discrepancies are large.
+Unknown matches and incomplete flow coverage remain in the audit rather than
+being converted to zero.
 The map supports reviewing station location, chosen edges, distance and direction
 through the accompanying audit tables. Matching is geometric, not a manual
 validation of every detector; check junctions, parallel roads and grade separation.
@@ -81,6 +94,8 @@ vehicle classes not present in the modeled SUMO demand.
 - `sumo_counts_sources`: default `[ch, vaud, lausanne]`.
 - `counts_path`: defaults to `<data_path>/traffic_counts`.
 - `only_weekday`: default `true`.
+- `sumo_counts_min_daily_flow`: default 240 vehicles/day; both observed and simulated
+  daily totals must exceed it. Set 0 to retain all strictly positive flows.
 - `sumo_counts_search_radius`: default 50 metres.
 - `sumo_counts_angle_tolerance`: default 45 degrees for directional observations.
 - `sumo_counts_begin`, `sumo_counts_end`: default 0 and 86400 seconds. Window

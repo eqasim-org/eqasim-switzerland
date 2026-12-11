@@ -3,6 +3,7 @@
 import json
 from html import escape
 from pathlib import Path
+from numbers import Real
 
 import geopandas as gpd
 import numpy as np
@@ -13,7 +14,10 @@ from matplotlib.figure import Figure
 from analysis.sumo.counts.map import write_map
 
 
-def comparison(observations, matches, audit, daily):
+def comparison(observations, matches, audit, daily, minimum_daily_flow=240.0):
+    if (isinstance(minimum_daily_flow, bool) or not isinstance(minimum_daily_flow, Real)
+            or not np.isfinite(minimum_daily_flow) or minimum_daily_flow < 0):
+        raise ValueError('sumo_counts_min_daily_flow must be finite and nonnegative')
     joined = matches.merge(daily, on="link_id", how="left", validate="many_to_one")
     grouped = (
         joined.groupby("id")
@@ -27,9 +31,16 @@ def comparison(observations, matches, audit, daily):
     result = observations.merge(audit, on="id", validate="one_to_one").merge(
         grouped, on="id", how="left", validate="one_to_one"
     )
-    result["compared"] = (
-        result.match_status.eq("matched") & result.simulated_flow.notna()
-    )
+    result['inside_region'] = result.get('inside_region', True)
+    result['minimum_daily_flow'] = float(minimum_daily_flow)
+    result['comparison_exclusion'] = np.select(
+        [~result.inside_region, ~np.isfinite(result.observed) | result.observed.lt(0),
+         result.observed.eq(0), ~result.match_status.eq('matched'),
+         ~np.isfinite(result.simulated_flow), result.simulated_flow.le(0),
+         result.observed.le(minimum_daily_flow), result.simulated_flow.le(minimum_daily_flow)],
+        ['outside_region', 'invalid_observed_flow', 'zero_observed_flow', 'unmatched',
+         'missing_simulated_flow', 'zero_simulated_flow', 'low_observed_flow', 'low_simulated_flow'], default='')
+    result["compared"] = result.comparison_exclusion.eq('')
     result["difference"] = result.simulated_flow - result.observed
     result["percent_difference"] = np.where(
         result.observed > 0, 100 * result["difference"] / result.observed, np.nan
@@ -72,7 +83,7 @@ def statistics(frame):
     return rows
 
 
-def draw(frame, path):
+def draw(frame, path, minimum_daily_flow=240.0):
     good = frame.loc[frame.compared]
     fig = Figure(figsize=(14, 10), layout="constrained")
     FigureCanvasAgg(fig)
@@ -87,7 +98,7 @@ def draw(frame, path):
     axes[0, 0].set(
         xlabel="Observed vehicles/day (all lanes)",
         ylabel="SUMO vehicles/day (all lanes)",
-        title="Matched observations · no discrepancy filtering",
+        title=f"Regional observations · both flows > {minimum_daily_flow:g} vehicles/day",
     )
     geh = np.sort(good.geh_mean_hour.to_numpy())
     axes[0, 1].plot(
@@ -101,7 +112,7 @@ def draw(frame, path):
     )
     counts = frame.groupby(["source", "match_status"]).size().unstack(fill_value=0)
     counts.plot.bar(ax=axes[1, 0], stacked=True, rot=0)
-    axes[1, 0].set(title="Matching coverage", ylabel="Observations")
+    axes[1, 0].set(title="Matching coverage · all regional observations", ylabel="Observations")
     worst = good.nlargest(15, "geh_mean_hour").iloc[::-1]
     axes[1, 1].barh(worst.id, worst.geh_mean_hour, color="#b54747")
     axes[1, 1].set(xlabel="Mean-hour GEH", title="Largest discrepancies (retained)")
@@ -111,13 +122,19 @@ def draw(frame, path):
 
 
 def generate(context):
+    from analysis.sumo.counts.tools import inside_region
+
+    inputs = context.stage('analysis.sumo.counts.inputs')
     prepared = context.stage("analysis.sumo.counts.prepare")
     matched = context.stage("analysis.sumo.counts.matching")
     flows = context.stage("analysis.sumo.counts.flows")
     observations = gpd.read_parquet(prepared["observations"])
+    # Recheck cached stations against the current polygon at report generation too.
+    observations['inside_region'] = inside_region(observations, inputs['region'], context.config('sumo_region_layer'))
     matches = pd.read_parquet(matched["matches"])
     daily = pd.read_parquet(flows["daily"])
-    frame = comparison(observations, matches, pd.read_csv(matched["audit"]), daily)
+    minimum = context.config('sumo_counts_min_daily_flow')
+    frame = comparison(observations, matches, pd.read_csv(matched["audit"]), daily, minimum)
     destination = (
         Path(context.config("output_path"))
         / str(context.config("output_id"))
@@ -135,19 +152,23 @@ def generate(context):
         .simulated_flow.sum()
     )
     hourly.to_csv(destination / "simulated_hourly.csv", index=False)
-    stats = statistics(frame)
+    regional = frame.loc[frame.inside_region]
+    stats = statistics(regional)
     (destination / "statistics.json").write_text(json.dumps(stats, indent=2) + "\n")
-    draw(frame, destination / "comparison.png")
+    draw(regional, destination / "comparison.png", minimum)
     roads = gpd.read_parquet(prepared["roads"])
-    write_map(frame, matches, roads, daily, hourly, destination / "map.html")
+    plotted = frame.loc[frame.compared].copy()
+    plot_matches = matches.loc[matches.id.isin(plotted.id)]
+    write_map(plotted, plot_matches, roads, daily, hourly, destination / "map.html")
     notes = [
         "Only observation locations covered by the configured regional polygon are retained.",
+        f"Plots, the interactive map and agreement metrics require BOTH observed and simulated daily flows to be strictly greater than {minimum:g} vehicles/day ({minimum / 24:g} vehicles/hour averaged over 24 hours). Excluded observations remain in comparison.csv with comparison_exclusion reasons. Matching coverage includes all regional observations.",
         "Directional measurements use one directed edge; two-way measurements require an opposite pair. Declared one-way approaches with zero opposite counts use a single edge. Each edge includes ALL lanes: no per-lane division.",
         "Vaud direction 0 totals are not added to directions 1/2. Lausanne directional records are not also compared as combined totals.",
         "SUMO flow = entered + departed per edge, over 00:00–24:00 by default. This is an edge-entry approximation, not an exact detector at the station position.",
         "No additional sample expansion is applied: scenario upsampling has already occurred.",
         "Observed counts may include vehicle classes absent from the selected SUMO demand. Sources/years and unspecified Lausanne day type remain explicit.",
-        "Cross-source stations may overlap; source-specific statistics should be preferred. No stations are removed based on observed/simulated disagreement.",
+        "Cross-source stations may overlap; source-specific statistics should be preferred. Apart from the explicit region and minimum-flow selection, no observations are removed based on disagreement.",
         "Mean-hour GEH uses daily totals divided by 24; it is not a comparison to measured hourly profiles.",
     ]
     text = "".join("<li>" + escape(note) + "</li>" for note in notes)

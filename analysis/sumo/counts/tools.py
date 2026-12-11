@@ -8,6 +8,7 @@ from pathlib import Path
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
 from pyproj import Transformer
 from shapely.geometry import LineString
 
@@ -302,18 +303,20 @@ def read_roads(path, crs=None):
     return gpd.GeoDataFrame(rows, crs=2056)
 
 
+def inside_region(observations, filename, layer=None):
+    """Check station points against the exact region, including its boundary and holes."""
+    region = gpd.read_file(filename, layer=layer).to_crs(2056).geometry.union_all()
+    if region.is_empty or not region.is_valid:
+        raise ValueError('SUMO count analysis requires a valid, nonempty regional polygon')
+    points = observations.to_crs(2056).geometry
+    return points.geom_type.eq('Point') & shapely.covers(region, points)
+
+
 def prepare(context):
     source = context.stage("analysis.sumo.counts.inputs")
     cache = Path(context.path())
-    region = (
-        gpd.read_file(source["region"], layer=context.config("sumo_region_layer"))
-        .to_crs(2056)
-        .geometry.union_all()
-    )
     data = read_observations(context)
-    inside = data.geometry.map(
-        lambda point: point is not None and not point.is_empty and region.covers(point)
-    )
+    inside = inside_region(data, source['region'], context.config('sumo_region_layer'))
     regional = data.loc[inside].copy()
     regional["valid_observation"] = (
         regional.observed.notna()
