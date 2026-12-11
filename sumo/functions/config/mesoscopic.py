@@ -10,11 +10,11 @@ def configure_profile(context):
     context.config("sumo_meso_options", None)
 
 
-def write(context, network=None, routes=None):
+def write(context, network=None, routes=None, additional=None):
 
     # Prepare the same scenario inputs and traffic outputs as the microscopic preset.
 
-    sections = simulation.sections(context, network=network, routes=routes)
+    sections = simulation.sections(context, network=network, routes=routes, additional=additional)
     sections["time"]["step-length"] = 1
 
     # Avoid SUMO 1.28's internal-junction lane-queue crash; retain lane permissions.

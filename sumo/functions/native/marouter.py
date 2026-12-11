@@ -6,17 +6,58 @@ and includes it in the bulk-routing key. All classes share edge flow costs.
 """
 
 import hashlib
+import fcntl
 import logging
 import os
 import shutil
 import subprocess
+import tempfile
+import time
+from http.client import HTTPException
 from pathlib import Path
+from urllib.request import urlopen
 
 SOURCE_SHA256 = "2f4d080fdfab9ab55e4e8fc18e28230b18155ed5b4b602fe238e5c623a80d03a"
 
 PATCH = Path(__file__).with_suffix(".patch")
+PATCHES = (PATCH, Path(__file__).with_name("marouter_calibration.patch"))
 
 logger = logging.getLogger("synpp")
+
+
+def source_archive(directory, url, expected_sha256=SOURCE_SHA256, attempts=5):
+    """Retain verified immutable sources across stage rebuilds; discard partial downloads."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"sumo-{expected_sha256}.tar.gz"
+    with target.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if target.is_file():
+            if _digest(target) == expected_sha256:
+                logger.info('Reusing verified SUMO source archive: %s', target)
+                return target
+            target.unlink()
+        for attempt in range(1, attempts + 1):
+            pending = None
+            try:
+                logger.info('Downloading SUMO source archive, attempt %d/%d', attempt, attempts)
+                with tempfile.NamedTemporaryFile(dir=directory, suffix='.part', delete=False) as stream:
+                    pending = Path(stream.name)
+                    with urlopen(url, timeout=600) as response:
+                        shutil.copyfileobj(response, stream, length=1024 * 1024)
+                if _digest(pending) != expected_sha256:
+                    raise ValueError('SUMO source checksum mismatch')
+                pending.replace(target)
+                return target
+            except (OSError, HTTPException, ValueError) as error:
+                if attempt == attempts:
+                    raise RuntimeError(f'Cannot obtain verified SUMO sources after {attempts} attempts') from error
+                delay = min(2 ** attempt, 16)
+                logger.warning('SUMO source download failed (%s); retrying in %d seconds', error, delay)
+                time.sleep(delay)
+            finally:
+                if pending is not None:
+                    pending.unlink(missing_ok=True)
 
 
 def build(source, directory, threads):

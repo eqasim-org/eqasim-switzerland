@@ -10,7 +10,7 @@ def configure(context):
     enabled = context.config("sumo_assignment_regional", True)
     if not isinstance(enabled, bool):
         raise ValueError("sumo_assignment_regional must be true or false")
-    distance = context.config("sumo_assignment_buffer", 50000)
+    distance = context.config("sumo_assignment_buffer", 10000)
     if enabled and (isinstance(distance, bool) or not math.isfinite(float(distance)) or float(distance) < 0):
         raise ValueError("sumo_assignment_buffer must be a finite nonnegative distance in metres")
 

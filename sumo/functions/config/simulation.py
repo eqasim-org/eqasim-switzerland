@@ -33,7 +33,7 @@ def configure(context, inputs=True):
     context.config("sumo_time_to_teleport", 600)
 
 
-def sections(context, network=None, routes=None):
+def sections(context, network=None, routes=None, additional=None):
     if routes is None:
         routes = context.config("sumo_route_files")
         if routes is None:
@@ -59,9 +59,9 @@ def sections(context, network=None, routes=None):
         raise ValueError(
             "sumo_time_to_teleport must be finite; use -1 to disable gridlock recovery"
         )
-    additional = etree.Element("additional")
+    statistics_root = etree.Element("additional")
     etree.SubElement(
-        additional,
+        statistics_root,
         "edgeData",
         id="traffic",
         file="edge_data.xml.gz",
@@ -70,13 +70,14 @@ def sections(context, network=None, routes=None):
         withInternal="true",
     )
     statistics = Path(context.path()).resolve() / "edge_statistics.add.xml"
-    etree.ElementTree(additional).write(
+    etree.ElementTree(statistics_root).write(
         str(statistics), encoding="utf-8", xml_declaration=True, pretty_print=True
     )
     files = [
         tools.existing_file(filename)
         for filename in context.config("sumo_additional_files")
     ]
+    files.extend(tools.existing_file(filename) for filename in (additional or []))
     files.append(str(statistics))
     return {
         "input": {

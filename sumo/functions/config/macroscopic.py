@@ -14,7 +14,7 @@ def configure_profile(context):
     context.config("sumo_end", None)
     context.config("sumo_assignment_method", "incremental")
     context.config("sumo_assignment_routing_algorithm", "CCH")
-    context.config("sumo_assignment_iterations", 20)
+    context.config("sumo_assignment_iterations", 30)
     context.config("sumo_assignment_interval", 3600)
     context.config("sumo_assignment_scale", 1.0)
     context.config("sumo_assignment_previous_weights", None)

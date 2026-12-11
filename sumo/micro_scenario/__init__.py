@@ -10,6 +10,7 @@ from scripts.monitoring import monitored
 def configure(context):
     context.stage("sumo.micro_scenario.network")
     context.stage("sumo.micro_scenario.demand")
+    context.stage("sumo.micro_scenario.signals")
     simulation.configure(context, inputs=False)
     microscopic.configure_profile(context)
 
@@ -21,14 +22,17 @@ def execute(context):
 
     network = context.stage("sumo.micro_scenario.network")
     trips = context.stage("sumo.micro_scenario.demand")
+    signals = context.stage("sumo.micro_scenario.signals")
     cache = Path(context.path()).resolve()
 
     # Write the local config; sumo.output creates portable copies at export time.
 
     config = microscopic.write(
-        context, network=network["network"], routes=[trips["routes"]]
+        context, network=network["network"], routes=[trips["routes"]], additional=signals["additional"]
     )
     result = {
+        "signals": signals,
+        "additional": signals["additional"],
         "network": network["network"],
         "routes": trips["routes"],
         "config": config,

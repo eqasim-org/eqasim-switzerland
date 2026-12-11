@@ -30,7 +30,7 @@ flowchart TB
     SELECT --> APATH["routing.assignment_paths\nEnabled only for buffered assignment"]
     APATH --> AINDEX["macro_scenario.assignment_index\nNative numeric itinerary cache"]
     AINDEX --> AREA
-    BUFFER["macro_scenario.assignment_region\nRegion + 50 km by default"] --> AREA
+    BUFFER["macro_scenario.assignment_region\nRegion + 10 km by default"] --> AREA
     AREA --> CLIP["macro_scenario.clipped\nSwiss cut, or reuse buffered cut"]
     PATHS["routing.paths\nValidate saved road paths"] --> CLIP
     SELECT --> PATHS
@@ -41,14 +41,16 @@ flowchart TB
     FAC[/"synthesis.prepared.facilities"/] --> SCALE
     SCALE --> DEMAND["macro_scenario.demand\nSorted SUMO trip XML"]
     NETIN[/"OSM or prepared SUMO network"/] --> NET["macro_scenario.network"]
+    ANET --> CALNET["macro_scenario.calibrated_network\nShared capacities, fitted speeds and route costs"]
+    MCAL[/"Mode-choice calibration JSON, city centres and MATSim capacity rules"/] --> CALNET
     NET --> ANET["macro_scenario.assignment_network\nOptional buffered network"]
     BUFFER --> ANET
     GEO["micro_scenario.region\nProject region polygon"] --> CUTNET
     REGION[/"Region geometry"/] --> GEO
-    ANET --> CONNECT["macro_scenario.connected_network\nPer-class reachability index"]
+    CALNET --> CONNECT["macro_scenario.connected_network\nPer-class reachability index"]
     CONNECT --> MAP["macro_scenario.mapped\nMap endpoints"]
     DEMAND --> MAP
-    MAP --> ASSIGN["macro_scenario.assignment\nmarouter: CCH, 20 increments"]
+    MAP --> ASSIGN["macro_scenario.assignment\nmarouter: CCH, 30 increments"]
     ASSIGN --> INDEX["macro_scenario.indexed\nNative XML to IPC batches"]
     INDEX --> ALLOC["macro_scenario.allocation\nSeeded integer route shares"]
     ALLOC --> ROUTES["macro_scenario.routes\nNative validation, clocks and IPC metrics"]
@@ -57,6 +59,9 @@ flowchart TB
     MACRO --> CUTROUTES["micro_scenario.routes\nCut IPC batches in C++"]
     CUTNET --> CUTROUTES
     CUTROUTES --> EXPORT["micro_scenario.demand\nSort IPC; write regional XML"]
+    EXPORT --> SIGNALS["micro_scenario.signals\nOptional Webster timing and corridor coordination"]
+    CUTNET --> SIGNALS
+    SIGNALS --> MICRO
     EXPORT --> MICRO["sumo.micro_scenario\nRegional manifest and convenience config"]
     CUTNET --> MICRO
     MICRO --> RUN["sumo.run"]
@@ -85,7 +90,7 @@ times. Splitting regional crossings before assignment supplies explicit entry
 edges while retaining the full national assignment network.
 
 CCH accelerates path searches inside marouter; incremental assignment still
-updates congestion costs over 20 increments. Realization uses seeded, balanced
+updates congestion costs over 30 increments. Realization uses seeded, balanced
 integer allocation of marouter's route shares, with estimated edge exit clocks.
 Native parsing is cached in `indexed`; `allocation` retains the established Python
 random stream and writes compact selections. C++ realization stores integer edge

@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-from sumo.functions.config import tools
 from scripts.monitoring import monitored
 from sumo.functions.scenario.network.mapping import map_trips
 from sumo.functions.scenario.tools import filter_loading_trips
@@ -16,10 +15,7 @@ def configure(context):
     modes.configure(context)
     context.stage("sumo.macro_scenario.demand")
     context.stage("sumo.macro_scenario.connected_network")
-    tools.configure_network(context)
-    context.config("sumo_region_geometry", None)
-    if context.config("sumo_region_geometry") is not None:
-        context.stage("sumo.macro_scenario.assignment_network")
+    context.stage("sumo.macro_scenario.calibrated_network")
     context.config("clip_trips_to_border_in_sumo", True)
     if context.config("clip_trips_to_border_in_sumo"):
         context.stage("sumo.macro_scenario.border")
@@ -33,9 +29,7 @@ def execute(context):
 
     cache = Path(context.path()).resolve()
     source = context.stage("sumo.macro_scenario.demand")
-    network = tools.network_path(context)
-    if context.config("sumo_region_geometry") is not None:
-        network = context.stage("sumo.macro_scenario.assignment_network")["network"]
+    network = context.stage("sumo.macro_scenario.calibrated_network")
     loading = cache / "loading.trips.xml.gz"
     count = filter_loading_trips(source["queries"], loading)
     if not count:

@@ -15,7 +15,7 @@ config:
   sumo_begin: 0
   sumo_end: null # Cover all departures and let simulations finish.
   sumo_assignment_method: incremental
-  sumo_assignment_iterations: 20
+  sumo_assignment_iterations: 30
   sumo_assignment_interval: 3600
   sumo_assignment_scale: 1.0  # Keep 1; the scaled stage already expands sampled demand.
   sumo_mapmatch_distance: null # Expand by 500 m until a valid road is found.

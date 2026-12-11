@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from sumo.functions.config import simulation, tools
+from sumo.functions.config import microscopic, simulation, tools
 from sumo.functions.runtime import sumo
 
 
@@ -13,6 +13,8 @@ def configure_regional(context, profile):
 
     require_mode_choice(context)
     context.stage("sumo.micro_scenario")
+    if profile is microscopic:
+        context.stage("sumo.micro_scenario.microscopic_demand")
     context.stage("sumo.runtime.sumo")
     simulation.configure(context, inputs=False)
     profile.configure_profile(context)
@@ -24,7 +26,9 @@ def run_regional(context, profile, model):
     cache = Path(context.path()).resolve()
     network = tools.existing_file(scenario["network"])
     routes = tools.existing_file(scenario["routes"])
-    config = profile.write(context, network=network, routes=[routes])
+    if model == "microscopic":
+        routes = tools.existing_file(context.stage("sumo.micro_scenario.microscopic_demand")["routes"])
+    config = profile.write(context, network=network, routes=[routes], additional=scenario.get("additional", []))
     sumo.run(context, ["--configuration-file", config])
     result = {
         "model": model,
@@ -32,6 +36,7 @@ def run_regional(context, profile, model):
         "network": network,
         "input_routes": routes,
         "count": scenario["count"],
+        "signals": scenario.get("signals", {"enabled": False}),
         "tripinfo": str(cache / "tripinfo.xml.gz"),
         "edge_data": str(cache / "edge_data.xml.gz"),
         "summary": str(cache / "summary.xml.gz"),
@@ -49,6 +54,7 @@ def run_regional(context, profile, model):
 
 def validate_regional(context, profile):
     fingerprint = hashlib.sha256()
+    fingerprint.update(Path(__file__).read_bytes())
     for module in (profile, simulation, tools):
         fingerprint.update(Path(module.__file__).read_bytes())
     return {

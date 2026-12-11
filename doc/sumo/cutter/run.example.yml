@@ -17,7 +17,7 @@ config:
   sumo_simulation_model: microscopic  # Or mesoscopic.
   sumo_loading_method: incremental  # Default: native macro assignment, then cut its assigned paths.
   sumo_assignment_scale: 1.0  # Keep 1; the scaled stage already expands sampled demand.
-  sumo_assignment_iterations: 20
+  sumo_assignment_iterations: 30
   sumo_begin: 0
   sumo_end: null # Cover all departures and let simulations finish.
   sumo_rerouting_probability: 1  # GPS routing responds to regional congestion.

@@ -37,12 +37,12 @@ execution stage; cached config producers and cached simulations are preserved.
 
 ## Optional buffered assignment
 
-Assignment defaults to the simulation region plus a 50 km buffer and requires
+Assignment defaults to the simulation region plus a 10 km buffer and requires
 `sumo_region_geometry`. These options may be omitted; to set them explicitly:
 
 ```yaml
 sumo_assignment_regional: true
-sumo_assignment_buffer: 50000  # Metres beyond sumo_region_geometry.
+sumo_assignment_buffer: 10000  # Metres beyond sumo_region_geometry.
 ```
 
 `sumo.macro_scenario.assignment_region` buffers the configured polygon in
@@ -78,7 +78,7 @@ follow. The detailed simulation region is unchanged.
 
 With `sumo_assignment_regional: false`, the selection stage returns the
 original demand and adds no itinerary-completion or buffer dependencies. The
-network stays national. `sumo_assignment_buffer` defaults to 50,000 metres and
+network stays national. `sumo_assignment_buffer` defaults to 10,000 metres and
 may be zero. Buffered assignment requires `sumo_region_geometry`; omitting the
 region does not silently switch to national assignment.
 
@@ -120,6 +120,18 @@ Vehicle-type settings can override the defaults. If you change the action
 interval or a vehicle's `tau`, check their consistency; changing these parameters
 changes behavior and capacity. [SUMO time and integration settings](https://sumo.dlr.de/docs/Simulation/Basic_Definition.html),
 [car-following parameters](https://sumo.dlr.de/docs/Car-Following-Models.html).
+
+The regional microscopic runner uses `sumo.micro_scenario.microscopic_demand`
+to copy the existing routed demand with microscopic vehicle types. It preserves
+all vehicle IDs, departures, routes and boundary positions. Only the small XML
+type header is parsed; vehicle XML is copied in 4 MiB batches. Mesoscopic demand
+and upstream caches remain unchanged. Defaults are Krauss/LC2013, `tau=1 s`,
+`sigma=0.5`, `minGap=2.5 m`, and lane-change strategic, cooperative, speed-gain,
+keep-right and assertiveness factors of 1. Class-specific acceleration and
+braking remain SUMO defaults; passenger speed deviation is restored to 0.1
+from the routing query type's zero variation. `sumo_micro_vehicle_parameters`
+can override these attributes. The stage rejects `tau` shorter than the action
+interval. These are baseline parameters, not a Lausanne-specific calibration.
 
 It records junction collisions as warnings, enables gridlock teleportation after
 600 seconds by default (`sumo_time_to_teleport`; use -1 to disable), and
@@ -340,3 +352,73 @@ previous MATSim export in the SUMO output directory. Standalone travel-time
 analysis continues to use the simulation export by default. The shared
 `travel_times_network_source` option accepts `auto` (default), `prepared`, or
 `simulation` to make this choice explicit.
+
+## Reusing mode-choice calibration
+
+`use_mode_choice_calibrated_routing_parameters: true` is the default.
+`sumo.macro_scenario.calibrated_network` consumes the raw
+`sumo.macro_scenario.assignment_network`, writes an independently cached network,
+and returns its path. The optional buffered network cut happens first, so only
+the network used by MAROUTER is calibrated. With buffering disabled, that input
+is the full network. Endpoint mapping and assignment use the calibrated path,
+and final regional cutting preserves its metadata. With the option false, the
+stage returns the assignment-network input path and
+registers no calibration dependencies.
+
+Enabled transfer requires `enable_mode_choice: true`,
+`mode_choice_calibrate_alphas: true`, `mode_choice_calibration_level: network`,
+`mode_choice_car_routing_backend: native`,
+`mode_choice_routing_calibration_enabled: true`, and `mode_choice_speed_enabled: true`.
+The stage also checks the completed export's `routing_calibrated` and
+`speeds_calibrated` flags. It reads the small
+`mode_choice.run/calibrated_network_parameters.json` export, without loading
+population tables or per-link speed-factor files.
+
+Capacity defaults come from the actual `wayDefaultParams/laneCapacity` entries
+in MATSim's generated `convert_network.xml`, in vehicles/hour/lane. SUMO edge
+`type="highway.*"` categories select the rules, multiplied by the number of motor
+lanes (including bus-only lanes, excluding separate pedestrian/bicycle lanes).
+Types absent from that table, such as service roads, use its `unclassified`
+capacity and are listed in `calibration_report.json` and the log. Non-highway
+links such as tram tracks (including those permitting buses) and ferries retain
+their speeds and parameters; their types are counted separately in the report. This transfers
+road-category rules, not later manual, geographic or sampling-dependent MATSim
+capacity corrections.
+
+The existing mode-choice geometry helper computes length-weighted city-centre
+exposure in EPSG:2056, with the highest score in overlapping polygons. The six
+fitted road-category/centre factors multiply motor-lane free speeds once. The
+stage rejects already calibrated input and preserves edge IDs, shapes,
+connections, OSM provenance, traffic lights and nonmotorized lane speeds. These
+factors apply to SUMO's original speed baseline; differences from MATSim's
+original speed baseline are not reconstructed by this transfer.
+
+The network stores `eqasim.capacity`, `eqasim.capacityPerLane`,
+`eqasim.speedFactor`, `eqasim.baseFreeTime`, `eqasim.cityScore`,
+`eqasim.routingPenalty`, `eqasim.bprAlpha`, `eqasim.bprBeta` and `eqasim.minSpeed`
+as edge params. Penalty units are seconds of generalized routing cost, using
+exactly the fitted distance, hierarchy and centre formula on the SUMO geometry.
+The unscaled baseline free time is used for preference features, as in mode
+choice. Toll and border penalties are not inferred from these four coefficients.
+
+The private native MAROUTER build reads those values once before worker threads
+start. Capacity is independent of the adjusted speed. For annotated edges it uses
+`t = t0 * (1 + alpha * (flow/capacity)**beta)`, bounded by the configured minimum
+speed without accelerating slower roads. Alpha, beta and the speed floor use the
+same `mode_choice_native_*` options as mode choice. Generalized route costs add
+the fixed penalty; loaded-weight output retains physical travel times for route
+realization, distances and boundary clocks. Unannotated networks retain SUMO's
+original assignment behavior. Native assignment still uses its existing vehicle
+flow accounting; this option does not align all demand weighting/PCU conventions.
+
+This behavior supports MAROUTER incremental and SUE assignment, including CCH.
+Simulation-based DUA requires disabling the option. Subsequent micro/mesoscopic
+simulation uses the adjusted network speeds and its own traffic dynamics; its
+GPS devices do not consume the MAROUTER preference params. The report records
+applied groups, coefficients and capacity fallbacks. Network processing streams
+XML in bounded batches with vectorized city exposure; upstream caches are read-only.
+
+Native source downloads are checksum-verified, retried up to five times, and
+retained in `<working_directory>/sumo_sources/`. A lock prevents concurrent
+downloads of the same archive; failed partial files are removed. Rebuilding a
+stage therefore reuses verified sources even when its own cache is replaced.

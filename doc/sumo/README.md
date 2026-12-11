@@ -14,7 +14,7 @@ after regional cutting, using bounded batches and buffered I/O.
 For faster regional preparation,
 [buffered assignment](config/README.md#optional-buffered-assignment) uses saved
 mode-choice itineraries to clip demand and the assignment network to the final
-region plus a configurable buffer (50 km by default). Buffered assignment is
+region plus a configurable buffer (10 km by default). Buffered assignment is
 enabled by default and requires `sumo_region_geometry`. Set `sumo_assignment_regional: false`
 for national assignment.
 
@@ -22,6 +22,10 @@ Start with the [workflow and stage flowcharts](WORKFLOW.md) for the complete
 SUMO structure, including network loading, regional cutting, simulation and
 the standalone config/assignment branches. Other pipeline stages are grouped
 as inputs in those diagrams.
+
+Optional [signal-timing estimation and major-corridor coordination](signals.md)
+can be applied to the regional routes before either simulation model. It is off
+by default.
 
 ## Stages and shared functions
 

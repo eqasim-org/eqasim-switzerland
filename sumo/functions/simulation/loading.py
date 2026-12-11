@@ -207,13 +207,16 @@ def configure_loading(context):
     method = context.config("sumo_loading_method", "incremental")
     if method not in {"dua", "incremental", "SUE"}:
         raise ValueError("sumo_loading_method must be 'dua', 'incremental' or 'SUE'")
+    if method == "dua" and context.config("use_mode_choice_calibrated_routing_parameters", True):
+        raise ValueError("Calibrated routing penalties require MAROUTER loading (incremental or SUE); "
+                         "disable use_mode_choice_calibrated_routing_parameters for simulation-based DUA")
     if method != "dua":
         context.stage("sumo.native.marouter")
         macroscopic.configure_profile(context)
     context.config("random_seed")
     context.config("sumo_begin", 0)
     context.config("sumo_end", None)
-    context.config("sumo_assignment_iterations", 20)
+    context.config("sumo_assignment_iterations", 30)
     context.config("sumo_assignment_interval", 3600)
     context.config("sumo_assignment_scale", 1.0)
     context.config("sumo_mapmatch_distance", None)

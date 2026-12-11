@@ -1,0 +1,145 @@
+--- a/src/marouter/ROMAEdge.h
++++ b/src/marouter/ROMAEdge.h
+@@ -24,6 +24,9 @@
+ #pragma once
+ #include <config.h>
+ 
++#include <cmath>
++#include <limits>
++#include <stdexcept>
+ #include <string>
+ #include <map>
+ #include <vector>
+@@ -76,6 +79,32 @@
+      */
+     virtual void addSuccessor(ROEdge* s, ROEdge* via = nullptr, std::string dir = "");
+ 
++    // Read once before routing threads start; cost callbacks only access doubles.
++    void loadCalibratedParameters() {
++        if (!hasParameter("eqasim.capacity")) {
++            return;
++        }
++        const double missing = std::numeric_limits<double>::quiet_NaN();
++        calibratedCapacity = getDouble("eqasim.capacity", missing);
++        routingPenalty = getDouble("eqasim.routingPenalty", missing);
++        bprAlpha = getDouble("eqasim.bprAlpha", missing);
++        bprBeta = getDouble("eqasim.bprBeta", missing);
++        minimumSpeed = getDouble("eqasim.minSpeed", missing);
++        if (!(std::isfinite(calibratedCapacity) && calibratedCapacity > 0
++              && std::isfinite(routingPenalty) && routingPenalty >= 0
++              && std::isfinite(bprAlpha) && bprAlpha >= 0
++              && std::isfinite(bprBeta) && bprBeta > 0
++              && std::isfinite(minimumSpeed) && minimumSpeed > 0)) {
++            throw std::invalid_argument("Invalid eqasim calibration on edge " + getID());
++        }
++    }
++
++    double calibratedCapacity = -1.;
++    double routingPenalty = 0.;
++    double bprAlpha = 0.;
++    double bprBeta = 1.;
++    double minimumSpeed = 1.;
++
+     void setFlow(const double begin, const double end, const double flow) {
+         myFlow.add(begin, end, flow);
+     }
+--- a/src/marouter/ROMAAssignments.cpp
++++ b/src/marouter/ROMAAssignments.cpp
+@@ -87,6 +87,10 @@
+ ROMAAssignments::getCapacity(const ROEdge* edge) const {
+     if (edge->isTazConnector()) {
+         return 0;
++    }
++    const ROMAEdge* calibrated = static_cast<const ROMAEdge*>(edge);
++    if (calibrated->calibratedCapacity > 0) {
++        return calibrated->calibratedCapacity;
+     }
+     const int roadClass = myUseDefaultCapacities ? -1 : -edge->getPriority();
+     // TODO: differ road class 1 from the unknown road class 1!!!
+@@ -139,6 +143,14 @@
+ ROMAAssignments::capacityConstraintFunction(const ROEdge* edge, const double flow) const {
+     if (edge->isTazConnector()) {
+         return 0;
++    }
++    const ROMAEdge* calibrated = static_cast<const ROMAEdge*>(edge);
++    if (calibrated->calibratedCapacity > 0) {
++        const double freeTime = edge->getLength() / edge->getSpeedLimit();
++        const double maximum = std::max(freeTime, edge->getLength() / calibrated->minimumSpeed);
++        const double congested = calibrated->bprAlpha == 0 || flow <= 0 ? freeTime
++            : freeTime * (1. + calibrated->bprAlpha * std::pow(flow / calibrated->calibratedCapacity, calibrated->bprBeta));
++        return std::min(congested, maximum);
+     }
+     const int roadClass = myUseDefaultCapacities ? -1 : -edge->getPriority();
+     const double capacity = getCapacity(edge);
+@@ -535,13 +547,13 @@
+ double
+ ROMAAssignments::getPenalizedTT(const ROEdge* const e, const ROVehicle* const v, double t) {
+     const std::map<const ROEdge* const, double>::const_iterator i = myPenalties.find(e);
+-    return i == myPenalties.end() ? e->getTravelTime(v, t) : e->getTravelTime(v, t) + i->second;
++    return getTravelTime(e, v, t) + (i == myPenalties.end() ? 0. : i->second);
+ }
+ 
+ 
+ double
+ ROMAAssignments::getTravelTime(const ROEdge* const e, const ROVehicle* const v, double t) {
+-    return e->getTravelTime(v, t);
++    return e->getTravelTime(v, t) + static_cast<const ROMAEdge*>(e)->routingPenalty;
+ }
+ 
+ 
+--- a/src/marouter/marouter_main.cpp
++++ b/src/marouter/marouter_main.cpp
+@@ -159,7 +159,11 @@
+     if (oc.isDefault("end")) {
+         end = matrix.getEnd() >= 0 ? matrix.getEnd() : SUMOTime_MAX;
+     }
+-    DijkstraRouter<ROEdge, ROVehicle>::Operation ttOp = oc.getInt("paths") > 1 ? &ROMAAssignments::getPenalizedTT : &ROEdge::getTravelTimeStatic;
++    // XML parameters are fully loaded; prepare immutable per-edge assignment costs.
++    for (ROEdge* edge : ROEdge::getAllEdges()) {
++        static_cast<ROMAEdge*>(edge)->loadCalibratedParameters();
++    }
++    DijkstraRouter<ROEdge, ROVehicle>::Operation ttOp = oc.getInt("paths") > 1 ? &ROMAAssignments::getPenalizedTT : &ROMAAssignments::getTravelTime;
+     if (measure == "traveltime" && priorityFactor == 0) {
+         if (routingAlgorithm == "dijkstra") {
+             router = new DijkstraRouter<ROEdge, ROVehicle>(ROEdge::getAllEdges(), oc.getBool("ignore-errors"), ttOp, nullptr, false, nullptr, net.hasPermissions());
+@@ -169,14 +173,14 @@
+             const SUMOTime weightPeriod = (oc.isSet("weight-files") ?
+                                            string2time(oc.getString("weight-period")) :
+                                            SUMOTime_MAX);
+-            router = new CHRouter<ROEdge, ROVehicle>(ROEdge::getAllEdges(), oc.getBool("ignore-errors"), &ROEdge::getTravelTimeStatic, SVC_IGNORING, weightPeriod, net.hasPermissions(), false);
++            router = new CHRouter<ROEdge, ROVehicle>(ROEdge::getAllEdges(), oc.getBool("ignore-errors"), &ROMAAssignments::getTravelTime, SVC_IGNORING, weightPeriod, net.hasPermissions(), false);
+         } else if (routingAlgorithm == "CHWrapper" || routingAlgorithm == "CH") {
+             // use CHWrapper instead of CH if the net has permissions
+             const SUMOTime weightPeriod = (oc.isSet("weight-files") ?
+                                            string2time(oc.getString("weight-period")) :
+                                            SUMOTime_MAX);
+             router = new CHRouterWrapper<ROEdge, ROVehicle>(
+-                ROEdge::getAllEdges(), oc.getBool("ignore-errors"), &ROEdge::getTravelTimeStatic,
++                ROEdge::getAllEdges(), oc.getBool("ignore-errors"), &ROMAAssignments::getTravelTime,
+                 begin, end, weightPeriod, net.hasPermissions(), oc.getInt("routing-threads"));
+         } else if (routingAlgorithm == "CCH") {
+             // One weight-independent hierarchy over the union graph and one
+@@ -189,11 +193,11 @@
+             // would see. Like CH, the metric cannot follow the k shortest
+             // path penalties (see ROMAFrame::checkOptions).
+             ROCCHGraph* cchGraph = new ROCCHGraph(ROEdge::getAllEdges());
+-            ROCCHMetrics::init(cchGraph, &ROEdge::getTravelTimeStatic, begin, SUMOTime_MAX);
++            ROCCHMetrics::init(cchGraph, &ROMAAssignments::getTravelTime, begin, SUMOTime_MAX);
+             SUMOAbstractRouter<ROEdge, ROVehicle>* fallback = new AStarRouter<ROEdge, ROVehicle, ROMapMatcher>(
+-                ROEdge::getAllEdges(), oc.getBool("ignore-errors"), &ROEdge::getTravelTimeStatic, nullptr, net.hasPermissions());
++                ROEdge::getAllEdges(), oc.getBool("ignore-errors"), &ROMAAssignments::getTravelTime, nullptr, net.hasPermissions());
+             router = new CCHRouter<ROEdge, ROVehicle, ROCCHGraph>(
+-                cchGraph, &ROCCHMetrics::get, &ROEdge::getTravelTimeStatic,
++                cchGraph, &ROCCHMetrics::get, &ROMAAssignments::getTravelTime,
+                 oc.getBool("ignore-errors"), fallback, nullptr, &ROCCHMetrics::reset);
+         } else {
+             throw ProcessError(TLF("Unknown routing Algorithm '%'!", routingAlgorithm));
+@@ -204,7 +208,7 @@
+             if (ROEdge::initPriorityFactor(priorityFactor)) {
+                 op = &ROEdge::getTravelTimeStaticPriorityFactor;
+             } else {
+-                op = &ROEdge::getTravelTimeStatic;
++                op = &ROMAAssignments::getTravelTime;
+             }
+         } else if (measure == "CO") {
+             op = &ROEdge::getEmissionEffort<PollutantsInterface::CO>;

@@ -11,8 +11,8 @@ def configure_profile(context):
     context.config("sumo_micro_options", None)
 
 
-def write(context, network=None, routes=None):
-    sections = simulation.sections(context, network=network, routes=routes)
+def write(context, network=None, routes=None, additional=None):
+    sections = simulation.sections(context, network=network, routes=routes, additional=additional)
     step = tools.positive(
         context.config("sumo_micro_step_length"), "sumo_micro_step_length"
     )

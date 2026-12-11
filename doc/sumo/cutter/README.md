@@ -149,7 +149,7 @@ still supports fractional mappings and labels their interpolated times explicitl
 | `sumo_loading_mesoscopic` | `true` | For `dua` only: mesoscopic loading; false uses microscopic loading |
 | `sumo_loading_route_choice` | `msa` | `msa`, `gawron` or `logit`, for DUA |
 | `sumo_assignment_routing_algorithm` | `CCH` | Default native path-search algorithm |
-| `sumo_assignment_iterations` | `20` | Maximum DUA iterations or native macro increments/iterations |
+| `sumo_assignment_iterations` | `30` | Maximum DUA iterations or native macro increments/iterations |
 | `sumo_assignment_interval` | `3600` s | Aggregation of loaded edge costs |
 | `sumo_assignment_scale` | `1` | Demand expansion; use 10 only for representative 10% demand |
 | `sumo_loading_convergence_window` | `5` | DUA mean travel-time observation window |
