@@ -49,7 +49,7 @@ inline double uniform(uint64_t key) { return (splitmix(key) >> 11) * 0x1.0p-53; 
 struct Settings {
     unsigned threads, max_iterations;
     uint64_t seed;
-    double sample_size, bpr_alpha, bpr_beta, smoothing;
+    double sample_size, bpr_alpha, bpr_beta, smoothing, min_speed;
     double gap_tolerance, time_tolerance, monitor_fraction;
     double truck_max_speed, distance_utility, tolls_value_of_time;
     explicit Settings(const std::string& path) {
@@ -66,7 +66,7 @@ struct Settings {
         require(v.count("seed") && v.at("seed")[0]!='-', "Invalid native seed");
         seed=std::stoull(v.at("seed"));
         sample_size=number("sample_size");
-        bpr_alpha=number("bpr_alpha"); bpr_beta=number("bpr_beta");
+        bpr_alpha=number("bpr_alpha"); bpr_beta=number("bpr_beta"); min_speed=number("min_speed");
         smoothing=number("smoothing");
         gap_tolerance=number("gap_tolerance"); time_tolerance=number("time_tolerance");
         monitor_fraction=number("monitor_fraction");
@@ -74,7 +74,7 @@ struct Settings {
         distance_utility=number("distance_utility");
         tolls_value_of_time=number("tolls_value_of_time");
         require(threads > 0 && threads <= unsigned(std::numeric_limits<int>::max()), "Invalid native threads");
-        for (double x : {sample_size, bpr_beta, smoothing, gap_tolerance,
+        for (double x : {sample_size, bpr_beta, smoothing, min_speed, gap_tolerance,
                          time_tolerance, monitor_fraction, truck_max_speed, tolls_value_of_time})
             require(std::isfinite(x) && x > 0, "Invalid positive native setting");
         require(sample_size <= 1 && smoothing <= 1 && monitor_fraction <= 1

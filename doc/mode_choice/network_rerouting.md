@@ -83,6 +83,12 @@ The native C++ adapter performs two parallel path passes per departure hour:
 2. Accumulate PCU passages in deterministic input order. Calculate hourly BPR
    times using `sample_size * hourly_capacity`, and smooth them against the
    preceding state with `mode_choice_native_smoothing` (normally 0.5).
+   `mode_choice_native_min_speed_kmh` defaults to **2 km/h**: congestion times are
+   capped at `max(free_flow_time, length / minimum_speed)`. Smoothing, loaded
+   warm starts and speed recalibration retain this same bound. Links whose
+   configured free-flow speed is already below the floor are never accelerated.
+   The cap applies in the shared C++ VDF, including initial assignment and
+   persistent probability-based feedback; source caches remain read-only.
 3. Route every alternative on that updated, frozen state. This second pass does
    not add vehicles to its flow vector. Keep its packed paths and dense hourly
    state in the persistent engine for the next refresh. Reduce repeated station

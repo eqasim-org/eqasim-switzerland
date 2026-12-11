@@ -1,5 +1,6 @@
 #pragma once
 #include "graph.h"
+#include "vdf.h"
 #include <array>
 
 namespace native_routing {
@@ -80,8 +81,9 @@ protected:
         #pragma omp parallel for num_threads(s.threads) schedule(static)
         for (size_t a=0; a<flow.size(); ++a) {
             double ratio = g.capacity[a] > 0 ? flow[a] / (s.sample_size * g.capacity[a]) : 0;
-            raw[a] = g.free_time[a] * (1 + s.bpr_alpha * std::pow(ratio, s.bpr_beta));
-            if (std::isfinite(raw[a])) time[a] += s.smoothing * (raw[a] - time[a]);
+            raw[a] = bounded_bpr_time(g.free_time[a], g.length[a], ratio, s.bpr_alpha, s.bpr_beta, s.min_speed);
+            time[a] = bounded_congestion_time(time[a] + s.smoothing * (raw[a] - time[a]),
+                                               g.free_time[a], g.length[a], s.min_speed);
         }
         for (size_t a=0; a<flow.size(); ++a) {
             require(std::isfinite(raw[a]) && std::isfinite(time[a]), "BPR overflow: inspect capacities and demand weights");
@@ -247,8 +249,10 @@ public:
             if (feedback) {
                 warm_state.read(reinterpret_cast<char*>(time.data()),time.size()*sizeof(double));
                 require(bool(warm_state), "Truncated warm-start travel times");
-                for (size_t a=0;a<time.size();++a)
+                for (size_t a=0;a<time.size();++a) {
                     require(std::isfinite(time[a]) && time[a]>=g.free_time[a], "Invalid warm-start travel time");
+                    time[a] = bounded_congestion_time(time[a], g.free_time[a], g.length[a], s.min_speed);
+                }
             }
             if (ids.empty()) {
                 if (feedback) refresh();

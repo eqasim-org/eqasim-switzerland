@@ -8,6 +8,7 @@ DEFAULTS = {
     'mode_choice_native_smoothing': 0.5,
     'mode_choice_native_bpr_alpha': 0.15,
     'mode_choice_native_bpr_beta': 4.0,
+    'mode_choice_native_min_speed_kmh': 2.0,
     'mode_choice_native_monitor_fraction': 0.05,
     'mode_choice_native_truck_max_speed': 80 / 3.6,
     'mode_choice_native_source_path': '',
@@ -41,6 +42,12 @@ def parameters(context):
         value = values[name]
         if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or value <= 0:
             raise ValueError(f'Native routing requires positive finite {name}')
+    speed = values.pop('min_speed_kmh')
+    if isinstance(speed, bool) or not isinstance(speed, (float, int)) or not math.isfinite(speed) or speed <= 0:
+        raise ValueError('mode_choice_native_min_speed_kmh must be positive and finite')
+    values['min_speed'] = speed / 3.6
+    if values['min_speed'] > values['truck_max_speed']:
+        raise ValueError('Minimum congestion speed cannot exceed truck maximum speed')
     alpha = values['bpr_alpha']
     if isinstance(alpha, bool) or not isinstance(alpha, (float, int)) or not math.isfinite(alpha) or alpha < 0:
         raise ValueError('Native routing requires nonnegative finite bpr_alpha')

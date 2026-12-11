@@ -17,14 +17,20 @@ public:
       : Assignment(graph,demand,settings,"","","",true), hourly(initial,initial+24*graph.tail.size()),
         duration(demand.origin.size()), distance(demand.origin.size()), statistics(24*5,0),
         offsets(demand.origin.size()+1,0), reachable(demand.origin.size(),0) {
-        for (size_t i=0;i<hourly.size();++i)
-            require(std::isfinite(hourly[i]) && hourly[i]>=g.free_time[i%g.tail.size()], "Invalid initial hourly state");
+        for (size_t i=0;i<hourly.size();++i) {
+            const size_t a = i % g.tail.size();
+            require(std::isfinite(hourly[i]) && hourly[i]>=g.free_time[a], "Invalid initial hourly state");
+            hourly[i] = bounded_congestion_time(hourly[i], g.free_time[a], g.length[a], s.min_speed);
+        }
         persistent_metric=std::make_unique<CustomizableContractionHierarchyMetric>(cch,routing_weights());
     }
 
     void rescale_times(const std::vector<double>& ratios) {
         #pragma omp parallel for num_threads(s.threads) schedule(static)
-        for (size_t i=0;i<hourly.size();++i) hourly[i]*=ratios[i%ratios.size()];
+        for (size_t i=0;i<hourly.size();++i) {
+            const size_t a = i % ratios.size();
+            hourly[i] = bounded_congestion_time(hourly[i] * ratios[a], g.free_time[a], g.length[a], s.min_speed);
+        }
         cached_class=invalid_id; ++time_version;
     }
     void time_only() { route_parameters.fill(0.); preference_cost.clear(); cached_class=invalid_id; ++time_version; }
