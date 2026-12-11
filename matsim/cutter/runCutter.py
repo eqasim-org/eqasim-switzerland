@@ -3,7 +3,8 @@ from hashlib import sha256
 import os.path
 from pathlib import Path
 import matsim.runtime.eqasim as eqasim
-from matsim.config import active_modes
+from matsim.config import active_modes, tools as config_tools
+from utils.gtfs_router.lemanpass import write_java_tables as write_lemanpass_tables
 from matsim.config.tools import change_params, resolve_output_file
 from synthesis.prepared.tables import implementation_token
 from .file_paths import FilePaths, simulation_root
@@ -12,9 +13,9 @@ from .file_paths import FilePaths, simulation_root
 SUPPORTING_INPUTS = {
     "eqasim.modeParametersPath": "dmc_parameters.yml",
     "eqasim.costParametersPath": "cost_parameters.yml",
-    "ptZones.ptZonesFilePath": "gtfs_zones.csv",
-    "ptZones.sbbDistancesPath": "SBB_all_distances.csv",
-    "ptZones.pricingDescriptionPath": "pricingDescription.xml",
+    **{f"{config_tools.PT_PRICING_MODULE}.{parameter}": filename
+       for parameter, filename in config_tools.PT_PRICING_FILES.items()
+       if filename not in config_tools.TABLE_FILES.values()},
 }
 
 
@@ -74,8 +75,23 @@ def execute(context):
     # The Java cutter builds the mode-choice/pricing injector before scenario assembly.
 
     files = FilePaths(context)
-    for parameter, name in SUPPORTING_INPUTS.items():
-        source = Path(files.get(name)).resolve()
+    # Old exported scenarios may lack the new optional fare tables. Write empty
+    # fallbacks locally; never modify the supplied parent scenario or its cache.
+    pricing_fallback = Path(context.path()) / "pricing_inputs"
+    pricing_fallback.mkdir(exist_ok=True)
+    write_lemanpass_tables(None, pricing_fallback)
+    config_tools.write_empty_pricing_tables(pricing_fallback)
+    optional_pricing = set(config_tools.TABLE_FILES.values())
+    optional_inputs = {f"{config_tools.PT_PRICING_MODULE}.{parameter}": filename
+                       for parameter, filename in config_tools.PT_PRICING_FILES.items()
+                       if filename in optional_pricing}
+    for parameter, name in {**SUPPORTING_INPUTS, **optional_inputs}.items():
+        try:
+            source = Path(files.get(name)).resolve()
+        except (FileNotFoundError, KeyError):
+            if name not in optional_pricing:
+                raise
+            source = pricing_fallback / name
         if not source.is_file():
             raise FileNotFoundError(f"Missing cutter supporting input {parameter}: {source}")
         simulation_inputs[parameter] = str(source)

@@ -1,12 +1,18 @@
-import gzip
 import os
 import re
+import shutil
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 
 import pandas as pd
+import xopen
 
+from matsim.config.tools import resolve_output_file
+
+# The names of the MATSim outputs: they are found also compressed with Zstandard (.zst, the default of MATSim 2026) or
+# not compressed, see output_file
 EVENTS_FILE = "output_events.xml.gz"
 COUNTS_FILE = "pt_passenger_counts.csv.gz"
 EVENTS_COUNTS_FILE = "pt_passenger_counts_from_events.csv.gz"
@@ -20,14 +26,37 @@ _PT_EVENTS = (
 _ATTRIBUTES = re.compile(r'(\w+)="([^"]*)"')
 
 
+def output_file(matsim_output_folder, name):
+    """The output name (e.g. EVENTS_FILE) of the MATSim output folder, .gz, .zst or not compressed; None if missing."""
+    path = resolve_output_file(os.path.join(matsim_output_folder, name), required = False)
+    return path if os.path.isfile(path) else None
+
+
+def grep_lines(path, grep_arguments):
+    """The lines of the (.gz, .zst or not compressed) file that grep keeps (grep -a <grep_arguments>)."""
+    if path.endswith(".zst"):
+        decompress = (["zstd", "-dcq", path] if shutil.which("zstd") else
+                      [sys.executable, "-c", "import sys, zstandard; zstandard.ZstdDecompressor().copy_stream("
+                       "open(sys.argv[1], 'rb'), sys.stdout.buffer)", path])
+    else:
+        decompress = ["gzip", "-dc", path] if path.endswith(".gz") else ["cat", path]
+
+    source = subprocess.Popen(decompress, stdout = subprocess.PIPE)
+    grep   = subprocess.Popen(["grep", "-a", *grep_arguments], stdin = source.stdout, stdout = subprocess.PIPE, text = True)
+    source.stdout.close()
+
+    yield from grep.stdout
+
+    if grep.wait() not in (0, 1) or source.wait() != 0:  # grep exits with 1 when nothing matches
+        raise RuntimeError(f"Could not read {path}")
+
+
 def read_schedule_lines(schedule_path):
     """({stop facility id: name}, {transit line id: name}, {(transit line id, transit route id): 'first stop->last stop'})"""
-    opener = gzip.open if schedule_path.endswith(".gz") else open
-
     stop_names, line_names, route_stops = {}, {}, {}
     line_id = route_id = stops = None
 
-    with opener(schedule_path, "rb") as f:
+    with xopen.xopen(schedule_path, "rb") as f:
         for event, element in ET.iterparse(f, events = ("start", "end")):
             if event == "start":
                 if element.tag == "transitLine":
@@ -53,15 +82,8 @@ def read_schedule_lines(schedule_path):
 
 def _pt_events(events_path):
     # grep keeps about 1% of the lines: much faster than parsing all the events in Python
-    process = subprocess.Popen(
-        f"zcat '{events_path}' | grep -a -E '{_PT_EVENTS}'", shell = True, stdout = subprocess.PIPE, text = True,
-    )
-
-    for line in process.stdout:
+    for line in grep_lines(events_path, ["-E", _PT_EVENTS]):
         yield dict(_ATTRIBUTES.findall(line))
-
-    if process.wait() not in (0, 1):  # grep exits with 1 when nothing matches
-        raise RuntimeError(f"Could not read the events of {events_path}")
 
 
 def count_passengers(events_path):
@@ -96,11 +118,11 @@ def count_passengers(events_path):
 def read_counts_from_events(matsim_output_folder, schedule_path, use_cache = True):
     """The content of pt_passenger_counts.csv.gz, rebuilt from output_events.xml.gz and the transit schedule. The
     result is saved next to the events and reused as long as they are not newer."""
-    events_path = os.path.join(matsim_output_folder, EVENTS_FILE)
+    events_path = output_file(matsim_output_folder, EVENTS_FILE)
     cache_path  = os.path.join(matsim_output_folder, EVENTS_COUNTS_FILE)
 
-    if not os.path.exists(events_path):
-        raise FileNotFoundError(f"{events_path} not found in the MATSim output folder")
+    if events_path is None:
+        raise FileNotFoundError(f"No {EVENTS_FILE} (.gz/.zst) in the MATSim output folder {matsim_output_folder}")
 
     if use_cache and os.path.exists(cache_path) and os.path.getmtime(cache_path) >= os.path.getmtime(events_path):
         print(f"Passenger counts of the events read from {cache_path}")

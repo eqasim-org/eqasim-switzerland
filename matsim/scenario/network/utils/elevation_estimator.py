@@ -316,7 +316,7 @@ class ElevationEstimator:
     def _cache_lock(self, *, exclusive):
         # Keep the lock file's inode stable across atomic CSV replacements.
         os.makedirs(os.path.dirname(self.elevation_file), exist_ok=True)
-        with open(self.elevation_file + ".lock", "a") as stream:
+        with open(self.elevation_file) as stream:
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
             try:
                 yield

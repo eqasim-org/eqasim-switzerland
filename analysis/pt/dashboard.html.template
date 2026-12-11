@@ -1,0 +1,1771 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__REF__ count comparison</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --bg:#fcfcfb; --panel:#f6f5f2; --ink:#0b0b0b; --ink2:#52514e; --grid:#e4e3df; --hover:#efeee9; --accent:#1f4f82;
+          --matsim:#b0242a; --ref:#4a7bb5; --warn:#8a5a00; color-scheme:light; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#1b1b1a; --panel:#232322; --ink:#f2f1ee; --ink2:#aeada8;
+          --grid:#3a3a38; --hover:#2c2c2a; --accent:#8db4e2; --warn:#e0b35a; color-scheme:dark; } }
+  :root[data-theme="dark"] { --bg:#1b1b1a; --panel:#232322; --ink:#f2f1ee; --ink2:#aeada8; --grid:#3a3a38; --hover:#2c2c2a; --accent:#8db4e2; --warn:#e0b35a; color-scheme:dark; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; background:var(--bg); color:var(--ink); font:13px/1.4 system-ui, sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:16px; flex-wrap:wrap; padding:8px 14px; border-bottom:1px solid var(--grid); background:var(--panel); flex:none; }
+  header h1 { font-size:15px; margin:0; }
+  nav.tabs { display:flex; gap:2px; }
+  nav.tabs button { font:inherit; color:var(--ink2); background:none; border:0; border-bottom:2px solid transparent; padding:6px 12px; cursor:pointer; }
+  nav.tabs button:hover { color:var(--ink); }
+  nav.tabs button.on { color:var(--ink); border-bottom-color:var(--accent); font-weight:600; }
+  nav.tabs button:disabled { opacity:0.4; cursor:default; }
+  header .meta { color:var(--ink2); font-size:12px; margin-left:auto; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  header input[type=range] { width:90px; vertical-align:middle; }
+  main { flex:1; min-height:0; position:relative; }
+  section.tab { position:absolute; inset:0; display:none; }
+  section.tab.on { display:flex; }
+  section.split > aside { width:36vw; min-width:340px; display:flex; flex-direction:column; border-right:1px solid var(--grid); }
+  section.split .top { padding:10px 14px; border-bottom:1px solid var(--grid); flex:none; }
+  section.split .graphs { padding:8px 14px 24px; overflow:auto; flex:1; }
+  section.split .map { flex:1; }
+  #tab-overview { overflow:auto; }
+  .page { max-width:1240px; margin:0 auto; padding:14px 16px 40px; width:100%; }
+  @media (max-width: 760px) {
+    section.split { flex-direction:column-reverse; }
+    section.split > aside { width:100%; min-width:0; height:58%; border-right:0; }
+    section.split .map { min-height:42%; }
+    header .meta { margin-left:0; }
+  }
+  h2 { font-size:13px; margin:16px 0 4px; }
+  h3 { font-size:12px; margin:10px 0 2px; }
+  hr.divider { border:0; border-top:2px solid var(--ink2); margin:18px 0 0; opacity:0.6; }
+  select, input[type=text] { width:100%; padding:6px 8px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--grid); border-radius:6px; }
+  input[type=text] { margin-bottom:6px; }
+  label { margin-right:10px; white-space:nowrap; }
+  label.off { opacity:0.45; }
+  .row { margin-top:7px; }
+  .legend { height:10px; border-radius:3px; margin-top:8px; }
+  .legend-labels { display:flex; justify-content:space-between; font-size:11px; color:var(--ink2); gap:8px; }
+  .muted { color:var(--ink2); }
+  .note { color:var(--ink2); font-size:12px; margin:2px 0 6px; }
+  .warn { color:var(--warn); }
+  .key { font-size:12px; }
+  .key span { display:inline-block; width:10px; height:10px; margin:0 4px 0 10px; border-radius:2px; vertical-align:-1px; }
+  .key span:first-child { margin-left:0; }
+  .key span.refname { display:inline; width:auto; height:auto; margin:0; background:none; border-radius:0; }
+  .key span.dash { height:0; border-top:2px dashed var(--ink2); width:14px; border-radius:0; vertical-align:3px; }
+  .key span.band { opacity:0.35; width:14px; }
+  a.link, button.link { color:var(--accent); cursor:pointer; text-decoration:underline; background:none; border:0; padding:0; font:inherit; }
+  figure.chart { margin:4px 0 8px; min-width:0; }
+  figure.chart figcaption { display:flex; justify-content:space-between; align-items:baseline; gap:8px; font-size:12px; font-weight:600; line-height:1.3; }
+  figure.chart .save { flex:none; display:flex; gap:3px; opacity:0.35; transition:opacity .15s; }
+  figure.chart:hover .save, figure.chart .save:focus-within { opacity:1; }
+  figure.chart .save button { font:11px system-ui, sans-serif; color:var(--ink2); background:var(--bg); border:1px solid var(--grid); border-radius:4px; padding:0 5px; cursor:pointer; }
+  figure.chart .key { margin:1px 0 0; font-size:11px; color:var(--ink2); }
+  figure.chart .save button:hover { color:var(--ink); border-color:var(--ink2); }
+  svg text { fill:var(--ink2); font-family:system-ui, sans-serif; }
+  svg .title { fill:var(--ink); font-weight:600; }
+  svg .grid { stroke:var(--grid); stroke-width:1; }
+  svg .zero { stroke:var(--ink2); stroke-width:1; stroke-dasharray:3 3; }
+  svg .hl { fill:var(--hover); }
+  svg .hover:hover { fill:var(--ink); fill-opacity:0.06; }
+  table.t { border-collapse:collapse; font-size:12px; width:100%; font-variant-numeric:tabular-nums; }
+  table.t td, table.t th { padding:2px 6px; text-align:right; }
+  table.t td:first-child, table.t th:first-child { text-align:left; }
+  table.t th { font-weight:600; border-bottom:1px solid var(--grid); vertical-align:bottom; }
+  table.t tr.click { cursor:pointer; }
+  table.t tr.click:hover, table.t tr.sel { background:var(--hover); }
+  table.t th.sort { cursor:pointer; text-decoration:underline dotted; }
+  table.t th.sort.on { color:var(--accent); }
+  .scroll { max-height:520px; overflow:auto; border:1px solid var(--grid); border-radius:6px; }
+  .scroll table.t th { position:sticky; top:0; background:var(--bg); }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; margin:10px 0 6px; }
+  .tile { background:var(--panel); border:1px solid var(--grid); border-radius:8px; padding:8px 12px; }
+  .tile .lab { color:var(--ink2); font-size:12px; }
+  .tile .val { font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .tile .sub { color:var(--ink2); font-size:12px; font-variant-numeric:tabular-nums; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:6px 18px; }
+  .sgrid { display:grid; grid-template-columns:1fr 1fr; gap:4px 8px; }
+  i.dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; vertical-align:0; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns:1fr; } }
+  .controls { display:flex; flex-wrap:wrap; gap:6px 22px; align-items:center; padding:8px 0; border-bottom:1px solid var(--grid); }
+  .controls select { width:auto; min-width:160px; }
+  .empty { padding:40px; color:var(--ink2); max-width:640px; }
+  .tip { font-size:12px; }
+  .profile { font-size:12px; }
+  .profile .pnote { color:var(--ink2); margin:2px 0 4px; }
+  .profile .pkey { display:flex; flex-wrap:wrap; gap:4px 12px; color:var(--ink2); margin-top:4px; align-items:center; }
+  .profile .pkey i { display:inline-block; vertical-align:middle; margin-right:4px; }
+  .profile .pkey .kfill { width:14px; height:8px; border-radius:0 4px 4px 0; background:var(--matsim); }
+  .profile .pkey .ktick { width:2px; height:12px; border-radius:1px; background:var(--ink); }
+  .profile .pgrid { display:grid; grid-template-columns:1fr 1fr; gap:0 16px; }
+  .profile .pdim { margin-top:8px; }
+  .profile .pname { font-weight:600; margin-bottom:2px; }
+  .profile .prow { display:grid; grid-template-columns:minmax(0, 8.5em) 1fr 2.6em; align-items:center; gap:6px; height:18px; }
+  .profile .plab { color:var(--ink2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .profile .ptrack { position:relative; height:8px; border-radius:4px; background:var(--grid); }
+  .profile .pfill { position:absolute; left:0; top:0; bottom:0; border-radius:0 4px 4px 0; background:var(--matsim); }
+  .profile .ptick { position:absolute; top:-3px; bottom:-3px; width:2px; margin-left:-1px; border-radius:1px; background:var(--ink); }
+  .profile .pval { text-align:right; font-variant-numeric:tabular-nums; }
+  .profile .periods label { margin-right:8px; }
+  .square { box-sizing:border-box; border:2px solid #111; display:flex; align-items:center; justify-content:center; text-align:center; font:bold 8px/9px system-ui, sans-serif; color:#fff; text-shadow:0 0 2px #000; }
+</style></head>
+<body>
+<header>
+  <h1>MATSim against <span class="refname"></span></h1>
+  <nav class="tabs" id="tabs">
+    <button data-tab="overview">Overview</button>
+    <button data-tab="stops">Stops</button>
+    <button data-tab="lines">Lines</button>
+    <button data-tab="asym">Asymmetries</button>
+    <button data-tab="transfers">Transfers</button>
+    <button data-tab="trends">Trends</button>
+  </nav>
+  <div class="meta">
+    <label id="variant-box" style="display:none" title="Counts compared with MATSim: the page reloads with the other counts">Counts <select id="variant" style="width:auto;padding:2px 6px"></select></label>
+    <span id="generated"></span>
+    <label title="Opacity of the swisstopo background map">Background <input type="range" id="bg" min="0" max="1" step="0.05" value="0.5"></label>
+  </div>
+</header>
+<main>
+  <!-- ============================================================ overview -->
+  <section class="tab" id="tab-overview"><div class="page" id="ov"></div></section>
+
+  <!-- ============================================================ stops -->
+  <section class="tab split" id="tab-stops">
+    <aside>
+      <div class="top">
+        <input id="s-filter" type="text" placeholder="Search a stop">
+        <div class="row">Show:
+          <label><input type="radio" name="s-measure" value="b" checked> boardings</label>
+          <label><input type="radio" name="s-measure" value="a"> alightings</label>
+          <label><input type="radio" name="s-measure" value="t"> both</label>
+        </div>
+        <div class="row">Colour by:<br>
+          <label><input type="radio" name="s-color" value="ratio" checked> MATSim / <span class="refname"></span></label>
+          <label><input type="radio" name="s-color" value="ref"> <span class="refname"></span> boardings vs alightings</label>
+          <label><input type="radio" name="s-color" value="matsim"> MATSim boardings vs alightings</label>
+        </div>
+        <div class="row" id="s-periods">Hours:</div>
+        <div class="row" style="display:flex;gap:8px;align-items:center"><span>Line:</span><select id="s-line"></select></div>
+        <div class="row" id="s-subs"></div>
+        <div class="row" id="s-layers"></div>
+        <div class="legend" id="s-gradient"></div>
+        <div class="legend-labels" id="s-legend"></div>
+      </div>
+      <div class="graphs" id="s-graphs"></div>
+    </aside>
+    <div class="map" id="s-map"></div>
+  </section>
+
+  <!-- ============================================================ lines -->
+  <section class="tab split" id="tab-lines">
+    <aside>
+      <div class="top">
+        <input id="l-filter" type="text" placeholder="Filter the lines">
+        <select id="l-line"></select>
+        <div class="row">Colour by:
+          <label><input type="radio" name="l-color" value="ratio" checked> MATSim / <span class="refname"></span></label>
+          <label><input type="radio" name="l-color" value="matsim"> MATSim</label>
+          <label><input type="radio" name="l-color" value="ref"> <span class="refname"></span></label>
+        </div>
+        <div class="row">Stops:
+          <label><input type="radio" name="l-measure" value="boardings" checked> boardings</label>
+          <label><input type="radio" name="l-measure" value="alightings"> alightings</label>
+          <label><input type="radio" name="l-measure" value="both"> both</label>
+          <label><input type="checkbox" id="l-numbers"> numbers on the map</label>
+        </div>
+        <div class="row key"><span style="background:var(--matsim)"></span>MATSim<span style="background:var(--ref)"></span><span class="refname"></span></div>
+        <div id="l-summary" class="row"></div>
+        <div class="legend" id="l-gradient"></div>
+        <div class="legend-labels" id="l-legend"></div>
+      </div>
+      <div class="graphs" id="l-graphs"></div>
+    </aside>
+    <div class="map" id="l-map"></div>
+  </section>
+
+  <!-- ============================================================ asymmetries -->
+  <section class="tab split" id="tab-asym">
+    <aside>
+      <div class="top">
+        <input id="a-filter" type="text" placeholder="Filter the lines">
+        <select id="a-line"></select>
+        <div class="row">Data:
+          <label><input type="radio" name="a-source" value="ref" checked> <span class="refname"></span></label>
+          <label><input type="radio" name="a-source" value="matsim"> MATSim</label>
+          <label><input type="checkbox" id="a-all"> All the lines</label>
+        </div>
+        <div class="row" id="a-periods">Period:</div>
+        <div class="row">Colour the connections by:<br>
+          <label><input type="radio" name="a-color" value="direction" checked> busier direction</label>
+          <label id="a-uphill-label"><input type="radio" name="a-color" value="uphill"> uphill / downhill</label>
+          <label><input type="radio" name="a-color" value="tidal"> morning / evening reversal</label>
+        </div>
+        <div class="row"><label><input type="checkbox" id="a-stops" checked> Stops: boardings / alightings</label></div>
+        <div class="legend" id="a-gradient"></div>
+        <div class="legend-labels" id="a-legend"></div>
+        <div class="legend" id="a-stop-gradient"></div>
+        <div class="legend-labels" id="a-stop-legend"></div>
+      </div>
+      <div class="graphs" id="a-graphs"></div>
+    </aside>
+    <div class="map" id="a-map"></div>
+  </section>
+
+  <!-- ============================================================ transfers (MATSim only) -->
+  <section class="tab split" id="tab-transfers">
+    <aside>
+      <div class="top">
+        <input id="t-filter" type="text" placeholder="Search a station">
+        <div class="row" id="t-periods">Hours:</div>
+        <div class="row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>Line:</span><select id="t-line" style="width:auto;min-width:120px"></select>
+          <label><input type="radio" name="t-role" value="any" checked> either</label>
+          <label><input type="radio" name="t-role" value="from"> alighting from</label>
+          <label><input type="radio" name="t-role" value="to"> boarding</label></div>
+        <div class="row" style="display:flex;gap:8px;align-items:center"><span>Modes:</span><select id="t-from" style="width:auto"></select><span>→</span><select id="t-to" style="width:auto"></select></div>
+        <div class="row"><label><input type="checkbox" id="t-links" checked> Walks to another station <span style="display:inline-block;width:22px;height:4px;border-radius:2px;background:#0b8a8f;vertical-align:middle"></span></label></div>
+        <div class="legend" id="t-gradient"></div>
+        <div class="legend-labels" id="t-legend"></div>
+      </div>
+      <div class="graphs" id="t-graphs"></div>
+    </aside>
+    <div class="map" id="t-map"></div>
+  </section>
+
+  <!-- ============================================================ trends (annual passengers of the operator) -->
+  <section class="tab" id="tab-trends"><div class="page" id="tr"></div></section>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+"use strict";
+const DATA = __DATA__;
+// the counts compared (variants, e.g. TPG 2025 and TPG 2024) are chosen in the header: the page reloads with the variant
+// at the end of the address (#tab/argument~variant); the transfers (MATSim only) are the same for all
+const [HASH, HASH_VARIANT] = decodeURIComponent(location.hash.slice(1)).split("~");
+const VARIANT = DATA.order.includes(HASH_VARIANT) ? HASH_VARIANT : DATA.order[0];
+const CURRENT = VARIANT != null ? DATA.variants[VARIANT] : {};
+const ST = CURRENT.stops || null, LN = CURRENT.lines || null;
+const REF = VARIANT != null ? DATA.labels[VARIANT] : "__REF__", TILE_URL = "__TILE_URL__";
+
+// ================================================================ shared helpers
+const byId = id => document.getElementById(id);
+const sum = a => a.reduce((s, v) => s + v, 0);
+const fmt = v => v == null || !isFinite(v) ? "–" : Math.round(v).toLocaleString("en");
+const fmt2 = v => v == null || !isFinite(v) ? "–" : v.toFixed(2);
+const pctOf = (m, r) => r > 0 && m != null ? Math.round(100 * m / r) + " %" : "–";
+const ratioOf = (m, r) => (r > 0 && m != null) ? m / r : null;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const checked = name => document.querySelector(`input[name=${name}]:checked`).value;
+const HOURS24 = Array.from({length: 24}, (_, h) => h);
+const HOUR_LABELS = HOURS24.map(String);
+const range = (a, b) => Array.from({length: b - a + 1}, (_, i) => a + i);
+const byNumber = (a, b) => String(a).localeCompare(String(b), "en", {numeric: true});
+const MATSIM = "#b0242a", REFC = "#4a7bb5", NEUTRAL = "#a9a8a3";
+const SRC_COLOR = {ref: REFC, matsim: MATSIM}, SRC_NAME = {ref: REF, matsim: "MATSim"};
+const SUBMODE_ORDER = ["metro", "LEB", "train", "tram", "bus", "funicular", "cable car", "ferry"];
+const store = {get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+               set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }};
+
+function hex(c) { return [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)); }
+function mix(c1, c2, t) { const a = hex(c1), b = hex(c2); return "#" + a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, "0")).join(""); }
+// MATSim / reference: blue where MATSim misses demand (< 1), grey, red where MATSim has too much (> 1); 1/4 and 4 give the full colour
+function ratioColor(r) {
+  if (r == null || !isFinite(r) || r <= 0) return r === 0 ? REFC : "#9a9994";
+  const p = 0.5 + 0.5 * Math.max(-1, Math.min(1, Math.log2(r) / 2));
+  return p < 0.5 ? mix(REFC, NEUTRAL, p * 2) : mix(NEUTRAL, MATSIM, (p - 0.5) * 2);
+}
+const ratioDot = r => `<i class="dot" style="background:${ratioColor(r)}"></i>`;
+const RATIO_RAMP = "linear-gradient(to right, " + [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1].map(t => ratioColor(Math.pow(2, 2 * t))).join(",") + ")";
+const RATIO_LABELS = "<span>&le; 1/4 (MATSim misses demand)</span><span>1</span><span>&ge; 4 (MATSim too high)</span>";
+// boardings vs alightings: teal = more boardings, magenta = more alightings
+const TEAL = "#1b7f7a", MAGENTA = "#a8327a", MID = "#c9c8c3", FLAT = "#a9a8a3";
+const balance = (b, a) => b + a > 0 ? (b - a) / (b + a) : null;
+const diverging = (v, neg, pos, strong) => v == null ? FLAT : v < 0 ? mix(MID, neg, Math.min(1, -v / strong)) : mix(MID, pos, Math.min(1, v / strong));
+
+// ---------------------------------------------------------------- SVG charts
+function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
+const KEY_STYLE = {band: "band"};
+// series: [{name, color, kind: "line" | "bar" | "band", values, lo, hi (band), dash, marker: "square" | "circle"}]
+// opts: lo, hi, symmetric, tick, zero, base (bars start), hours (labels 0-23), highlight ([first, last] index shaded), height, bottom,
+//       stacked (the bar series stacked in one bar per label), barMax (widest bar, px),
+//       width, context (what the chart is about, added to the title of a saved image), exportTitle (title of a saved image when title is empty)
+// The title is an HTML caption, so that it wraps; the chart can be saved as PNG or SVG with its full title and its legend.
+function chart(title, labels, series, opts = {}) {
+  const W = opts.width || 600, H = opts.height || 220, L0 = W < 400 ? 40 : 54, R0 = 8, T0 = 10, B0 = opts.bottom ?? 86;
+  const stackedBars = opts.stacked ? series.filter(s => s.kind === "bar" && s.values) : [];
+  const stackTotals = labels.map((_, i) => sum(stackedBars.map(s => s.values[i] || 0)));
+  const vals = [...series.flatMap(s => s.kind === "band" ? [...(s.lo || []), ...(s.hi || [])] : (s.values || [])), ...stackTotals].filter(v => v != null && isFinite(v));
+  let lo = opts.lo, hi = opts.hi;
+  if (opts.symmetric) { const m = niceMax(Math.max(1, ...vals.map(Math.abs))); lo = lo ?? -m; hi = hi ?? m; }
+  const min = Math.min(0, ...vals);
+  lo = lo ?? (min < 0 ? -niceMax(-min) : 0); hi = hi ?? niceMax(Math.max(...vals, 4));   // at least 0-4: whole ticks
+  const tick = opts.tick || fmt;
+  const y = v => T0 + (H - T0 - B0) * (1 - (v - lo) / (hi - lo || 1));
+  const n = labels.length, step = (W - L0 - R0) / Math.max(n, 1), x = i => L0 + step * (i + 0.5);
+  let out = "";
+  if (opts.highlight) { const [a, b] = opts.highlight; out += `<rect class="hl" x="${L0 + step * a}" y="${T0}" width="${step * (b - a + 1)}" height="${H - T0 - B0}"/>`; }
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi - lo) * i / 4;
+    out += `<line class="grid" x1="${L0}" x2="${W - R0}" y1="${y(v)}" y2="${y(v)}"/><text x="${L0 - 4}" y="${y(v) + 3}" font-size="9" text-anchor="end">${tick(v)}</text>`;
+  }
+  if (opts.zero != null) out += `<line class="zero" x1="${L0}" x2="${W - R0}" y1="${y(opts.zero)}" y2="${y(opts.zero)}"/>`;
+  const bars = series.filter(s => s.kind === "bar" && s.values);
+  const bw = Math.max(1, Math.min(opts.barMax || 12, step * 0.8 / Math.max(opts.stacked ? 1 : bars.length, 1) - 2));
+  const stackBase = labels.map(() => 0);
+  const base = opts.base ?? Math.max(lo, 0);
+  for (const s of series) {
+    if (s.kind === "band") {
+      if (!s.lo || !s.hi) continue;
+      const top = s.hi.map((v, i) => `${x(i)},${y(v)}`), bottom = s.lo.map((v, i) => `${x(i)},${y(v)}`).reverse();
+      out += `<polygon points="${top.concat(bottom).join(" ")}" fill="${s.color}" fill-opacity="0.2" stroke="none"/>`;
+    } else if (s.kind === "bar") {
+      if (!s.values) continue;
+      const bi = bars.indexOf(s);
+      s.values.forEach((v, i) => {
+        if (v == null) return;
+        if (opts.stacked) {
+          if (!v) return;
+          const y0 = stackBase[i], y1 = y0 + v; stackBase[i] = y1;
+          out += `<rect x="${x(i) - bw / 2}" y="${y(y1)}" width="${bw}" height="${Math.max(0.5, y(y0) - y(y1))}" fill="${s.color}"><title>${esc(labels[i])}: ${esc(s.name)} ${tick(v)}</title></rect>`;
+          return;
+        }
+        const bx = x(i) + (bi - (bars.length - 1) / 2) * (bw + 2) - bw / 2;
+        out += `<rect x="${bx}" y="${Math.min(y(v), y(base))}" width="${bw}" height="${Math.max(1, Math.abs(y(v) - y(base)))}" rx="2" fill="${s.color}"><title>${esc(labels[i])}: ${esc(s.name)} ${tick(v)}</title></rect>`;
+      });
+    } else if (s.values) {
+      let path = "";
+      s.values.forEach((v, i) => { if (v != null) path += (path && s.values[i - 1] != null ? " L" : " M") + `${x(i)},${y(v)}`; });
+      out += `<path d="${path}" fill="none" stroke="${s.color}" stroke-width="2"${s.dash ? ' stroke-dasharray="5 3"' : ""}/>`;
+      if (s.marker && n <= 48) s.values.forEach((v, i) => {
+        if (v == null) return;
+        out += s.marker === "square" ? `<rect x="${x(i) - 2.5}" y="${y(v) - 2.5}" width="5" height="5" fill="${s.color}"/>` : `<circle cx="${x(i)}" cy="${y(v)}" r="2.8" fill="${s.color}"/>`;
+      });
+    }
+  }
+  if (n <= 60) labels.forEach((t, i) => {
+    if (opts.hours || opts.flatLabels) { if (step >= 14 || i % 3 === 0) out += `<text x="${x(i)}" y="${H - B0 + 12}" font-size="9" text-anchor="middle">${esc(t)}</text>`; }
+    else out += `<text x="${x(i)}" y="${H - B0 + 10}" font-size="8" text-anchor="end" transform="rotate(-60 ${x(i)} ${H - B0 + 10})">${esc(t)}</text>`;
+  });
+  // one hover column per category, with all the values
+  const shown = series.filter(s => s.kind !== "band" && s.values);
+  if (shown.length) labels.forEach((t, i) => {
+    const lines = shown.map(s => `${s.name}: ${s.values[i] == null ? "–" : tick(s.values[i])}`);
+    series.filter(s => s.kind === "band" && s.lo).forEach(s => lines.push(`${s.name}: ${tick(s.lo[i])} – ${tick(s.hi[i])}`));
+    out += `<rect class="hover" x="${L0 + step * i}" y="${T0}" width="${step}" height="${H - T0 - B0}" fill="transparent"><title>${esc((opts.hours ? t + " h" : t) + "\n" + lines.join("\n"))}</title></rect>`;
+  });
+  if (!vals.some(v => v !== 0)) out += `<text x="${(W + L0) / 2}" y="${(H - B0 + T0) / 2}" font-size="11" text-anchor="middle">no passengers</text>`;
+  const full = [opts.context, title || opts.exportTitle].filter(Boolean).join(" – ");
+  const items = series.filter(s => s.kind === "band" ? s.lo : s.values).map(s => [s.color, s.name, s.kind === "band" ? "band" : s.dash ? "dash" : ""]);
+  return `<figure class="chart" data-meta="${esc(JSON.stringify({title: full, items}))}"><figcaption><span>${esc(title)}</span>` +
+    `<span class="save"><button data-save="png" title="Save as PNG, with the title and the legend">PNG</button><button data-save="svg" title="Save as SVG, with the title and the legend">SVG</button></span></figcaption>` +
+    (items.length ? key(items) : "") + `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(full)}">${out}</svg></figure>`;
+}
+
+// ---------------------------------------------------------------- saving a chart: title, legend and chart in one image
+function wrapText(text, width) {
+  const lines = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    if (line && (line + " " + word).length > width) { lines.push(line); line = word; } else line = line ? line + " " + word : word;
+  }
+  return line ? [...lines, line] : lines;
+}
+function download(blob, name) {
+  const a = document.createElement("a"), url = URL.createObjectURL(blob);
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+function saveChart(fig, kind) {
+  const meta = JSON.parse(fig.dataset.meta), src = fig.querySelector("svg"), vb = src.viewBox.baseVal, W = vb.width;
+  const clone = src.cloneNode(true), from = src.querySelectorAll("*"), to = clone.querySelectorAll("*");
+  const props = ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-dasharray", "opacity", "font-size", "font-family", "font-weight"];
+  from.forEach((el, i) => { const cs = getComputedStyle(el); props.forEach(p => to[i].style.setProperty(p, cs.getPropertyValue(p))); });
+  clone.querySelectorAll("rect.hover, title").forEach(el => el.remove());
+  const root = getComputedStyle(document.documentElement), color = n => root.getPropertyValue(n).trim();
+  const font = 'font-family="system-ui, sans-serif"', fontSize = W < 400 ? 11 : 13;
+  let head = "", y = 6 + fontSize;
+  for (const line of wrapText(meta.title || "chart", Math.floor((W - 20) / (fontSize * 0.55)))) {
+    head += `<text x="10" y="${y}" font-size="${fontSize}" font-weight="600" fill="${color("--ink")}" ${font}>${esc(line)}</text>`;
+    y += fontSize + 4;
+  }
+  let x = 10;
+  y += 4;
+  for (const [c, name, style] of meta.items) {
+    const w = 24 + name.length * 5.6;
+    if (x + w > W - 10 && x > 10) { x = 10; y += 15; }
+    head += style === "dash" ? `<line x1="${x}" x2="${x + 14}" y1="${y - 4}" y2="${y - 4}" stroke="${c}" stroke-width="2" stroke-dasharray="4 2"/>`
+                             : `<rect x="${x}" y="${y - 9}" width="${style === "band" ? 14 : 10}" height="10" rx="2" fill="${c}"${style === "band" ? ' fill-opacity="0.3"' : ""}/>`;
+    head += `<text x="${x + 18}" y="${y}" font-size="10" fill="${color("--ink2")}" ${font}>${esc(name)}</text>`;
+    x += w;
+  }
+  const top = y + 8, H = top + vb.height;
+  ["x", "y", "width", "height"].forEach((k, i) => clone.setAttribute(k, [0, top, W, vb.height][i]));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="100%" height="100%" fill="${color("--bg")}"/>` +
+    head + new XMLSerializer().serializeToString(clone) + `</svg>`;
+  const name = (meta.title || "chart").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 90);
+  const blob = new Blob([svg], {type: "image/svg+xml"});
+  if (kind === "svg") return download(blob, name + ".svg");
+  const img = new Image(), url = URL.createObjectURL(blob), scale = 3;
+  img.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = W * scale; canvas.height = H * scale;
+    const g = canvas.getContext("2d");
+    g.scale(scale, scale); g.drawImage(img, 0, 0, W, H);
+    URL.revokeObjectURL(url);
+    canvas.toBlob(png => download(png, name + ".png"), "image/png");
+  };
+  img.src = url;
+}
+document.addEventListener("click", e => {
+  const button = e.target.closest("button[data-save]");
+  if (button) { e.stopPropagation(); saveChart(button.closest("figure.chart"), button.dataset.save); }
+}, true);
+const hourChart = (title, series, opts = {}) => chart(title, HOUR_LABELS, series, {height: 190, bottom: 24, hours: true, ...opts});
+// half-width hour chart of a side panel
+const smallHourChart = (title, series, opts = {}) => hourChart(title, series, {width: 300, height: 170, ...opts});
+const key = items => `<div class="key">${items.map(([color, name, style]) =>
+  `<span class="${style || ""}" style="${style === "dash" ? "border-color:" + color : "background:" + color}"></span>${esc(name)}`).join("")}</div>`;
+const CI_Z = 1.96;
+// series of a reference (mean and 95 % interval) and MATSim for one measure; v: {mean[], var[], matsim[]}
+// without var (the counts per direction of the line comparison): no interval
+function compareSeries(v) {
+  const sd = v.var ? v.var.map(x => Math.sqrt(Math.max(x, 0))) : null;
+  return [
+    ...(sd ? [{kind: "band", color: REFC, name: `${REF} 95 % interval`, lo: v.mean.map((m, i) => Math.max(0, m - CI_Z * sd[i])), hi: v.mean.map((m, i) => m + CI_Z * sd[i])}] : []),
+    {kind: "line", color: REFC, name: `${REF} (mean)`, values: v.mean, marker: "square"},
+    {kind: "line", color: MATSIM, name: "MATSim (scaled)", values: v.matsim, marker: "circle"},
+  ];
+}
+function sortableHeader(cols, sortKey, view) {
+  return "<tr>" + cols.map(([k, name, title]) => k ? `<th class="sort${k === sortKey ? " on" : ""}" data-view="${view}" data-sort="${k}"${title ? ` title="${esc(title)}"` : ""}>${name}</th>` : `<th>${name}</th>`).join("") + "</tr>";
+}
+
+// ---------------------------------------------------------------- maps
+let bgOpacity = +(store.get("pt-dashboard-bg") ?? 0.5);
+const TILES = [];
+function makeMap(id) {
+  // a view from the start: the lanes of the lines tab are offset with the zoom level
+  const points = ST ? ST.stops.map(s => [s.y, s.x]) : LN ? Object.values(LN.lines).flatMap(d => Object.values(d.stops).map(p => [p[1], p[2]]))
+               : DATA.transfers ? DATA.transfers.stations.filter(s => s[4] && s[2] != null).map(s => [s[2], s[3]]) : [];
+  const center = points.length ? [sum(points.map(p => p[0])) / points.length, sum(points.map(p => p[1])) / points.length] : [46.5, 6.6];
+  const map = L.map(id, {preferCanvas: true}).setView(center, 13);
+  const tiles = L.tileLayer(TILE_URL, {attribution: '&copy; <a href="https://www.swisstopo.admin.ch/">swisstopo</a>', maxZoom: 19, opacity: bgOpacity}).addTo(map);
+  TILES.push(tiles);
+  return map;
+}
+byId("bg").value = bgOpacity;
+byId("bg").addEventListener("input", e => { bgOpacity = +e.target.value; TILES.forEach(t => t.setOpacity(bgOpacity)); store.set("pt-dashboard-bg", bgOpacity); });
+function squareIcon(side, color, text) {
+  return L.divIcon({className: "", iconSize: [side, side], iconAnchor: [side / 2, side / 2],
+    html: `<div class="square" style="width:${side}px;height:${side}px;background:${color};opacity:0.9">${text || ""}</div>`});
+}
+
+// ================================================================ stop data (overview and stops tab)
+// a stop: {k, c (code), n (name), s (submode), y, x, h: [ref boardings, var, ref alightings, var, MATSim boardings, MATSim alightings] x 24,
+//          l: {line: same arrays}}
+const STOPS = ST ? ST.stops : [];
+const WINDOW = ST ? ST.hours : [6, 22];
+const PERIODS = {window: [`${WINDOW[0]}–${WINDOW[1] + 1} h`, range(WINDOW[0], WINDOW[1])], am: ["6–9 h", [6, 7, 8]], pm: ["16–19 h", [16, 17, 18]],
+                 all: ["0–24 h", HOURS24], hour: ["one hour", null]};
+const STOP_LINES = [...new Set(STOPS.flatMap(s => Object.keys(s.l)))].sort(byNumber);
+const SUBMODES = [...new Set(STOPS.map(s => s.s).filter(Boolean))].sort((a, b) => (SUBMODE_ORDER.indexOf(a) + 1 || 99) - (SUBMODE_ORDER.indexOf(b) + 1 || 99));
+const arraysOf = (s, line) => line ? s.l[line] || null : s.h;
+// sums over the hours: {rb, vb, ra, va, mb, ma}
+function totals(arrays, hours) {
+  const t = {rb: 0, vb: 0, ra: 0, va: 0, mb: 0, ma: 0};
+  if (!arrays) return t;
+  const keys = ["rb", "vb", "ra", "va", "mb", "ma"];
+  for (const h of hours) keys.forEach((k, i) => t[k] += arrays[i][h]);
+  return t;
+}
+const measureOf = (t, m) => m === "b" ? {ref: t.rb, v: t.vb, matsim: t.mb} : m === "a" ? {ref: t.ra, v: t.va, matsim: t.ma} : {ref: t.rb + t.ra, v: t.vb + t.va, matsim: t.mb + t.ma};
+// hourly sums of a set of stops: arrays like a stop
+function sumArrays(stops, line) {
+  const out = Array.from({length: 6}, () => Array(24).fill(0));
+  for (const s of stops) { const a = arraysOf(s, line); if (a) a.forEach((v, i) => v.forEach((x, h) => out[i][h] += x)); }
+  return out;
+}
+const interval = (mean, v) => [Math.max(0, mean - CI_Z * Math.sqrt(Math.max(v, 0))), mean + CI_Z * Math.sqrt(Math.max(v, 0))];
+
+// ================================================================ tabs
+const VIEWS = {};
+let activeTab = null;
+const STATE = {line: null};   // the line selected in the lines and asymmetries tabs
+function go(tab, arg) {
+  if (!VIEWS[tab] || !VIEWS[tab].available) return;
+  activeTab = tab;
+  document.querySelectorAll("section.tab").forEach(s => s.classList.toggle("on", s.id === "tab-" + tab));
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  VIEWS[tab].show(arg);
+  try { history.replaceState(null, "", "#" + tab + (arg != null ? "/" + encodeURIComponent(arg) : "") + (DATA.order.length > 1 ? "~" + VARIANT : "")); } catch (e) {}
+}
+document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => go(b.dataset.tab)));
+document.addEventListener("click", e => {
+  const link = e.target.closest("[data-go]");
+  if (link) { e.preventDefault(); e.stopPropagation(); go(link.dataset.go, link.dataset.arg); }
+}, true);
+const goLink = (tab, arg, text) => VIEWS[tab] && VIEWS[tab].available && (tab !== "lines" && tab !== "asym" || LN.lines[arg])
+  ? `<button class="link" data-go="${tab}" data-arg="${esc(arg)}">${text}</button>` : "";
+
+// ================================================================ overview
+VIEWS.overview = (() => {
+  const available = !!ST;
+  let built = false, line = "", sortKey = "rb", allDay = true;
+  const subs = new Set(SUBMODES);
+
+  function scopeStops() { return STOPS.filter(s => !s.s || subs.has(s.s)); }
+
+  function render() {
+    const stops = scopeStops(), arr = sumArrays(stops, line || null);
+    const hours = allDay ? HOURS24 : range(WINDOW[0], WINDOW[1]), t = totals(arr, hours);
+    const hl = allDay ? null : WINDOW;
+    const scope = line ? `line ${esc(line)}` : "all the counted lines";
+    const ib = interval(t.rb, t.vb), ia = interval(t.ra, t.va);
+    const tile = (lab, val, sub, title) => `<div class="tile"${title ? ` title="${esc(title)}"` : ""}><div class="lab">${lab}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
+    let html = `<div class="tiles">` +
+      tile("Boardings per day", `${pctOf(t.mb, t.rb)}`, `MATSim ${fmt(t.mb)} / ${REF} ${fmt(t.rb)}<br>${REF} 95 %: ${fmt(ib[0])} – ${fmt(ib[1])}`) +
+      tile("Alightings per day", `${pctOf(t.ma, t.ra)}`, `MATSim ${fmt(t.ma)} / ${REF} ${fmt(t.ra)}<br>${REF} 95 %: ${fmt(ia[0])} – ${fmt(ia[1])}`) +
+      `</div><div class="note">${stops.length} stops of the perimeter, ${scope}; daily figures over ${allDay ? "0–24 h" : PERIODS.window[0]}.${ST.note ? " " + esc(ST.note) : ""}</div>`;
+
+    const series = i => ({mean: arr[2 * i], var: arr[2 * i + 1], matsim: arr[4 + i]});
+    const ctx = `MATSim against ${REF}${SUBMODES.length > 1 && subs.size < SUBMODES.length ? " (" + [...subs].join(", ") + ")" : ""}`;
+    html += `<div class="grid2">` +
+      hourChart(`Boardings per hour – ${line ? "line " + line : "perimeter"}`, compareSeries(series(0)), {height: 260, highlight: hl, context: ctx}) +
+      hourChart(`Alightings per hour – ${line ? "line " + line : "perimeter"}`, compareSeries(series(1)), {height: 260, highlight: hl, context: ctx}) + `</div>`;
+    html += linesTable(stops, hours) + extraTables() + notes();
+    byId("ov-body").innerHTML = html;
+  }
+
+  function linesTable(stops, hours) {
+    const rows = STOP_LINES.map(name => {
+      const t = totals(sumArrays(stops, name), hours);
+      return {name, ...t, qb: ratioOf(t.mb, t.rb), qa: ratioOf(t.ma, t.ra)};
+    }).filter(r => r.rb + r.ra + r.mb + r.ma > 0);
+    const desc = ["rb", "ra", "mb", "ma"].includes(sortKey);
+    const dev = v => v == null ? -1 : Math.abs(Math.log(v));
+    rows.sort((a, b) => sortKey === "name" ? byNumber(a.name, b.name) : desc ? b[sortKey] - a[sortKey] : dev(b[sortKey]) - dev(a[sortKey]));
+    const cols = [["name", "line"], ["rb", `${REF}<br>boardings`], ["ra", `${REF}<br>alightings`],
+                  ["mb", "MATSim<br>boardings"], ["ma", "MATSim<br>alightings"],
+                  ["qb", "MATSim / " + REF + "<br>boardings"], ["qa", "MATSim / " + REF + "<br>alightings"], [null, ""]];
+    const ratioCell = v => `<td>${v == null ? "" : ratioDot(v)}${fmt2(v)}</td>`;
+    return `<h2>Lines (${rows.length})</h2><div class="note">Sums over the stops of the perimeter. Click a line to show it in the charts above; sorted by the underlined column (ratios: furthest from 1 first).</div>` +
+      `<div class="scroll"><table class="t">${sortableHeader(cols, sortKey, "overview")}` +
+      `<tr class="click${line ? "" : " sel"}" data-ov-line=""><td><b>All lines</b></td><td colspan="7"></td></tr>` +
+      rows.map(r => `<tr class="click${r.name === line ? " sel" : ""}" data-ov-line="${esc(r.name)}"><td>${esc(r.name)}</td><td>${fmt(r.rb)}</td><td>${fmt(r.ra)}</td>` +
+        `<td>${fmt(r.mb)}</td><td>${fmt(r.ma)}</td>${ratioCell(r.qb)}${ratioCell(r.qa)}` +
+        `<td>${goLink("lines", r.name, "map")} ${goLink("stops", r.name, "stops")}</td></tr>`).join("") + `</table></div>`;
+  }
+
+  function extraTables() {
+    let html = "";
+    if (ST.sbb && ST.sbb.length) {
+      const rows = ST.sbb.slice().sort((a, b) => b.ref - a.ref);
+      html += `<h2>SBB train stations (${rows[0].year}, boardings + alightings, all lines)</h2><div class="note">The SBB frequencies are not split into boardings and alightings.</div>` +
+        `<div class="scroll" style="max-height:320px"><table class="t"><tr><th>station</th><th>SBB</th><th>MATSim</th><th>MATSim / SBB</th></tr>` +
+        rows.map(r => `<tr><td>${esc(r.n)}</td><td>${fmt(r.ref)}</td><td>${fmt(r.matsim)}</td><td>${ratioDot(ratioOf(r.matsim, r.ref))}${fmt2(ratioOf(r.matsim, r.ref))}</td></tr>`).join("") + `</table></div>`;
+    }
+    if (ST.border && ST.border.length) {
+      html += `<h2>Léman Express load at the border (Lemanis 2024)</h2><div class="note">Passengers on board when the trains cross the border, per line and direction (CH: towards Switzerland, F: towards France).</div>` +
+        `<table class="t"><tr><th>line</th><th>direction</th><th>Lemanis</th><th>MATSim</th><th>MATSim / Lemanis</th></tr>` +
+        ST.border.map(r => `<tr><td>${esc(r.line)}</td><td>${esc(r.direction)}</td><td>${fmt(r.ref)}</td><td>${fmt(r.matsim)}</td><td>${ratioDot(ratioOf(r.matsim, r.ref))}${fmt2(ratioOf(r.matsim, r.ref))}</td></tr>`).join("") + `</table>`;
+    }
+    if (ST.lemanis && ST.lemanis.stops.length) {
+      const rows = ST.lemanis.stops.map(s => ({n: s.n, rb: sum(s.p[0]), ra: sum(s.p[2]), mb: sum(s.p[4]), ma: sum(s.p[5])})).sort((a, b) => b.rb - a.rb);
+      html += `<h2>Léman Express stops (Lemanis 2022)</h2><table class="t"><tr><th>stop</th><th>Lemanis boardings</th><th>Lemanis alightings</th><th>MATSim boardings</th><th>MATSim alightings</th></tr>` +
+        rows.map(r => `<tr><td>${esc(r.n)}</td><td>${fmt(r.rb)}</td><td>${fmt(r.ra)}</td><td>${fmt(r.mb)}</td><td>${fmt(r.ma)}</td></tr>`).join("") + `</table>`;
+    }
+    return html;
+  }
+
+  function notes() {
+    return `<h2>About the figures</h2><ul class="note">
+      <li>${REF}: mean over the working days (Monday to Friday) of its year; the 95 % interval is 1.96 standard deviations of the day-to-day variation, summed over the stops, lines and hours as if they were independent.</li>
+      <li>MATSim: passenger counts of the simulation divided by the sample size. The hours after midnight of the simulated day are moved to the morning hours (night_hours).</li>
+      <li>Only the stops with enough counted passengers are compared (min_stop_avg_events, min_stop_active_hours); the lines are matched by name.</li>
+      <li>Every tab keeps boardings and alightings apart: tab Stops for the stops and the lines at a stop, tab Lines for the flows along the lines.</li></ul>`;
+  }
+
+  function build() {
+    const subsHtml = SUBMODES.length > 1 ? `<span>Modes: ${SUBMODES.map(s => `<label><input type="checkbox" data-ov-sub="${esc(s)}" checked> ${esc(s)}</label>`).join("")}</span>` : "";
+    byId("ov").innerHTML = `<div class="controls">
+        <span style="display:flex;gap:6px;align-items:center">Line: <select id="ov-line"><option value="">All lines</option>${STOP_LINES.map(l => `<option>${esc(l)}</option>`).join("")}</select></span>
+        ${subsHtml}
+        <span>Daily figures over: <label><input type="radio" name="ov-hours" value="all" checked> 0–24 h</label><label><input type="radio" name="ov-hours" value="window"> ${PERIODS.window[0]}</label></span>
+      </div><div id="ov-body"></div>`;
+    byId("ov-line").addEventListener("change", e => { line = e.target.value; render(); });
+    document.querySelectorAll("input[data-ov-sub]").forEach(el => el.addEventListener("change", () => { el.checked ? subs.add(el.dataset.ovSub) : subs.delete(el.dataset.ovSub); render(); }));
+    document.querySelectorAll("input[name=ov-hours]").forEach(el => el.addEventListener("change", () => { allDay = checked("ov-hours") === "all"; render(); }));
+    byId("ov").addEventListener("click", e => {
+      const th = e.target.closest("th.sort[data-view=overview]"), row = e.target.closest("tr[data-ov-line]");
+      if (th) { sortKey = th.dataset.sort; render(); }
+      else if (row && !e.target.closest("button")) { line = row.dataset.ovLine; byId("ov-line").value = line; render(); byId("tab-overview").scrollTo({top: 0, behavior: "smooth"}); }
+    });
+    built = true;
+  }
+
+  return {available, show(arg) { if (!built) build(); if (arg != null && STOP_LINES.includes(arg)) { line = arg; byId("ov-line").value = arg; } render(); }};
+})();
+
+// ================================================================ stops
+VIEWS.stops = (() => {
+  const available = !!ST;
+  let map = null, layer = null, selection = null, stopLine = null, sortKey = "ref", single = 8;
+  const subs = new Set(SUBMODES), layersOn = {sbb: true, border: true, lemanis: true};
+  const LOW_DATA = 5;
+
+  function hours() { const p = checked("s-period"); return p === "hour" ? [single] : PERIODS[p][1]; }
+  function periodName() { const p = checked("s-period"); return p === "hour" ? `${single}–${single + 1} h` : PERIODS[p][0]; }
+  const line = () => byId("s-line").value || null;
+  function visibleStops() {
+    const l = line();
+    return STOPS.filter(s => (!s.s || subs.has(s.s)) && (!l || s.l[l]));
+  }
+  const matchesSearch = s => { const q = byId("s-filter").value.trim().toLowerCase(); return !q || s.n.toLowerCase().includes(q) || s.c.toLowerCase().includes(q); };
+
+  function legend(mode) {
+    if (mode === "ratio") { byId("s-gradient").style.background = RATIO_RAMP; byId("s-legend").innerHTML = RATIO_LABELS; return; }
+    byId("s-gradient").style.background = "linear-gradient(to right, " + [-1, -0.5, 0, 0.5, 1].map(t => diverging(t * 0.3, MAGENTA, TEAL, 0.3)).join(",") + ")";
+    byId("s-legend").innerHTML = `<span>&ge; 65 % alightings</span><span>balanced</span><span>&ge; 65 % boardings</span>`;
+  }
+
+  function draw(fit = false) {
+    layer.clearLayers();
+    const m = checked("s-measure"), mode = checked("s-color"), hs = hours(), l = line();
+    legend(mode);
+    const items = visibleStops().map(s => { const t = totals(arraysOf(s, l), hs); return {s, t, v: measureOf(t, m)}; });
+    const maxSize = Math.max(1, ...items.map(i => Math.max(i.v.ref, i.v.matsim)));
+    items.sort((a, b) => Math.max(b.v.ref, b.v.matsim) - Math.max(a.v.ref, a.v.matsim));
+    for (const {s, t, v} of items) {
+      const size = Math.max(v.ref, v.matsim), low = size < LOW_DATA;
+      const color = mode === "ratio" ? ratioColor(ratioOf(v.matsim, v.ref)) : mode === "ref" ? diverging(balance(t.rb, t.ra), MAGENTA, TEAL, 0.3) : diverging(balance(t.mb, t.ma), MAGENTA, TEAL, 0.3);
+      const sel = selection && selection.type === "stop" && selection.k === s.k;
+      L.circleMarker([s.y, s.x], {radius: (low ? 2.5 : 3.5) + 15 * Math.sqrt(size / maxSize), color: sel ? "#f5c400" : "#111", weight: sel ? 3 : 1,
+                                  fillColor: low ? FLAT : color, fillOpacity: low ? 0.25 : 0.92, opacity: low ? 0.4 : 1})
+        .bindTooltip(`<div class="tip"><b>${esc(s.n)}</b>${s.s ? " (" + esc(s.s) + ")" : ""}${l ? ", line " + esc(l) : ""} – ${esc(periodName())}<br>` +
+          `boardings: MATSim ${fmt(t.mb)}, ${REF} ${fmt(t.rb)} (${pctOf(t.mb, t.rb)})<br>alightings: MATSim ${fmt(t.ma)}, ${REF} ${fmt(t.ra)} (${pctOf(t.ma, t.ra)})` +
+          (low ? "<br><i>few passengers: not meaningful</i>" : "") + "</div>", {direction: "top"})
+        .on("click", () => selectStop(s.k, false))
+        .addTo(layer);
+    }
+    if (layersOn.sbb && ST.sbb.length) {
+      const max = Math.max(1, ...ST.sbb.map(r => Math.max(r.ref, r.matsim)));
+      for (const r of ST.sbb) {
+        const side = 12 + 26 * Math.sqrt(Math.max(r.ref, r.matsim) / max);
+        L.marker([r.y, r.x], {icon: squareIcon(side, ratioColor(ratioOf(r.matsim, r.ref))), pane: "squares"})
+          .bindTooltip(`<div class="tip"><b>${esc(r.n)}</b> (SBB station, ${r.year}, all lines, whole day)<br>boardings + alightings: MATSim ${fmt(r.matsim)}, SBB ${fmt(r.ref)} (${pctOf(r.matsim, r.ref)})</div>`, {direction: "top"})
+          .on("click", () => { selection = {type: "sbb", r}; renderPanels(); })
+          .addTo(layer);
+      }
+    }
+    if (layersOn.border && ST.border.length) {
+      const max = Math.max(1, ...ST.border.map(r => Math.max(r.ref, r.matsim)));
+      for (const r of ST.border.filter(r => r.y != null)) {
+        const side = 26 + 18 * Math.sqrt(Math.max(r.ref, r.matsim) / max), arrow = r.direction === "F" ? "CH→FR" : "FR→CH";
+        L.marker([r.y, r.x], {icon: squareIcon(side, ratioColor(ratioOf(r.matsim, r.ref)), `${esc(r.line)}<br>${arrow}`)})
+          .bindTooltip(`<div class="tip"><b>${esc(r.line)} ${arrow}</b>: load at the border (Lemanis 2024, whole day)<br>MATSim ${fmt(r.matsim)}, Lemanis ${fmt(r.ref)} (${pctOf(r.matsim, r.ref)})</div>`, {direction: "top"})
+          .addTo(layer);
+      }
+    }
+    if (layersOn.lemanis && ST.lemanis) {
+      const max = Math.max(1, ...ST.lemanis.stops.map(s => Math.max(sum(s.p[0]) + sum(s.p[2]), sum(s.p[4]) + sum(s.p[5]))));
+      for (const s of ST.lemanis.stops) {
+        const t = {rb: sum(s.p[0]), ra: sum(s.p[2]), mb: sum(s.p[4]), ma: sum(s.p[5])}, v = measureOf({...t, vb: 0, va: 0}, m);
+        L.circleMarker([s.y, s.x], {radius: 4 + 14 * Math.sqrt((t.rb + t.ra) / max), color: "#111", weight: 2, dashArray: "3 3",
+                                    fillColor: ratioColor(ratioOf(v.matsim, v.ref)), fillOpacity: 0.9})
+          .bindTooltip(`<div class="tip"><b>${esc(s.n)}</b> (Léman Express, Lemanis 2022, whole day)<br>boardings: MATSim ${fmt(t.mb)}, Lemanis ${fmt(t.rb)}<br>alightings: MATSim ${fmt(t.ma)}, Lemanis ${fmt(t.ra)}</div>`, {direction: "top"})
+          .on("click", () => { selection = {type: "lemanis", s}; renderPanels(); })
+          .addTo(layer);
+      }
+    }
+    if (fit) {
+      const pts = items.map(i => [i.s.y, i.s.x]);
+      if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.05));
+    }
+  }
+
+  // ------------------------------------------------------------ side panel
+  function stopPanel(s) {
+    const hs = hours(), l = line(), lineAtStop = stopLine || l;
+    const t = totals(s.h, hs), lt = l ? totals(s.l[l], hs) : null;
+    const row = (name, ref, v, matsim) => { const [a, b] = interval(ref, v); return `<tr><td>${name}</td><td>${fmt(ref)}</td><td class="muted">${fmt(a)}–${fmt(b)}</td><td>${fmt(matsim)}</td><td>${ratioDot(ratioOf(matsim, ref))}${pctOf(matsim, ref)}</td></tr>`; };
+    const block = (tt, label) => `<table class="t"><tr><th>${label}</th><th>${REF}</th><th>95 %</th><th>MATSim</th><th>MATSim / ${REF}</th></tr>` +
+      row("boardings", tt.rb, tt.vb, tt.mb) + row("alightings", tt.ra, tt.va, tt.ma) + row("both", tt.rb + tt.ra, tt.vb + tt.va, tt.mb + tt.ma) +
+      `<tr><td>boardings / alightings</td><td>${fmt2(ratioOf(tt.rb, tt.ra))}</td><td></td><td>${fmt2(ratioOf(tt.mb, tt.ma))}</td><td></td></tr></table>`;
+    const p = checked("s-period"), hl = p === "all" ? null : p === "hour" ? [single, single] : [hs[0], hs[hs.length - 1]];
+    let html = `<h2>${esc(s.n)}${s.s ? " (" + esc(s.s) + ")" : ""} <span class="muted">${esc(s.c)}</span></h2>` +
+      block(t, `all lines, ${esc(periodName())}`) + (lt ? block(lt, `line ${esc(l)}`) : "");
+
+    // hourly charts of the stop, of a line or of a line in one direction
+    const [selLine, selDir] = (lineAtStop || "").split("|");
+    const dir = selDir ? directionsAt(s, selLine).find(x => x.o === selDir) : null;
+    const scope = !selLine ? "all lines" : dir ? `line ${selLine} towards ${dir.to}` : `line ${selLine}`;
+    const context = `${s.n}${s.s ? " (" + s.s + ")" : ""}, ${scope}`;
+    const arr = dir ? null : selLine ? s.l[selLine] : s.h;
+    const charts = arr ? [{mean: arr[0], var: arr[1], matsim: arr[4]}, {mean: arr[2], var: arr[3], matsim: arr[5]}]
+                 : dir ? [0, 1].map(i => ({mean: dir.ref ? dir.ref[i] : ZERO[i], matsim: dir.matsim ? dir.matsim[i] : ZERO[i]})) : null;
+    html += `<h3>Per hour: ${esc(scope)}</h3>` + (charts ? `<div class="sgrid">` +
+      smallHourChart("Boardings", compareSeries(charts[0]), {highlight: hl, context}) + smallHourChart("Alightings", compareSeries(charts[1]), {highlight: hl, context}) + `</div>` +
+      (dir ? `<div class="note">Directions come from the line comparison (no ${REF} interval).</div>` : "") : `<div class="muted">no counts</div>`);
+
+    html += activityPanel(s);
+
+    // the lines, and their directions when the line comparison has the line
+    const cells = tt => `<td>${fmt(tt.rb)}</td><td>${ratioDot(ratioOf(tt.mb, tt.rb))}${fmt(tt.mb)}</td><td>${fmt(tt.ra)}</td><td>${ratioDot(ratioOf(tt.ma, tt.ra))}${fmt(tt.ma)}</td>`;
+    const sumHours = a => a ? sum(hs.map(h => a[h])) : 0;
+    let rows = `<tr class="click${lineAtStop ? "" : " sel"}" data-stop-line=""><td><b>all lines</b></td>${cells(t)}<td></td></tr>`;
+    for (const name of Object.keys(s.l).sort(byNumber)) {
+      rows += `<tr class="click${name === lineAtStop ? " sel" : ""}" data-stop-line="${esc(name)}"><td><b>${esc(name)}</b></td>${cells(totals(s.l[name], hs))}<td>${goLink("lines", name, "line map")}</td></tr>`;
+      for (const x of directionsAt(s, name)) {
+        const key = `${name}|${x.o}`;
+        const tt = {rb: sumHours(x.ref && x.ref[0]), ra: sumHours(x.ref && x.ref[1]), mb: sumHours(x.matsim && x.matsim[0]), ma: sumHours(x.matsim && x.matsim[1])};
+        rows += `<tr class="click${key === lineAtStop ? " sel" : ""}" data-stop-line="${esc(key)}"><td style="padding-left:16px">→ ${esc(shortName(x.to))}</td>${cells(tt)}<td></td></tr>`;
+      }
+    }
+    html += `<h3>Lines at the stop – ${esc(periodName())}</h3><div class="note">Per line, then per direction (→ terminus). Click a row for its hourly charts.` +
+      (LN ? ` The directions come from the line comparison, which matches the stops of each line on its own: their sum can differ a little from the line total.` : ` Run the line comparison for the directions.`) + `</div>` +
+      `<table class="t"><tr><th>line</th><th>${REF} B</th><th>MATSim B</th><th>${REF} A</th><th>MATSim A</th><th></th></tr>${rows}</table>`;
+    return html;
+  }
+
+  // the directions of a line at a stop, from the line comparison: [{o, to (terminus), ref, matsim: [boardings x 24, alightings x 24]}].
+  // The stop of the line is the one with the code of the stop, else the closest one within MAX_DIRECTION_DISTANCE (merged stations)
+  const MAX_DIRECTION_DISTANCE = 150;
+  function directionsAt(s, name) {
+    const d = LN && LINES[name];
+    if (!d) return [];
+    let code = d.stops[s.c] ? s.c : null;
+    if (!code) {
+      let best = MAX_DIRECTION_DISTANCE;
+      for (const [c, p] of Object.entries(d.stops)) {
+        const dist = 111320 * Math.hypot(p[1] - s.y, (p[2] - s.x) * Math.cos(s.y * Math.PI / 180));
+        if (dist < best) { best = dist; code = c; }
+      }
+    }
+    if (!code) return [];
+    return ["fwd", "rev"].map(o => ({o, to: d.titles[o].split(" → ").pop(), ref: (d.ref[o] || {})[code] || null, matsim: (d.matsim[o] || {})[code] || null}))
+      .filter(x => x.ref || x.matsim);
+  }
+
+  // activities before and after the trips of the simulated passengers boarding / alighting at the stop (transfers part):
+  // the station of the same code, else the stations of the simulation within MAX_DIRECTION_DISTANCE that are closest to
+  // this stop (the stops merged into one station by the comparison)
+  let activityIndex = null;
+  // {hourly: [4][24][activities] or null (pages written before the hours), daily: [4][activities]}; k: boarding (before,
+  // after the trip), alighting (before, after)
+  function stationActivities(A, i) {
+    const n = A.labels.length;
+    if (A.hourly) {
+      const hourly = Array.from({length: 4}, () => Array.from({length: 24}, () => Array(n).fill(0))), flat = A.hourly[i];
+      for (let j = 0; j < flat.length; j += 2) { const k = Math.floor(flat[j] / (24 * n)), r = flat[j] % (24 * n); hourly[k][Math.floor(r / n)][r % n] += flat[j + 1]; }
+      return {hourly, daily: hourly.map(rows => rows.reduce((t, row) => t.map((v, a) => v + row[a]), Array(n).fill(0)))};
+    }
+    return {hourly: null, daily: A.stations[i]};
+  }
+  function activitiesAt(s) {
+    const A = DATA.transfers && DATA.transfers.activities;
+    if (!A) return null;
+    if (!activityIndex) {
+      activityIndex = new Map();
+      const codes = new Set(STOPS.map(x => x.c)), stations = DATA.transfers.stations;
+      for (const i of Object.keys(A.hourly || A.stations)) {
+        const st = stations[+i];
+        let code = codes.has(st[0]) ? st[0] : null;
+        if (!code && st[2] != null) {
+          let best = MAX_DIRECTION_DISTANCE;
+          for (const x of STOPS) {
+            const dist = 111320 * Math.hypot(x.y - st[2], (x.x - st[3]) * Math.cos(st[2] * Math.PI / 180));
+            if (dist < best) { best = dist; code = x.c; }
+          }
+        }
+        if (!code) continue;
+        const add = stationActivities(A, i), total = activityIndex.get(code);
+        if (!total) { activityIndex.set(code, add); continue; }
+        add.daily.forEach((row, k) => row.forEach((v, a) => total.daily[k][a] += v));
+        if (total.hourly && add.hourly) add.hourly.forEach((rows, k) => rows.forEach((row, h) => row.forEach((v, a) => total.hourly[k][h][a] += v)));
+        else total.hourly = null;
+      }
+    }
+    return activityIndex.get(s.c) || null;
+  }
+
+  // the activity of the passengers shown per hour: before their trip (where they come from) or after it (where they go)
+  let activitySide = "before";
+  const ACTIVITY_COLORS = ["#4a7bb5", "#c26a12", "#7a5aa6", "#1b7f7a", "#d4a017", "#a9a8a3", "#52514e"];
+  function activityPanel(s) {
+    const act = activitiesAt(s), A = DATA.transfers && DATA.transfers.activities;
+    if (!A) return "";
+    const head = `<h3>Activities of the passengers (MATSim)</h3>`;
+    if (!act) return head + `<div class="muted">No simulated passenger boards or alights here.</div>`;
+    const SC = DATA.transfers.scale, hs = hours(), p = checked("s-period");
+    const hl = p === "all" ? null : p === "hour" ? [single, single] : [hs[0], hs[hs.length - 1]];
+    const context = `${s.n}, MATSim passengers, all lines`;
+    let html = head;
+
+    // per hour, stacked by activity
+    if (act.hourly) {
+      const k0 = activitySide === "before" ? 0 : 1, what = activitySide === "before" ? "activity before the trip" : "activity after the trip";
+      const stacked = (title, k) => smallHourChart(title, A.labels.map((name, a) => ({kind: "bar", color: ACTIVITY_COLORS[a % ACTIVITY_COLORS.length], name,
+        values: HOURS24.map(h => act.hourly[k][h][a] * SC)})), {stacked: true, highlight: hl, context: `${context}, ${what}`, height: 210, bottom: 30});
+      html += `<div class="note">Simulated passengers per hour (of their boarding / alighting), scaled by ${fmt(SC)}, by the ` +
+        `<label><input type="radio" name="s-act" value="before"${activitySide === "before" ? " checked" : ""}> activity before their trip</label> ` +
+        `<label><input type="radio" name="s-act" value="after"${activitySide === "after" ? " checked" : ""}> activity after it</label>.</div>` +
+        `<div class="sgrid">${stacked("Boarding here", k0)}${stacked("Alighting here", 2 + k0)}</div>`;
+    }
+
+    // shares over the selected hours
+    const counts = act.hourly ? act.hourly.map(rows => A.labels.map((_, a) => sum(hs.map(h => rows[h][a])))) : act.daily;
+    const scope = act.hourly ? periodName() : "whole day";
+    const share = row => { const t = sum(row); return row.map(v => t ? v / t : 0); };
+    const BEFORE = "#52514e", AFTER = "#c26a12";
+    const block = (title, k) => chart(`${title}, ${scope} (${fmt(sum(counts[k]) * SC)})`, A.labels,
+      [{kind: "bar", color: BEFORE, name: "activity before the trip", values: share(counts[k])}, {kind: "bar", color: AFTER, name: "activity after the trip", values: share(counts[k + 1])}],
+      {height: 170, bottom: 26, flatLabels: true, lo: 0, hi: 1, tick: v => Math.round(100 * v) + " %", context});
+    return html + `<div class="note">Share of the passengers by the activity before and after their trip, ${esc(scope)}, all lines of the station together.</div>` +
+      block("Passengers boarding here", 0) + block("Passengers alighting here", 2);
+  }
+
+  function selectionPanel() {
+    if (!selection) return `<h2>Selection</h2><div class="muted">Click a stop on the map or in the table below.</div>`;
+    if (selection.type === "stop") { const s = STOPS.find(x => x.k === selection.k); return s ? stopPanel(s) : ""; }
+    if (selection.type === "sbb") {
+      const r = selection.r, context = `${r.n}, SBB station, all lines`;
+      const split = r.mb != null;
+      let html = `<h2>${esc(r.n)} <span class="muted">SBB station ${esc(r.c)}</span></h2>` +
+        `<table class="t"><tr><th>per day, all lines</th><th>SBB ${r.year}</th><th>MATSim</th><th>MATSim / SBB</th></tr>` +
+        `<tr><td>boardings + alightings</td><td>${fmt(r.ref)}</td><td>${fmt(r.matsim)}</td><td>${ratioDot(ratioOf(r.matsim, r.ref))}${pctOf(r.matsim, r.ref)}</td></tr>` +
+        (split ? `<tr><td>boardings</td><td class="muted">–</td><td>${fmt(r.mb)}</td><td></td></tr><tr><td>alightings</td><td class="muted">–</td><td>${fmt(r.ma)}</td><td></td></tr>` : "") + `</table>` +
+        chart("Passengers per day", split ? ["boardings + alightings", "boardings", "alightings"] : ["boardings + alightings"],
+          [{kind: "bar", color: REFC, name: `SBB ${r.year}`, values: split ? [r.ref, null, null] : [r.ref]},
+           {kind: "bar", color: MATSIM, name: "MATSim (scaled)", values: split ? [r.matsim, r.mb, r.ma] : [r.matsim]}],
+          {height: 200, bottom: 26, flatLabels: true, barMax: 40, context});
+      if (r.mh) html += `<div class="sgrid">` +
+        smallHourChart("MATSim boardings per hour", [{kind: "line", color: MATSIM, name: "MATSim (scaled)", values: r.mh[0], marker: "circle"}], {context}) +
+        smallHourChart("MATSim alightings per hour", [{kind: "line", color: MATSIM, name: "MATSim (scaled)", values: r.mh[1], marker: "circle"}], {context}) + `</div>`;
+      return html + `<div class="note">SBB gives the boardings + alightings of an average working day of the station, all its trains together: neither split into boardings and alightings nor by hour, so only their sum is compared.</div>`;
+    }
+    const s = selection.s, P = ST.lemanis.periods, context = `${s.n}, Léman Express (Lemanis 2022)`;
+    const day = i => sum(s.p[i]);
+    return `<h2>${esc(s.n)} <span class="muted">Léman Express, Lemanis 2022</span></h2>` +
+      chart("Passengers per day", ["boardings", "alightings"],
+        [{kind: "bar", color: REFC, name: "Lemanis 2022", values: [day(0), day(2)]}, {kind: "bar", color: MATSIM, name: "MATSim (scaled)", values: [day(4), day(5)]}],
+        {height: 200, bottom: 26, flatLabels: true, barMax: 40, context}) +
+      `<div class="sgrid">${chart("Boardings per period", P, [{kind: "bar", color: REFC, name: "Lemanis", values: s.p[0]}, {kind: "bar", color: MATSIM, name: "MATSim", values: s.p[4]}], {height: 200, bottom: 50, width: 300, context})}` +
+      `${chart("Alightings per period", P, [{kind: "bar", color: REFC, name: "Lemanis", values: s.p[2]}, {kind: "bar", color: MATSIM, name: "MATSim", values: s.p[5]}], {height: 200, bottom: 50, width: 300, context})}</div>`;
+  }
+
+  function rankTable() {
+    const m = checked("s-measure"), hs = hours(), l = line();
+    const rows = visibleStops().filter(matchesSearch).map(s => { const v = measureOf(totals(arraysOf(s, l), hs), m); return {s, ...v, diff: v.matsim - v.ref, q: ratioOf(v.matsim, v.ref)}; });
+    const dev = r => r.q == null ? -1 : Math.abs(Math.log(Math.max(r.q, 1e-3))) * Math.sqrt(r.ref);
+    const sorters = {ref: (a, b) => b.ref - a.ref, matsim: (a, b) => b.matsim - a.matsim, diff: (a, b) => a.diff - b.diff, q: (a, b) => dev(b) - dev(a), name: (a, b) => a.s.n.localeCompare(b.s.n)};
+    rows.sort(sorters[sortKey]);
+    const what = {b: "boardings", a: "alightings", t: "boardings + alightings"}[m];
+    const shown = rows.slice(0, 200);
+    return `<h2>Stops (${rows.length}) – ${what}, ${esc(periodName())}${l ? ", line " + esc(l) : ""}</h2>` +
+      `<div class="note">Sorted by the underlined column. MATSim − ${REF}: largest shortfall first; MATSim / ${REF}: largest relative error first, weighted by the square root of the counts.${rows.length > shown.length ? ` First ${shown.length} shown.` : ""}</div>` +
+      `<table class="t">${sortableHeader([["name", "stop"], ["ref", REF], ["matsim", "MATSim"], ["diff", "MATSim − " + REF], ["q", "MATSim / " + REF]], sortKey, "stops")}` +
+      shown.map(r => `<tr class="click${selection && selection.k === r.s.k ? " sel" : ""}" data-stop="${esc(r.s.k)}"><td>${esc(r.s.n)}${r.s.s && SUBMODES.length > 1 ? ` <span class="muted">${esc(r.s.s)}</span>` : ""}</td>` +
+        `<td>${fmt(r.ref)}</td><td>${fmt(r.matsim)}</td><td>${fmt(r.diff)}</td><td>${r.q == null ? "" : ratioDot(r.q)}${fmt2(r.q)}</td></tr>`).join("") + `</table>`;
+  }
+
+  function renderPanels() { byId("s-graphs").innerHTML = `<div id="s-selection">${selectionPanel()}</div><hr class="divider">${rankTable()}`; }
+  function refresh(fit) { renderPanels(); draw(fit); }
+
+  function selectStop(k, pan) {
+    selection = {type: "stop", k}; stopLine = null;
+    const s = STOPS.find(x => x.k === k);
+    if (pan && s) map.setView([s.y, s.x], Math.max(map.getZoom(), 15));
+    refresh(false);
+    byId("s-graphs").scrollTop = 0;
+  }
+
+  function build() {
+    byId("s-periods").innerHTML += Object.entries(PERIODS).map(([p, [name]]) => ` <label><input type="radio" name="s-period" value="${p}"${p === "window" ? " checked" : ""}> ` +
+      (p === "hour" ? `<input type="range" id="s-hour" min="0" max="23" value="${single}" style="width:110px;vertical-align:middle" aria-label="hour"> <span id="s-hour-label">${single}–${single + 1} h</span>` : esc(name)) + `</label>`).join("");
+    byId("s-line").innerHTML = `<option value="">All lines</option>` + STOP_LINES.map(l => `<option>${esc(l)}</option>`).join("");
+    if (SUBMODES.length > 1) byId("s-subs").innerHTML = "Modes: " + SUBMODES.map(s => `<label><input type="checkbox" data-s-sub="${esc(s)}" checked> ${esc(s)}</label>`).join("");
+    const layers = [["sbb", ST.sbb.length, "SBB stations (squares)"], ["border", ST.border.length, "Lemanis border loads"], ["lemanis", ST.lemanis && ST.lemanis.stops.length, "Léman Express stops (dashed)"]].filter(x => x[1]);
+    if (layers.length) byId("s-layers").innerHTML = "Show: " + layers.map(([k, , name]) => `<label><input type="checkbox" data-s-layer="${k}" checked> ${name}</label>`).join("");
+    const trainStations = [...ST.sbb.map((r, i) => ({key: `sbb|${i}`, name: `${r.n} (SBB)`})),
+                           ...(ST.lemanis ? ST.lemanis.stops.map((x, i) => ({key: `lemanis|${i}`, name: `${x.n} (Léman Express)`})) : [])].sort((a, b) => a.name.localeCompare(b.name));
+    if (trainStations.length) byId("s-layers").insertAdjacentHTML("afterend", `<div class="row" style="display:flex;gap:8px;align-items:center"><span>Train station:</span>` +
+      `<select id="s-station" style="width:auto;max-width:230px"><option value="">–</option>${trainStations.map(t => `<option value="${t.key}">${esc(t.name)}</option>`).join("")}</select></div>`);
+
+    map = makeMap("s-map");
+    map.createPane("squares").style.zIndex = 350;   // below the stops (overlay pane, 400)
+    if (ST.perimeter) L.geoJSON(ST.perimeter, {style: {color: "#555", weight: 2, fill: false, dashArray: "6 4"}, interactive: false}).addTo(map);
+    layer = L.layerGroup().addTo(map);
+
+    document.querySelectorAll("input[name=s-measure], input[name=s-color], input[name=s-period]").forEach(el => el.addEventListener("change", () => refresh(false)));
+    byId("s-hour").addEventListener("input", e => {
+      single = +e.target.value; byId("s-hour-label").textContent = `${single}–${single + 1} h`;
+      document.querySelector("input[name=s-period][value=hour]").checked = true; refresh(false);
+    });
+    byId("s-line").addEventListener("change", () => { stopLine = null; refresh(true); });
+    if (byId("s-station")) byId("s-station").addEventListener("change", e => {
+      const [type, i] = e.target.value.split("|");
+      if (!type) return;
+      selection = type === "sbb" ? {type, r: ST.sbb[+i]} : {type, s: ST.lemanis.stops[+i]};
+      const at = selection.r || selection.s;
+      map.setView([at.y, at.x], Math.max(map.getZoom(), 14));
+      renderPanels(); byId("s-graphs").scrollTop = 0;
+    });
+    byId("s-graphs").addEventListener("change", e => {
+      if (e.target.name === "s-act") { activitySide = e.target.value; byId("s-selection").innerHTML = selectionPanel(); }
+    });
+    byId("s-filter").addEventListener("input", () => renderPanels());
+    document.querySelectorAll("input[data-s-sub]").forEach(el => el.addEventListener("change", () => { el.checked ? subs.add(el.dataset.sSub) : subs.delete(el.dataset.sSub); refresh(false); }));
+    document.querySelectorAll("input[data-s-layer]").forEach(el => el.addEventListener("change", () => { layersOn[el.dataset.sLayer] = el.checked; draw(false); }));
+    byId("s-graphs").addEventListener("click", e => {
+      if (e.target.closest("button")) return;
+      const th = e.target.closest("th.sort[data-view=stops]"), row = e.target.closest("tr[data-stop]"), lineRow = e.target.closest("tr[data-stop-line]");
+      if (th) { sortKey = th.dataset.sort; renderPanels(); }
+      else if (row) selectStop(row.dataset.stop, true);
+      else if (lineRow) { stopLine = lineRow.dataset.stopLine || null; byId("s-selection").innerHTML = selectionPanel(); }
+    });
+    // the search selects the stop when only one matches
+    byId("s-filter").addEventListener("keydown", e => {
+      if (e.key !== "Enter") return;
+      const found = visibleStops().filter(matchesSearch);
+      if (found.length) selectStop(found[0].k, true);
+    });
+    refresh(true);
+  }
+
+  return {available, show(arg) {
+    if (!map) build();
+    if (arg != null && STOP_LINES.includes(arg) && byId("s-line").value !== arg) { byId("s-line").value = arg; stopLine = null; refresh(true); }
+    setTimeout(() => map.invalidateSize(), 0);
+  }};
+})();
+
+// ================================================================ line data (lines and asymmetries tabs)
+// a line: {submode, line_id, titles, order, stops: {code: [name, lat, lon]}, matsim / ref: {fwd / rev: {code: [boardings x 24, alightings x 24]}},
+//          profile, z, grade, metrics}
+const LINES = LN ? LN.lines : {};
+const ZERO = [Array(24).fill(0), Array(24).fill(0)];
+const stopHours = (line, s, o, code) => (LINES[line][s][o] || {})[code] || ZERO;
+const hasSource = (line, s, o) => !!LINES[line][s][o];
+function orderOf(line, o) { const order = LINES[line].order; return o === "fwd" ? order : order.slice().reverse(); }
+// passengers on board after each stop of the direction, per hour: [stops - 1][24] (the boardings minus the alightings of the hour so far)
+function hourlyFlow(line, s, o) {
+  const flow = [];
+  let total = Array(24).fill(0);
+  for (const code of orderOf(line, o).slice(0, -1)) {
+    const [b, a] = stopHours(line, s, o, code);
+    total = total.map((t, h) => t + b[h] - a[h]);
+    flow.push(total.map(v => Math.max(v, 0)));
+  }
+  return flow;
+}
+function dailyFlow(line, s, o) {
+  const flow = [];
+  let total = 0;
+  for (const code of orderOf(line, o).slice(0, -1)) { const [b, a] = stopHours(line, s, o, code); total += sum(b) - sum(a); flow.push(total); }
+  return flow;
+}
+const lineTotals = (line, s) => {
+  let b = 0, a = 0;
+  for (const o of ["fwd", "rev"]) for (const v of Object.values(LINES[line][s][o] || {})) { b += sum(v[0]); a += sum(v[1]); }
+  return {b, a};
+};
+function shortName(name) { return name.replace(/^(Lausanne|Renens VD|Ecublens VD|Chavannes-R\.|Prilly|Pully|Epalinges|Genève|Carouge GE|Lancy|Meyrin|Vernier|Onex|Thônex|Plan-les-Ouates|Chêne-Bourg|Grand-Saconnex), /, ""); }
+const stopName = (d, code) => d.stops[code] ? d.stops[code][0] : code;
+function lineOptions(filter, current) {
+  const text = filter.trim().toLowerCase(), bySub = {};
+  Object.keys(LINES).filter(n => !text || n.toLowerCase().includes(text) || LINES[n].submode.toLowerCase().includes(text))
+    .forEach(n => (bySub[LINES[n].submode] = bySub[LINES[n].submode] || []).push(n));
+  return Object.keys(bySub).sort((a, b) => (SUBMODE_ORDER.indexOf(a) + 1 || 99) - (SUBMODE_ORDER.indexOf(b) + 1 || 99)).map(sub =>
+    `<optgroup label="${esc(sub)}">` + bySub[sub].sort(byNumber).map(n => {
+      const r = ratioOf(lineTotals(n, "matsim").b, lineTotals(n, "ref").b);
+      return `<option value="${esc(n)}"${n === current ? " selected" : ""}>${esc(n)}${r == null ? "" : "  (boardings MATSim / " + REF + ": " + r.toFixed(2) + ")"}</option>`;
+    }).join("") + "</optgroup>").join("");
+}
+const firstLine = () => Object.keys(LINES).find(n => LINES[n].submode === "metro") || Object.keys(LINES).sort(byNumber)[0];
+// pixels -> metres at the latitude, so that the lanes keep their spacing at any zoom
+const pxToMeters = (map, v, lat) => v * 156543.03 * Math.cos(lat * Math.PI / 180) / Math.pow(2, map.getZoom());
+function offset(a, b, meters) {      // a, b: [lat, lon]; shifted to the right of a -> b
+  const k = 111320, c = Math.cos(a[0] * Math.PI / 180);
+  const dx = (b[1] - a[1]) * k * c, dy = (b[0] - a[0]) * k, len = Math.hypot(dx, dy) || 1;
+  const nx = dy / len, ny = -dx / len;
+  const f = p => [p[0] + ny * meters / k, p[1] + nx * meters / (k * c)];
+  return [f(a), f(b)];
+}
+
+// ================================================================ lines
+VIEWS.lines = (() => {
+  const available = !!LN && Object.keys(LINES).length > 0;
+  const PROFILES = LN ? LN.profiles : null;
+  const LANE = 12, SIDE = 8;
+  let map = null, layer = null, current = null, selection = null, profilePeriod = -1, sortKey = "qb";
+
+  const SEQ = {matsim: MATSIM, ref: REFC};
+  const countColor = (s, v, max) => mix("#f1f0ec", SEQ[s], 0.12 + 0.88 * Math.max(0, Math.min(1, v / (max || 1))));
+  const colorOf = (mode, m, t, max) => mode === "ratio" ? ratioColor(ratioOf(m, t)) : countColor(mode, mode === "matsim" ? m : t, max);
+  function legend(mode, maxFlow, maxStop) {
+    byId("l-gradient").style.background = mode === "ratio" ? RATIO_RAMP : "linear-gradient(to right, " + [0, 0.25, 0.5, 0.75, 1].map(t => countColor(mode, t, 1)).join(",") + ")";
+    byId("l-legend").innerHTML = mode === "ratio" ? RATIO_LABELS : `<span>0</span><span>lines: ${fmt(maxFlow)} on board; circles: ${fmt(maxStop)} passengers</span>`;
+  }
+
+  // ------------------------------------------------------------ passenger profiles
+  const sumRows = arrays => arrays[0].map((_, i) => arrays.reduce((s, a) => s + a[i], 0));
+  function profileHtml(counts, reference, people, scope) {
+    if (!PROFILES) return "";
+    if (!counts || people < PROFILES.minPeople) return `<div class="profile"><div class="pnote">Fewer than ${PROFILES.minPeople} simulated passengers ${scope}: no profile.</div></div>`;
+    let off = 0, dims = "";
+    for (const [name, labels] of PROFILES.dimensions) {
+      const part = counts.slice(off, off + labels.length), base = reference.slice(off, off + labels.length);
+      off += labels.length;
+      const total = sum(part), totalBase = sum(base);
+      if (!total) continue;
+      dims += `<div class="pdim"><div class="pname">${esc(name)}</div>` + labels.map((label, i) => {
+        const share = part[i] / total, average = totalBase ? base[i] / totalBase : 0;
+        return `<div class="prow"><span class="plab" title="${esc(label)}">${esc(label)}</span><span class="ptrack">` +
+          `<span class="pfill" style="width:${(100 * share).toFixed(1)}%"></span>` +
+          `<span class="ptick" style="left:${(100 * average).toFixed(1)}%" title="all PT passengers: ${(100 * average).toFixed(0)} %"></span></span>` +
+          `<span class="pval">${(100 * share).toFixed(0)} %</span></div>`;
+      }).join("") + "</div>";
+    }
+    return `<div class="profile"><div class="pnote">${fmt(people)} simulated passengers ${scope} (not scaled by the sample)</div>` +
+      `<div class="pkey"><span><i class="kfill"></i>these passengers</span><span><i class="ktick"></i>all the PT passengers of the simulation</span></div><div class="pgrid">${dims}</div></div>`;
+  }
+  function lineProfile() {
+    const d = LINES[current];
+    if (!PROFILES || !d.profile) return "";
+    const all = profilePeriod < 0;
+    const counts = all ? sumRows(d.profile.line) : d.profile.line[profilePeriod];
+    const people = all ? sum(d.profile.legs) : d.profile.legs[profilePeriod];
+    const reference = all ? sumRows(PROFILES.overall) : PROFILES.overall[profilePeriod];
+    const periods = [[-1, "All day"], ...PROFILES.periods.map((p, i) => [i, p])].map(([i, p]) =>
+      `<label><input type="radio" name="l-pperiod" value="${i}"${i === profilePeriod ? " checked" : ""}> ${esc(p)}</label>`).join("");
+    return `<h2>Profile of the simulated passengers of the line</h2><div class="profile periods">${periods}</div>` +
+      profileHtml(counts, reference, people, all ? "on the line (legs, all day)" : "on the line (legs, " + PROFILES.periods[profilePeriod].toLowerCase() + ")");
+  }
+  function sectionProfile(o, k) {
+    const d = LINES[current];
+    if (!PROFILES || !d.profile) return "";
+    const order = orderOf(current, o), found = d.profile.sections[`${order[k]}>${order[k + 1]}`];
+    return `<h2>Profile of the passengers ${esc(stopName(d, order[k]))} → ${esc(stopName(d, order[k + 1]))}</h2>` +
+      profileHtml(found ? found[1] : null, sumRows(PROFILES.overall), found ? found[0] : 0, "on this connection (all day)");
+  }
+
+  // ------------------------------------------------------------ panels
+  const srcSeries = (o, values) => ["ref", "matsim"].map(s => ({color: SRC_COLOR[s], name: SRC_NAME[s], kind: "line", values: hasSource(current, s, o) ? values(s) : null}));
+  function selectionPanel() {
+    const d = LINES[current];
+    if (!selection) return `<h2>Selection</h2><div class="muted">Click a stop or a connection on the map for its hours.</div>`;
+    if (selection.type === "stop") {
+      const code = selection.code;
+      let out = `<h2>${esc(stopName(d, code))}: boardings and alightings per hour</h2>`;
+      for (const o of ["fwd", "rev"]) {
+        const to = d.titles[o].split(" → ").pop(), context = `Line ${current} towards ${to}, ${stopName(d, code)}`;
+        out += `<h3>Towards ${esc(to)}</h3><div class="sgrid">` +
+          [[0, "Boardings"], [1, "Alightings"]].map(([i, measure]) => smallHourChart(measure, srcSeries(o, s => stopHours(current, s, o, code)[i]), {context})).join("") + `</div>`;
+      }
+      return out + `<div class="note">${goLink("asym", current, "Asymmetries of the line →")}</div>`;
+    }
+    const k = selection.k;
+    let out = `<h2>Passengers on board per hour</h2><div class="sgrid">`;
+    for (const o of ["fwd", "rev"]) {
+      const order = orderOf(current, o), kk = o === selection.o ? k : order.length - 2 - k;
+      out += smallHourChart(`${stopName(d, order[kk])} → ${stopName(d, order[kk + 1])}`, srcSeries(o, s => hourlyFlow(current, s, o)[kk]), {context: `Line ${current}, passengers on board per hour`});
+    }
+    return out + "</div>" + sectionProfile(selection.o, k);
+  }
+  function lineCharts() {
+    const d = LINES[current];
+    let out = "";
+    for (const o of ["fwd", "rev"]) {
+      const order = orderOf(current, o), labels = order.map(c => shortName(stopName(d, c)));
+      const bars = i => ["ref", "matsim"].map(s => ({color: SRC_COLOR[s], name: SRC_NAME[s], kind: "bar", values: hasSource(current, s, o) ? order.map(c => sum(stopHours(current, s, o, c)[i])) : null}));
+      const context = `Line ${current}, ${d.titles[o]}`;
+      out += `<h2>${esc(d.titles[o])}</h2>` + chart("Boardings per day", labels, bars(0), {context}) + chart("Alightings per day", labels, bars(1), {context}) +
+        chart("Passengers on board between the stops", labels.slice(0, -1).map((a, k) => `${a} → ${labels[k + 1]}`),
+          ["ref", "matsim"].map(s => ({color: SRC_COLOR[s], name: SRC_NAME[s], kind: "line", values: hasSource(current, s, o) ? dailyFlow(current, s, o) : null})), {context});
+    }
+    return out;
+  }
+  function rankTable() {
+    const rows = Object.keys(LINES).map(name => {
+      const r = lineTotals(name, "ref"), m = lineTotals(name, "matsim");
+      return {name, rb: r.b, ra: r.a, mb: m.b, ma: m.a, qb: ratioOf(m.b, r.b), qa: ratioOf(m.a, r.a), rbal: ratioOf(r.b, r.a)};
+    });
+    const dev = v => v == null ? -1 : Math.abs(Math.log(Math.max(v, 1e-3)));
+    rows.sort(sortKey === "name" ? (a, b) => byNumber(a.name, b.name) : ["rb", "mb"].includes(sortKey) ? (a, b) => b[sortKey] - a[sortKey] : (a, b) => dev(b[sortKey]) - dev(a[sortKey]));
+    const cell = v => `<td>${ratioDot(v)}${fmt2(v)}</td>`;
+    return `<h2>All the lines</h2><div class="note">Daily totals of the stops of the lines (both directions). Ratios sorted furthest from 1 first. Click a line to select it.</div>` +
+      `<table class="t">${sortableHeader([["name", "line"], ["rb", REF + " B"], ["mb", "MATSim B"], ["qb", "ratio B"], ["qa", "ratio A"], ["rbal", REF + " B / A", "boardings / alightings in the reference"]], sortKey, "lines")}` +
+      rows.map(r => `<tr class="click${r.name === current ? " sel" : ""}" data-line="${esc(r.name)}"><td>${esc(r.name)}</td><td>${fmt(r.rb)}</td><td>${fmt(r.mb)}</td>${cell(r.qb)}${cell(r.qa)}` +
+        `<td class="${r.rbal != null && Math.abs(r.rbal - 1) > 0.1 ? "warn" : ""}">${fmt2(r.rbal)}</td></tr>`).join("") + `</table>`;
+  }
+  function renderPanels() {
+    byId("l-graphs").innerHTML = `<div id="l-selection">${selectionPanel()}</div><hr class="divider"><div id="l-line-profile">${lineProfile()}</div>${lineCharts()}<hr class="divider">${rankTable()}`;
+  }
+  function summary() {
+    const d = LINES[current], r = lineTotals(current, "ref"), m = lineTotals(current, "matsim");
+    const row = (name, mv, rv) => `<tr><td>${name}</td><td>${fmt(mv)}</td><td>${fmt(rv)}</td><td>${ratioDot(ratioOf(mv, rv))}${fmt2(ratioOf(mv, rv))}</td></tr>`;
+    byId("l-summary").innerHTML = `<table class="t"><tr><th>${esc(current)} (${esc(d.submode)}, ${esc(d.line_id)}) per day</th><th>MATSim</th><th>${REF}</th><th>ratio</th></tr>` +
+      row("boardings", m.b, r.b) + row("alightings", m.a, r.a) + `<tr><td>boardings / alightings</td><td>${fmt2(ratioOf(m.b, m.a))}</td><td>${fmt2(ratioOf(r.b, r.a))}</td><td></td></tr></table>`;
+  }
+
+  // ------------------------------------------------------------ map
+  function draw(fit = false) {
+    layer.clearLayers();
+    const d = LINES[current], mode = checked("l-color"), measure = checked("l-measure"), numbers = byId("l-numbers").checked;
+    const pts = d.order.filter(c => d.stops[c]).map(c => [d.stops[c][1], d.stops[c][2]]);
+    if (!pts.length) return;
+    const flows = {};
+    let maxFlow = 1;
+    for (const o of ["fwd", "rev"]) for (const s of ["matsim", "ref"]) {
+      flows[o + s] = hasSource(current, s, o) ? dailyFlow(current, s, o) : null;
+      if (flows[o + s]) for (const v of flows[o + s]) maxFlow = Math.max(maxFlow, mode === "ratio" || mode === s ? v : 0);
+    }
+    const stopValues = {};
+    let maxStop = 1;
+    for (const code of d.order) {
+      const v = {};
+      for (const s of ["matsim", "ref"]) {
+        v[s] = {boardings: 0, alightings: 0};
+        for (const o of ["fwd", "rev"]) if (hasSource(current, s, o)) { const [b, a] = stopHours(current, s, o, code); v[s].boardings += sum(b); v[s].alightings += sum(a); }
+        v[s].both = v[s].boardings + v[s].alightings;
+      }
+      stopValues[code] = v;
+      maxStop = Math.max(maxStop, mode === "ratio" ? Math.max(v.matsim[measure], v.ref[measure]) : v[mode][measure]);
+    }
+    legend(mode, maxFlow, maxStop);
+    for (const o of ["fwd", "rev"]) {
+      const order = orderOf(current, o), side = o === "fwd" ? 1 : -1;
+      for (let k = 0; k < order.length - 1; k++) {
+        const a = d.stops[order[k]], b = d.stops[order[k + 1]];
+        if (!a || !b) continue;
+        const pa = [a[1], a[2]], pb = [b[1], b[2]];
+        const m = flows[o + "matsim"] ? flows[o + "matsim"][k] : null, t = flows[o + "ref"] ? flows[o + "ref"][k] : null, r = ratioOf(m, t);
+        const value = mode === "ratio" ? Math.max(m || 0, t || 0) : (mode === "matsim" ? m : t);
+        if (value == null) continue;
+        const tip = `${esc(d.titles[o])}: ${esc(a[0])} → ${esc(b[0])}<br>on board per day: MATSim ${fmt(m)}, ${REF} ${fmt(t)}${r == null ? "" : ", ratio " + r.toFixed(2)}`;
+        const sel = selection && selection.type === "segment" && selection.o === o && selection.k === k;
+        L.polyline(offset(pa, pb, pxToMeters(map, side * (SIDE + LANE / 2), pa[0])), {color: colorOf(mode, m, t, maxFlow), weight: 2 + 8 * Math.max(value, 0) / maxFlow, opacity: sel ? 1 : 0.9})
+          .bindTooltip(tip, {sticky: true}).on("click", () => { selection = {type: "segment", k, o}; byId("l-selection").innerHTML = selectionPanel(); }).addTo(layer);
+      }
+    }
+    d.order.forEach(code => {
+      const p = d.stops[code];
+      if (!p) return;
+      const v = stopValues[code], m = v.matsim[measure], t = v.ref[measure];
+      const size = mode === "ratio" ? Math.max(m, t) : v[mode][measure];
+      L.circleMarker([p[1], p[2]], {radius: 4 + 14 * Math.sqrt(Math.max(size, 0) / maxStop), color: "#111", weight: 1.2, fillColor: colorOf(mode, m, t, maxStop), fillOpacity: 0.95})
+        .bindTooltip(`<div class="tip"><b>${esc(p[0])}</b><br>boardings: MATSim ${fmt(v.matsim.boardings)}, ${REF} ${fmt(v.ref.boardings)}` +
+          `<br>alightings: MATSim ${fmt(v.matsim.alightings)}, ${REF} ${fmt(v.ref.alightings)}</div>`, {direction: "top"})
+        .on("click", () => { selection = {type: "stop", code}; byId("l-selection").innerHTML = selectionPanel(); }).addTo(layer);
+      if (numbers) L.marker([p[1], p[2]], {interactive: false, icon: L.divIcon({className: "", iconSize: [0, 0],
+        html: `<div style="position:absolute;left:10px;top:-7px;white-space:nowrap;font:11px system-ui;color:#0b0b0b;text-shadow:0 0 3px #fff,0 0 3px #fff">${fmt(m)} / ${fmt(t)}</div>`})}).addTo(layer);
+    });
+    if (fit) map.fitBounds(L.latLngBounds(pts).pad(0.2));
+  }
+
+  function select(line) {
+    if (!LINES[line]) return;
+    current = STATE.line = line; selection = null;
+    byId("l-line").value = line;
+    summary(); renderPanels(); draw(true);
+  }
+
+  function build() {
+    map = makeMap("l-map");
+    layer = L.layerGroup().addTo(map);
+    const fill = () => { byId("l-line").innerHTML = lineOptions(byId("l-filter").value, current); };
+    byId("l-filter").addEventListener("input", () => { fill(); if (byId("l-line").value && byId("l-line").value !== current) select(byId("l-line").value); });
+    byId("l-line").addEventListener("change", e => select(e.target.value));
+    byId("l-numbers").addEventListener("change", () => draw());
+    map.on("zoomend", () => { if (current) draw(); });
+    document.querySelectorAll("input[name=l-measure], input[name=l-color]").forEach(el => el.addEventListener("change", () => draw()));
+    document.addEventListener("change", e => { if (e.target.name === "l-pperiod") { profilePeriod = +e.target.value; byId("l-line-profile").innerHTML = lineProfile(); } });
+    byId("l-graphs").addEventListener("click", e => {
+      if (e.target.closest("button")) return;
+      const th = e.target.closest("th.sort[data-view=lines]"), row = e.target.closest("tr[data-line]");
+      if (th) { sortKey = th.dataset.sort; renderPanels(); }
+      else if (row) { select(row.dataset.line); byId("l-graphs").scrollTop = 0; }
+    });
+    fill();
+  }
+
+  return {available, show(arg) {
+    if (!map) build();
+    const line = (arg != null && LINES[arg]) ? arg : STATE.line || firstLine();
+    setTimeout(() => { map.invalidateSize(); if (line !== current) select(line); }, 0);
+  }};
+})();
+
+// ================================================================ asymmetries
+VIEWS.asym = (() => {
+  const available = !!LN && Object.keys(LINES).length > 0;
+  const MIN_GRADE = LN ? LN.minGrade : 0.02, PERIOD_NAMES = LN ? LN.periods : {}, PERIOD_HOURS = LN ? LN.hours : {};
+  const ORANGE = "#c26a12", PURPLE = "#6b4fa8", DIR_A = "#1f6f8b", DIR_B = "#d08a1e", STRONG = 0.6;
+  const HAS_Z = Object.values(LINES).some(d => d.grade && d.grade.some(g => g != null));
+  let map = null, layer = null, current = null, selection = null, sortKey = "local";
+
+  const share = i => i == null || !isFinite(i) ? "–" : Math.round(50 * (1 + i)) + " %";
+  const toShare = i => i == null || !isFinite(i) ? null : (1 + i) / 2;
+  const sequential = v => v == null ? FLAT : mix(MID, "#3d2f73", Math.min(1, Math.abs(v) / STRONG));
+  const div = (v, neg, pos) => diverging(v, neg, pos, STRONG);
+
+  // the flows of a source, computed once per line: daily (>= 0) and hourly flows per orientation, boardings per hour, stops of both directions
+  const cache = {};
+  function src(line, s) {
+    const k = line + "|" + s;
+    if (k in cache) return cache[k];
+    const d = LINES[line];
+    if (!d[s].fwd && !d[s].rev) return cache[k] = null;
+    const out = {daily: {}, hourly: {}, boardings: {}, stops: {}};
+    for (const o of ["fwd", "rev"]) {
+      if (!d[s][o]) continue;
+      out.daily[o] = dailyFlow(line, s, o).map(v => Math.max(v, 0));
+      out.hourly[o] = hourlyFlow(line, s, o);
+      out.boardings[o] = HOURS24.map(h => sum(Object.values(d[s][o]).map(v => v[0][h])));
+      for (const [code, [b, a]] of Object.entries(d[s][o])) {
+        const v = out.stops[code] || (out.stops[code] = [Array(24).fill(0), Array(24).fill(0)]);
+        b.forEach((x, h) => v[0][h] += x); a.forEach((x, h) => v[1][h] += x);
+      }
+    }
+    return cache[k] = out;
+  }
+  // passengers on board of each connection in the period, in the order of the connections of direction A
+  function flows(line, s, o, period) {
+    const v = src(line, s);
+    if (!v || !v.daily[o]) return null;
+    const f = period === "day" ? v.daily[o].slice() : v.hourly[o].map(row => sum(PERIOD_HOURS[period].map(h => row[h])));
+    return o === "fwd" ? f : f.reverse();
+  }
+  function stopValues(line, s, code, period) {
+    const v = src(line, s), st = v && v.stops[code];
+    if (!st) return [0, 0];
+    const hours = period === "day" ? null : PERIOD_HOURS[period];
+    return st.map(series => hours ? sum(hours.map(h => series[h])) : sum(series));
+  }
+
+  function legend(mode) {
+    const ramp = f => "linear-gradient(to right, " + [-1, -0.5, 0, 0.5, 1].map(t => f(t * STRONG)).join(",") + ")";
+    if (mode === "uphill") {
+      byId("a-gradient").style.background = ramp(v => div(v, PURPLE, ORANGE));
+      byId("a-legend").innerHTML = `<span>more passengers downhill</span><span>same</span><span>more passengers uphill</span>`;
+    } else {
+      byId("a-gradient").style.background = "linear-gradient(to right, " + [0, 0.5, 1].map(t => sequential(t * STRONG)).join(",") + ")";
+      byId("a-legend").innerHTML = mode === "tidal" ? `<span>same direction morning and evening</span><span>reversed (arrow: morning)</span>`
+        : `<span>both directions alike</span><span>&ge; ${Math.round(100 * (1 + STRONG) / 2)} % one way (arrow)</span>`;
+    }
+    const show = byId("a-stops").checked;
+    byId("a-stop-gradient").style.display = byId("a-stop-legend").style.display = show ? "" : "none";
+    byId("a-stop-gradient").style.background = ramp(v => div(v, MAGENTA, TEAL));
+    byId("a-stop-legend").innerHTML = `<span>stops: more alightings</span><span>balanced</span><span>more boardings</span>`;
+  }
+
+  function selectionPanel() {
+    const d = LINES[current];
+    if (!selection || selection.line !== current) return `<h2>Selection</h2><div class="muted">Click a connection or a stop on the map for its hours.</div>`;
+    const out = [];
+    if (selection.type === "segment") {
+      const k = selection.k, a = stopName(d, d.order[k]), b = stopName(d, d.order[k + 1]), g = d.grade ? d.grade[k] : null, n = d.order.length;
+      out.push(`<h2>${esc(a)} ↔ ${esc(b)}: passengers on board per hour</h2>`);
+      if (g != null) out.push(`<div class="note">${esc(a)} → ${esc(b)}: ${g > 0 ? "uphill" : "downhill"} ${Math.abs(100 * g).toFixed(1)} % (from the stop elevations)</div>`);
+      out.push(`<div class="sgrid">`);
+      for (const s of ["ref", "matsim"]) {
+        const v = src(current, s);
+        out.push(smallHourChart(SRC_NAME[s], [["fwd", DIR_A, k], ["rev", DIR_B, n - 2 - k]].map(([o, color, kk]) => ({color, kind: "line",
+          name: o === "fwd" ? `${a} → ${b}` : `${b} → ${a}`, values: v && v.hourly[o] ? v.hourly[o][kk] : null})), {context: `Line ${current}, ${a} ↔ ${b}, passengers on board per hour`}));
+      }
+      out.push("</div>");
+    } else {
+      const code = selection.code;
+      out.push(`<h2>${esc(stopName(d, code))}: boardings and alightings per hour (both directions)</h2>`, `<div class="sgrid">`);
+      for (const s of ["ref", "matsim"]) {
+        const v = src(current, s), st = v && v.stops[code];
+        out.push(smallHourChart(SRC_NAME[s], [{color: TEAL, kind: "line", name: "boardings", values: st ? st[0] : null}, {color: MAGENTA, kind: "line", name: "alightings", values: st ? st[1] : null}], {context: `Line ${current}, ${stopName(d, code)}, both directions`}));
+      }
+      out.push("</div>");
+    }
+    return out.join("");
+  }
+
+  function metricsTable() {
+    const d = LINES[current], period = checked("a-period"), metrics = d.metrics || {};
+    const cell = (s, f) => { const m = metrics[s]; return m ? f(m) : "–"; };
+    const row = (name, f, title) => `<tr title="${esc(title)}"><td>${name}</td>${["ref", "matsim"].map(s => `<td>${cell(s, f)}</td>`).join("")}</tr>`;
+    return `<table class="t"><tr><th>${esc(current)} (${esc(d.submode)}) – ${esc(PERIOD_NAMES[period].toLowerCase())}</th><th>${REF}</th><th>MATSim</th></tr>` +
+      row(`passengers going towards ${esc(shortName(stopName(d, d.order[d.order.length - 1])))}`, m => share(m[period] && m[period].direction),
+          "share of the passengers on board (summed over the connections) going towards the end of the longest route; 50 %: both directions alike") +
+      row("asymmetry of the connections", m => m[period] && m[period].local != null ? Math.round(100 * m[period].local) + " %" : "–",
+          "sum |A - B| / sum (A + B): also the asymmetries that cancel out along the line") +
+      (HAS_Z ? row(`passengers riding uphill (slopes ≥ ${100 * MIN_GRADE} %)`, m => share(m[period] && m[period].uphill), "on the connections climbing at least the gradient, share of the passengers riding uphill; 50 %: as many downhill") : "") +
+      row("morning / evening reversal", m => m.tidal == null ? "–" : Math.round(100 * m.tidal) + " %",
+          "mean of |index morning - index evening| / 2 over the connections, weighted by their passengers in the peaks") + "</table>";
+  }
+
+  function lineCharts() {
+    const d = LINES[current], period = checked("a-period"), out = [];
+    const end = shortName(stopName(d, d.order[d.order.length - 1])), start = shortName(stopName(d, d.order[0]));
+    const shareTowardsEnd = s => {
+      const v = src(current, s);
+      if (!v || !v.boardings.fwd || !v.boardings.rev) return null;
+      return v.boardings.fwd.map((x, h) => x + v.boardings.rev[h] > 0 ? x / (x + v.boardings.rev[h]) : null);
+    };
+    out.push(`<h2>Share of the boardings towards ${esc(end)}, per hour</h2>`,
+      `<div class="note">Above 50 %: most passengers go towards ${esc(end)}; a curve crossing 50 % between the morning and the evening shows commuting.</div>`,
+      hourChart("", ["ref", "matsim"].map(s => ({color: SRC_COLOR[s], kind: "line", name: SRC_NAME[s], values: shareTowardsEnd(s)})), {lo: 0, hi: 1, zero: 0.5, tick: v => Math.round(100 * v) + " %", context: `Line ${current}`, exportTitle: `share of the boardings towards ${end}, per hour`}));
+    const labels = d.order.slice(0, -1).map((c, k) => `${shortName(stopName(d, c))} – ${shortName(stopName(d, d.order[k + 1]))}`);
+    const idx = s => { const f = flows(current, s, "fwd", period), r = flows(current, s, "rev", period); return f && r ? f.map((v, k) => toShare(balance(v, r[k]))) : null; };
+    out.push(`<h2>Busier direction of each connection – ${esc(PERIOD_NAMES[period].toLowerCase())}</h2>`,
+      `<div class="note">Share of the passengers of each connection going towards ${esc(end)}: above 50 %, more passengers towards ${esc(end)}; below, towards ${esc(start)}.</div>`,
+      chart("", labels, ["ref", "matsim"].map(s => ({color: SRC_COLOR[s], kind: "bar", name: SRC_NAME[s], values: idx(s)})), {lo: 0, hi: 1, zero: 0.5, tick: v => Math.round(100 * v) + " %", base: 0.5, context: `Line ${current}`,
+             exportTitle: `share of the passengers towards ${end} on each connection, ${PERIOD_NAMES[period].toLowerCase()}`}));
+    if (d.grade && d.grade.some(g => g != null)) {
+      const z = d.order.map(c => d.z[c] ?? null), known = z.filter(v => v != null);
+      const lo = Math.floor(Math.min(...known) / 20) * 20, hi = Math.ceil(Math.max(...known) / 20) * 20;
+      out.push(`<h2>Elevation of the stops (${esc(start)} → ${esc(end)})</h2>`,
+        chart("", d.order.map(c => shortName(stopName(d, c))), [{color: "#52514e", kind: "line", name: "elevation", values: z}], {lo, hi: Math.max(hi, lo + 20), tick: v => Math.round(v) + " m", context: `Line ${current}`, exportTitle: `elevation of the stops (${start} → ${end})`}));
+    }
+    return out.join("");
+  }
+
+  const visible = n => { const text = byId("a-filter").value.trim().toLowerCase(); return !text || n.toLowerCase().includes(text) || LINES[n].submode.toLowerCase().includes(text); };
+  function rankTable() {
+    const period = checked("a-period");
+    const cols = [["direction", "towards end"], ["local", "asym. connections"], ...(HAS_Z ? [["uphill", "uphill"]] : []), ["tidal", "reversal"]];
+    const value = (line, s, c) => { const m = (LINES[line].metrics || {})[s]; if (!m) return null; return c === "tidal" ? m.tidal : m[period] && m[period][c]; };
+    const show = (v, c) => v == null ? "–" : (c === "local" || c === "tidal") ? Math.round(100 * v) + "" : share(v).replace(" %", "");
+    const lines = Object.keys(LINES).filter(visible).sort((a, b) => Math.abs(value(b, "ref", sortKey) ?? -1) - Math.abs(value(a, "ref", sortKey) ?? -1));
+    return `<h2>All the lines (%, ${REF} / MATSim) – ${esc(PERIOD_NAMES[period].toLowerCase())}</h2>` +
+      `<div class="note">towards end: share of the passengers going towards the end of the line; uphill: share riding uphill (50: balanced); asym. connections and reversal: as in the table above. Sorted by the ${REF} value of the underlined column, furthest from balance first.</div>` +
+      `<table class="t">${sortableHeader([[null, "line"], ...cols], sortKey, "asym")}` +
+      lines.map(line => `<tr class="click${line === current ? " sel" : ""}" data-line="${esc(line)}"><td>${esc(line)}</td>` +
+        cols.map(([c]) => `<td>${show(value(line, "ref", c), c)} / ${show(value(line, "matsim", c), c)}</td>`).join("") + "</tr>").join("") + "</table>";
+  }
+
+  function renderPanels() {
+    byId("a-graphs").innerHTML = `<div id="a-selection">${selectionPanel()}</div><hr class="divider">` +
+      `<h2 style="font-size:15px;margin-top:12px">Selected line ${goLink("lines", current, "· counts of the line")}</h2>${metricsTable()}${lineCharts()}<hr class="divider">${rankTable()}`;
+  }
+
+  function arrow(pa, pb, color, size) {   // triangle in the middle of a -> b, pointing to b, size in pixels
+    const A = map.latLngToLayerPoint(pa), B = map.latLngToLayerPoint(pb), dx = B.x - A.x, dy = B.y - A.y, len = Math.hypot(dx, dy);
+    if (len < 3 * size) return null;
+    const ux = dx / len, uy = dy / len, mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
+    const pts = [[mx + ux * size, my + uy * size], [mx - ux * size - uy * size * 0.8, my - uy * size + ux * size * 0.8], [mx - ux * size + uy * size * 0.8, my - uy * size - ux * size * 0.8]];
+    return L.polygon(pts.map(([x, y]) => map.layerPointToLatLng([x, y])), {color: "#0b0b0b", weight: 1, fillColor: color, fillOpacity: 1, interactive: false});
+  }
+
+  function draw(fit = false) {
+    layer.clearLayers();
+    const s = checked("a-source"), mode = checked("a-color"), period = mode === "tidal" ? "day" : checked("a-period");
+    const lines = byId("a-all").checked ? Object.keys(LINES).filter(visible) : [current];
+    legend(mode);
+    const segments = [];
+    for (const line of lines) {
+      const d = LINES[line], f = flows(line, s, "fwd", period), r = flows(line, s, "rev", period);
+      if (!f || !r) continue;
+      const am = mode === "tidal" ? [flows(line, s, "fwd", "am"), flows(line, s, "rev", "am")] : null;
+      const pm = mode === "tidal" ? [flows(line, s, "fwd", "pm"), flows(line, s, "rev", "pm")] : null;
+      for (let k = 0; k < d.order.length - 1; k++) {
+        const a = d.stops[d.order[k]], b = d.stops[d.order[k + 1]];
+        if (!a || !b) continue;
+        const seg = {line, k, a, b, f: f[k], r: r[k], total: f[k] + r[k], i: balance(f[k], r[k]), grade: d.grade ? d.grade[k] : null};
+        if (am) { seg.iam = balance(am[0][k], am[1][k]); seg.ipm = balance(pm[0][k], pm[1][k]); }
+        segments.push(seg);
+      }
+    }
+    const maxTotal = Math.max(1, ...segments.map(g => g.total));
+    segments.sort((x, y) => x.total - y.total);
+    for (const g of segments) {
+      const pa = [g.a[1], g.a[2]], pb = [g.b[1], g.b[2]];
+      let color, dir = g.i, strength = Math.abs(g.i ?? 0), extra = "";
+      if (mode === "uphill") {
+        const hilly = g.grade != null && Math.abs(g.grade) >= MIN_GRADE;
+        color = hilly ? div(g.i == null ? null : g.i * Math.sign(g.grade), PURPLE, ORANGE) : FLAT;
+        extra = g.grade == null ? "<br>no elevation" : `<br>${esc(g.a[0])} → ${esc(g.b[0])}: ${g.grade > 0 ? "uphill" : "downhill"} ${Math.abs(100 * g.grade).toFixed(1)} %${hilly ? "" : " (flat)"}`;
+      } else if (mode === "tidal") {
+        const t = g.iam != null && g.ipm != null ? (g.iam - g.ipm) / 2 : null;
+        color = sequential(t); dir = g.iam; strength = Math.abs(t ?? 0);
+        extra = `<br>going towards ${esc(g.b[0])}: ${share(g.iam)} of the passengers in the morning peak, ${share(g.ipm)} in the evening peak`;
+      } else color = sequential(g.i);
+      const tip = `<div class="tip"><b>${esc(g.line)}</b> ${esc(g.a[0])} ↔ ${esc(g.b[0])} (${SRC_NAME[s]}, ${esc(PERIOD_NAMES[period].toLowerCase())})` +
+        `<br>towards ${esc(g.b[0])}: ${fmt(g.f)} passengers (${share(g.i)}), towards ${esc(g.a[0])}: ${fmt(g.r)} (${share(g.i == null ? null : -g.i)})${extra}</div>`;
+      L.polyline([pa, pb], {color, weight: 2 + 9 * Math.sqrt(g.total / maxTotal), opacity: 0.95, lineCap: "butt"}).bindTooltip(tip, {sticky: true})
+        .on("click", () => { if (g.line !== current) select(g.line, false); selection = {type: "segment", line: g.line, k: g.k}; byId("a-selection").innerHTML = selectionPanel(); })
+        .addTo(layer);
+      if (dir != null && strength >= 0.1 && g.total > 0) { const head = arrow(dir > 0 ? pa : pb, dir > 0 ? pb : pa, color, 4 + 4 * Math.sqrt(g.total / maxTotal)); if (head) head.addTo(layer); }
+    }
+    if (byId("a-stops").checked) {
+      const stops = {};
+      for (const line of lines) {
+        const d = LINES[line];
+        for (const code of d.order) {
+          if (!d.stops[code]) continue;
+          const [b, a] = stopValues(line, s, code, period), v = stops[code] || (stops[code] = {p: d.stops[code], b: 0, a: 0, lines: []});
+          v.b += b; v.a += a; v.lines.push(line);
+        }
+      }
+      const maxStop = Math.max(1, ...Object.values(stops).map(v => v.b + v.a));
+      for (const [code, v] of Object.entries(stops)) {
+        const i = balance(v.b, v.a);
+        L.circleMarker([v.p[1], v.p[2]], {radius: 3 + 11 * Math.sqrt((v.b + v.a) / maxStop), color: "#0b0b0b", weight: 1, fillColor: div(i, MAGENTA, TEAL), fillOpacity: 0.95})
+          .bindTooltip(`<div class="tip"><b>${esc(v.p[0])}</b> (${SRC_NAME[s]}, ${esc(PERIOD_NAMES[period].toLowerCase())})<br>boardings ${fmt(v.b)} (${share(i)}), alightings ${fmt(v.a)} (${share(i == null ? null : -i)})` +
+                       (v.lines.length > 1 ? `<br>lines ${esc(v.lines.join(", "))}` : "") + "</div>", {direction: "top"})
+          .on("click", () => { const line = v.lines.includes(current) ? current : v.lines[0]; if (line !== current) select(line, false);
+                               selection = {type: "stop", line, code}; byId("a-selection").innerHTML = selectionPanel(); })
+          .addTo(layer);
+      }
+    }
+    if (fit) {
+      const pts = lines.flatMap(line => Object.values(LINES[line].stops).map(p => [p[1], p[2]]));
+      if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.1));
+    }
+  }
+
+  function select(line, redraw = true) {
+    if (!LINES[line]) return;
+    current = STATE.line = line; selection = null;
+    byId("a-line").value = line;
+    renderPanels();
+    if (redraw) draw(!byId("a-all").checked);
+  }
+
+  function build() {
+    byId("a-periods").innerHTML += Object.entries(PERIOD_NAMES).map(([p, name], i) => ` <label><input type="radio" name="a-period" value="${p}"${i ? "" : " checked"}> ${esc(name)}</label>`).join("");
+    if (!HAS_Z) { const l = byId("a-uphill-label"); l.classList.add("off"); l.querySelector("input").disabled = true; l.title = "no elevations of the stops"; }
+    map = makeMap("a-map");
+    layer = L.layerGroup().addTo(map);
+    const fill = () => { byId("a-line").innerHTML = lineOptions(byId("a-filter").value, current); };
+    byId("a-filter").addEventListener("input", () => { fill(); if (byId("a-line").value && byId("a-line").value !== current) select(byId("a-line").value); else if (byId("a-all").checked) draw(true); });
+    byId("a-line").addEventListener("change", e => select(e.target.value));
+    byId("a-all").addEventListener("change", () => draw(true));
+    byId("a-stops").addEventListener("change", () => draw());
+    document.querySelectorAll("input[name=a-source], input[name=a-color]").forEach(el => el.addEventListener("change", () => draw()));
+    document.querySelectorAll("input[name=a-period]").forEach(el => el.addEventListener("change", () => { renderPanels(); draw(); }));
+    map.on("zoomend", () => { if (current) draw(); });
+    byId("a-graphs").addEventListener("click", e => {
+      if (e.target.closest("button")) return;
+      const th = e.target.closest("th.sort[data-view=asym]"), row = e.target.closest("tr[data-line]");
+      if (th) { sortKey = th.dataset.sort; renderPanels(); }
+      else if (row) { select(row.dataset.line); byId("a-graphs").scrollTop = 0; }
+    });
+    fill();
+  }
+
+  return {available, show(arg) {
+    if (!map) build();
+    const line = (arg != null && LINES[arg]) ? arg : STATE.line || firstLine();
+    setTimeout(() => { map.invalidateSize(); if (line !== current) select(line); }, 0);
+  }};
+})();
+
+// ================================================================ transfers (MATSim only)
+// records: a (alighting station), b (boarding station), f (line alighted from), t (line boarded), h (hour of the arrival),
+// w (waiting, s), k (walking, s), d (walking distance, m); one record = one simulated transfer, scaled by TR.scale
+VIEWS.transfers = (() => {
+  const TR = DATA.transfers || null;
+  const available = !!TR && TR.records.a.length > 0;
+  if (!available) return {available, show() {}};
+  const R = TR.records, N = R.a.length, ST_ = TR.stations, LI = TR.lines, SCALE = TR.scale;
+  const LINE_NAMES = [...new Set(LI.map(l => l[1]))].sort(byNumber);
+  const MODES = [...new Set(LI.map(l => l[2]))].sort((a, b) => (SUBMODE_ORDER.indexOf(a) + 1 || 99) - (SUBMODE_ORDER.indexOf(b) + 1 || 99));
+  const BINS = [[0, 1], [1, 2], [2, 3], [3, 5], [5, 10], [10, 15], [15, 20], [20, 30], [30, Infinity]];
+  const BIN_LABELS = BINS.map(([a, b]) => b === Infinity ? `${a}+ min` : `${a}–${b} min`);
+  const SHORT = "#efe9f6", LONG = "#3d2f73", WAIT = "#6b4fa8", WALK = "#1b7f7a";
+  const LINK = "#0b8a8f";   // blue-green walks between stations, apart from the purple stations
+  let map = null, layer = null, selection = null, single = 8;
+
+  const minutes = v => v == null ? "–" : (v / 60).toFixed(1) + " min";
+  const median = values => { if (!values.length) return null; const v = Float64Array.from(values).sort(), m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+  const countColor = t => mix(SHORT, LONG, Math.min(1, Math.max(0, t)));
+  const stationName = i => ST_[i][1];
+  const lineName = i => LI[i][1];
+
+  function hours() { const p = checked("t-period"); return p === "hour" ? [single] : PERIODS[p][1]; }
+  function periodName() { const p = checked("t-period"); return p === "hour" ? `${single}–${single + 1} h` : PERIODS[p][0]; }
+  // the records passing the filters; withHours = false keeps all the hours (charts per hour)
+  function filtered(withHours = true) {
+    const hs = new Set(hours()), line = byId("t-line").value, role = checked("t-role"), from = byId("t-from").value, to = byId("t-to").value;
+    const out = [];
+    for (let i = 0; i < N; i++) {
+      if (withHours && !hs.has(R.h[i])) continue;
+      if (line && !((role !== "to" && lineName(R.f[i]) === line) || (role !== "from" && lineName(R.t[i]) === line))) continue;
+      if (from && LI[R.f[i]][2] !== from) continue;
+      if (to && LI[R.t[i]][2] !== to) continue;
+      out.push(i);
+    }
+    return out;
+  }
+  const filterText = () => [byId("t-line").value ? `line ${byId("t-line").value}` : "", byId("t-from").value || byId("t-to").value ? `${byId("t-from").value || "any"} → ${byId("t-to").value || "any"}` : ""].filter(Boolean).join(", ");
+
+  function legend(max) {
+    byId("t-gradient").style.background = "linear-gradient(to right, " + [0, 0.25, 0.5, 0.75, 1].map(countColor).join(",") + ")";
+    byId("t-legend").innerHTML = `<span>few</span><span>passengers transferring from or to the station (colour and size); grey: none</span><span>${fmt(max * SCALE)}</span>`;
+  }
+
+  // ------------------------------------------------------------ map
+  // the passengers transferring from or to each station: {alighting to change, boarding after a change, total} (a change
+  // within the station counts once)
+  function stationCounts(idx) {
+    const out = new Map(), get = st => out.get(st) || out.set(st, {from: 0, to: 0, n: 0}).get(st);
+    for (const i of idx) {
+      get(R.a[i]).from++; get(R.b[i]).to++;
+      get(R.a[i]).n++; if (R.b[i] !== R.a[i]) get(R.b[i]).n++;
+    }
+    return out;
+  }
+
+  function draw(fit = false) {
+    layer.clearLayers();
+    const idx = filtered(), counts = stationCounts(idx), links = new Map();
+    for (const i of idx) if (R.a[i] !== R.b[i]) { const key = Math.min(R.a[i], R.b[i]) + "|" + Math.max(R.a[i], R.b[i]); (links.get(key) || links.set(key, []).get(key)).push(i); }
+    const max = Math.max(1, ...[...counts.values()].map(v => v.n));
+    legend(max);
+    if (byId("t-links").checked) {
+      const maxLink = Math.max(1, ...[...links.values()].map(v => v.length));
+      for (const [key, list] of links) {
+        const [x, y] = key.split("|").map(Number), A = ST_[x], B = ST_[y];
+        if (A[2] == null || B[2] == null) continue;
+        const ab = list.filter(i => R.a[i] === x).length, ba = list.length - ab;
+        L.polyline([[A[2], A[3]], [B[2], B[3]]], {color: LINK, weight: 2.5 + 7 * Math.sqrt(list.length / maxLink), opacity: 0.85, lineCap: "round"})
+          .bindTooltip(`<div class="tip"><b>${esc(A[1])} ↔ ${esc(B[1])}</b> (walk to another station)<br>${esc(A[1])} → ${esc(B[1])}: ${fmt(ab * SCALE)}<br>${esc(B[1])} → ${esc(A[1])}: ${fmt(ba * SCALE)}` +
+            `<br>median walk ${minutes(median(list.map(i => R.k[i])))}, ${fmt(median(list.map(i => R.d[i])))} m</div>`, {sticky: true})
+          .addTo(layer);
+      }
+    }
+    // every station of the perimeter, and the ones outside with transfers; the busiest drawn last, on top
+    const items = ST_.map((st, a) => ({a, st, c: counts.get(a) || {from: 0, to: 0, n: 0}})).filter(x => x.st[2] != null && (x.st[4] || x.c.n));
+    items.sort((x, y) => x.c.n - y.c.n);
+    for (const {a, st, c} of items) {
+      const sel = selection === a, t = Math.sqrt(c.n / max);
+      L.circleMarker([st[2], st[3]], c.n ? {radius: 3 + 15 * t, color: sel ? "#f5c400" : "#111", weight: sel ? 3 : 1, fillColor: countColor(0.15 + 0.85 * t), fillOpacity: 0.92}
+                                         : {radius: 2.5, color: sel ? "#f5c400" : "#8a8985", weight: sel ? 3 : 0.8, fillColor: "#c9c8c3", fillOpacity: 0.8})
+        .bindTooltip(`<div class="tip"><b>${esc(st[1])}</b> – ${esc(periodName())}${filterText() ? ", " + esc(filterText()) : ""}<br>` +
+          (c.n ? `${fmt(c.n * SCALE)} passengers transferring<br>alighting to change: ${fmt(c.from * SCALE)}, boarding after a change: ${fmt(c.to * SCALE)}` : "no transfer") + `</div>`, {direction: "top"})
+        .on("click", () => selectStation(a, false))
+        .addTo(layer);
+    }
+    if (fit) {
+      const pts = ST_.filter(s => s[4] && s[2] != null).map(s => [s[2], s[3]]);
+      if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.05));
+    }
+  }
+
+  // ------------------------------------------------------------ panels
+  function groupTable(idx, keyOf, labelOf, title, limit, attr) {
+    const groups = new Map();
+    for (const i of idx) { const k = keyOf(i); (groups.get(k) || groups.set(k, []).get(k)).push(i); }
+    const rows = [...groups.entries()].sort((x, y) => y[1].length - x[1].length);
+    const shown = rows.slice(0, limit);
+    return `<h3>${title}</h3><table class="t"><tr><th></th><th>transfers</th><th>median waiting</th><th>median walking</th></tr>` +
+      shown.map(([k, list]) => `<tr${attr ? ` class="click" ${attr}="${esc(k)}"` : ""}><td>${labelOf(k)}</td><td>${fmt(list.length * SCALE)}</td>` +
+        `<td>${minutes(median(list.map(i => R.w[i])))}</td><td>${minutes(median(list.map(i => R.k[i])))}</td></tr>`).join("") + `</table>` +
+      (rows.length > shown.length ? `<div class="note">${shown.length} of ${rows.length} shown.</div>` : "");
+  }
+
+  function summaryHtml(idx, allHours, context) {
+    const hl = (() => { const p = checked("t-period"); return p === "all" ? null : p === "hour" ? [single, single] : [hours()[0], hours()[hours().length - 1]]; })();
+    const waits = idx.map(i => R.w[i]), walks = idx.map(i => R.k[i]), other = idx.filter(i => R.a[i] !== R.b[i]).length;
+    const tile = (lab, val, sub) => `<div class="tile"><div class="lab">${lab}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
+    let html = `<div class="tiles" style="grid-template-columns:1fr 1fr">` +
+      tile("Transfers", fmt(idx.length * SCALE), `${esc(periodName())}; ${fmt(idx.length)} simulated`) +
+      tile("Median waiting", minutes(median(waits)), `90 %: under ${minutes(waits.length ? Float64Array.from(waits).sort()[Math.floor(0.9 * (waits.length - 1))] : null)}`) +
+      tile("Median walking", minutes(median(walks)), `median distance ${fmt(median(idx.map(i => R.d[i])))} m`) +
+      tile("To another station", idx.length ? Math.round(100 * other / idx.length) + " %" : "–", `${fmt(other * SCALE)} transfers`) + `</div>`;
+    const perHour = HOURS24.map(h => 0);
+    for (const i of allHours) perHour[R.h[i]] += SCALE;
+    html += smallHourChart("Transfers per hour (arrival of the first line)", [{kind: "bar", color: WAIT, name: "transfers", values: perHour}], {width: 600, height: 170, highlight: hl, context});
+    const histogram = values => { const out = BINS.map(() => 0); for (const v of values) out[BINS.findIndex(([a, b]) => v / 60 >= a && v / 60 < b)] += SCALE; return out; };
+    html += `<h3>How long the transfers take</h3><div class="note">Number of transfers per duration class, counted twice: once by their waiting time for the next line (purple), once by their walking time between the two stops (green).</div>` +
+      "";
+    html += chart("Transfers by waiting time and by walking time", BIN_LABELS, [{kind: "bar", color: WAIT, name: "transfers by waiting time", values: histogram(waits)}, {kind: "bar", color: WALK, name: "transfers by walking time", values: histogram(walks)}],
+                  {height: 200, bottom: 50, context: `${context}, ${periodName()}`});
+    return html;
+  }
+
+  function overviewPanel() {
+    const idx = filtered(), context = `MATSim transfers in the perimeter${filterText() ? ", " + filterText() : ""}`;
+    let html = `<h2>Perimeter <span class="muted">– ${esc(periodName())}${filterText() ? ", " + esc(filterText()) : ""}</span></h2>` +
+      `<div class="note">Click a station on the map, or search one and press Enter. Simulated transfers between two public transport legs of a trip, scaled by ${fmt(SCALE)}.</div>` + summaryHtml(idx, filtered(false), context);
+    // trips by number of transfers, by the hour of their first boarding (no line or mode filter)
+    const hs = hours(), counts = Array(TR.maxTransfers + 1).fill(0);
+    for (const h of hs) TR.trips[h].forEach((v, k) => counts[k] += v);
+    const total = sum(counts);
+    html += chart("Public transport trips by number of transfers", counts.map((_, k) => k === TR.maxTransfers ? `${k}+` : String(k)),
+      [{kind: "bar", color: LONG, name: "share of the trips", values: counts.map(v => total ? v / total : 0)}],
+      {height: 170, bottom: 30, flatLabels: true, lo: 0, hi: 1, tick: v => Math.round(100 * v) + " %", context: `MATSim public transport trips touching the perimeter, first boarding ${periodName()}`}) +
+      `<div class="note">${fmt(total * SCALE)} trips with public transport touching the perimeter (first boarding in the hours above, all lines and modes).</div>`;
+    html += groupTable(idx, i => LI[R.f[i]][2] + "|" + LI[R.t[i]][2], k => esc(k.replace("|", " → ")), "Modes (click to filter)", 30, "data-t-modes");
+    html += groupTable(idx, i => R.f[i] + "|" + R.t[i], k => { const [f, t] = k.split("|").map(Number); return `${esc(lineName(f))} <span class="muted">${esc(LI[f][2])}</span> → ${esc(lineName(t))} <span class="muted">${esc(LI[t][2])}</span>`; }, "Line pairs", 25);
+    return html;
+  }
+
+  function stationPanel(a) {
+    const s = ST_[a], here = i => R.a[i] === a || R.b[i] === a;
+    const all = filtered(false).filter(here), involved = filtered().filter(here), idx = involved.filter(i => R.a[i] === a);
+    const into = involved.filter(i => R.b[i] === a && R.a[i] !== a);
+    let html = `<h2>${esc(s[1])} <span class="muted">${esc(s[0])}</span></h2><div class="note"><button class="link" data-t-back>← whole perimeter</button> · ` +
+      `passengers transferring from or to this station${s[4] ? "" : " (outside the perimeter)"}; the line pairs are those of the passengers alighting here.</div>` +
+      summaryHtml(involved, all, `${s[1]}, MATSim transfers${filterText() ? ", " + filterText() : ""}`);
+    html += groupTable(idx, i => R.f[i] + "|" + R.t[i], k => { const [f, t] = k.split("|").map(Number); return `${esc(lineName(f))} <span class="muted">${esc(LI[f][2])}</span> → ${esc(lineName(t))} <span class="muted">${esc(LI[t][2])}</span>`; }, "Line pairs", 40);
+    const away = idx.filter(i => R.b[i] !== a);
+    if (away.length) html += groupTable(away, i => R.b[i], k => `→ ${esc(stationName(+k))}`, "Walks to another station to board", 20, "data-t-station");
+    if (into.length) html += groupTable(into, i => R.a[i], k => `${esc(stationName(+k))} →`, "Walks from another station to board here", 20, "data-t-station");
+    return html;
+  }
+
+  function renderPanels() { byId("t-graphs").innerHTML = selection == null ? overviewPanel() : stationPanel(selection); }
+  function refresh(fit = false) { renderPanels(); draw(fit); }
+  function selectStation(a, pan) {
+    selection = a;
+    const s = ST_[a];
+    if (pan && s[2] != null) map.setView([s[2], s[3]], Math.max(map.getZoom(), 15));
+    refresh();
+    byId("t-graphs").scrollTop = 0;
+  }
+
+  function build() {
+    byId("t-periods").innerHTML += Object.entries(PERIODS).map(([p, [name]]) => ` <label><input type="radio" name="t-period" value="${p}"${p === "all" ? " checked" : ""}> ` +
+      (p === "hour" ? `<input type="range" id="t-hour" min="0" max="23" value="${single}" style="width:110px;vertical-align:middle" aria-label="hour"> <span id="t-hour-label">${single}–${single + 1} h</span>` : esc(name)) + `</label>`).join("");
+    byId("t-line").innerHTML = `<option value="">All lines</option>` + LINE_NAMES.map(l => `<option>${esc(l)}</option>`).join("");
+    const modeOptions = first => `<option value="">${first}</option>` + MODES.map(m => `<option>${esc(m)}</option>`).join("");
+    byId("t-from").innerHTML = modeOptions("any mode"); byId("t-to").innerHTML = modeOptions("any mode");
+    map = makeMap("t-map");
+    if (ST && ST.perimeter) L.geoJSON(ST.perimeter, {style: {color: "#555", weight: 2, fill: false, dashArray: "6 4"}, interactive: false}).addTo(map);
+    layer = L.layerGroup().addTo(map);
+    document.querySelectorAll("input[name=t-period], input[name=t-role]").forEach(el => el.addEventListener("change", () => refresh()));
+    ["t-line", "t-from", "t-to"].forEach(id => byId(id).addEventListener("change", () => refresh()));
+    byId("t-links").addEventListener("change", () => draw());
+    byId("t-hour").addEventListener("input", e => {
+      single = +e.target.value; byId("t-hour-label").textContent = `${single}–${single + 1} h`;
+      document.querySelector("input[name=t-period][value=hour]").checked = true; refresh();
+    });
+    byId("t-filter").addEventListener("keydown", e => {
+      if (e.key !== "Enter") return;
+      const q = e.target.value.trim().toLowerCase(), found = ST_.findIndex(s => s[1].toLowerCase().includes(q) && s[2] != null);
+      if (q && found >= 0) selectStation(found, true);
+    });
+    byId("t-graphs").addEventListener("click", e => {
+      const back = e.target.closest("[data-t-back]");
+      const row = e.target.closest("tr[data-t-station]"), modes = e.target.closest("tr[data-t-modes]");
+      if (back) { selection = null; refresh(); }
+      else if (row) selectStation(+row.dataset.tStation, true);
+      else if (modes) { const [f, t] = modes.dataset.tModes.split("|"); byId("t-from").value = f; byId("t-to").value = t; refresh(); }
+    });
+    refresh(true);
+  }
+
+  return {available, show(arg) {
+    if (!map) build();
+    if (arg != null && LINE_NAMES.includes(arg)) { byId("t-line").value = arg; refresh(); }
+    setTimeout(() => map.invalidateSize(), 0);
+  }};
+})();
+
+// ================================================================ trends (annual passengers of the operator)
+// lines: {n (line), type, mode, op (operator), route, v (passengers per year of TD.years, null: no figure)}; not compared
+// with MATSim: how the year of the counts stands among the other years
+VIEWS.trends = (() => {
+  const TD = DATA.trends || null;
+  const available = !!TD && TD.lines.length > 0;
+  if (!available) return {available, show() {}};
+  const YEARS = TD.years, YL = YEARS.map(String), CY = YEARS.indexOf(TD.countYear), LAST = YEARS.length - 1;
+  const PRE = YEARS.indexOf(2019);   // the last year before COVID
+  const LINES = TD.lines.slice().sort((a, b) => byNumber(a.n, b.n));
+  const BAR = REFC;
+  const short = v => v == null || !isFinite(v) ? "–" : v >= 1e6 ? +(v / 1e6).toFixed(1) + " M" : v >= 1e3 ? +(v / 1e3).toFixed(1) + " k" : fmt(v);
+  const change = (v, a, b) => a >= 0 && b >= 0 && v[a] != null && v[b] != null && v[a] > 0 ? v[b] / v[a] - 1 : null;
+  const pct = c => c == null ? "–" : (c > 0 ? "+" : "") + Math.round(100 * c) + " %";
+  const total = YEARS.map((_, i) => { const vs = LINES.map(l => l.v[i]).filter(v => v != null); return vs.length ? sum(vs) : null; });
+  const byName = Object.fromEntries(LINES.map(l => [l.n, l]));
+  let line = (LINES.slice().sort((a, b) => (b.v[CY] ?? -1) - (a.v[CY] ?? -1))[0] || {}).n || "", sortKey = "n", built = false;
+
+  const tile = (lab, val, sub) => `<div class="tile"><div class="lab">${lab}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
+  const yearChart = (title, values, context) => chart(title, YL, [{kind: "bar", color: BAR, name: "annual passengers", values}],
+    {height: 240, bottom: 34, tick: short, highlight: CY >= 0 ? [CY, CY] : null, flatLabels: true, barMax: 30, context});
+  // weekday boardings of a line in the counts and in MATSim (stop records of the perimeter)
+  function weekday(name) {
+    if (!ST || !STOP_LINES.includes(name)) return null;
+    const t = totals(sumArrays(STOPS, name), HOURS24);
+    return t.rb + t.mb > 0 ? t : null;
+  }
+
+  function render() {
+    const l = byName[line];
+    let html = `<div class="tiles">` +
+      tile(`Network, ${TD.countYear}`, short(total[CY]), `annual passengers, ${LINES.filter(x => x.v[CY] != null).length} lines`) +
+      (PRE >= 0 ? tile(`${TD.countYear} against 2019`, pct(change(total, PRE, CY)), `2019: ${short(total[PRE])} (before COVID)`) : "") +
+      (LAST !== CY ? tile(`${YEARS[LAST]} against ${TD.countYear}`, pct(change(total, CY, LAST)), `${YEARS[LAST]}: ${short(total[LAST])}`) : "") +
+      `</div><div class="note">Annual passengers of the ${esc(REF.split(" ")[0])} lines (${YEARS[0]}–${YEARS[LAST]}); the shaded year is the year of the counts compared with MATSim in the other tabs. Click a line in the table to show it.</div>`;
+
+    html += `<div class="grid2">` + yearChart("Annual passengers – all the lines", total, "annual passengers of the network") +
+      (l ? yearChart(`Annual passengers – line ${l.n}${l.route ? " (" + l.route + ")" : ""}`, l.v, `line ${l.n}`) : "") + `</div>`;
+
+    if (l) {
+      const w = weekday(l.n);
+      html += `<div class="tiles">` +
+        tile(`Line ${esc(l.n)}, ${TD.countYear}`, short(l.v[CY]), `${esc([l.type, l.op].filter(Boolean).join(", "))}`) +
+        (PRE >= 0 ? tile(`${TD.countYear} against 2019`, pct(change(l.v, PRE, CY)), `2019: ${short(l.v[PRE])}`) : "") +
+        (w ? tile(`${REF} boardings per working day`, fmt(w.rb), "at the stops compared with MATSim (tabs Overview and Stops)") +
+             tile("MATSim boardings per working day", fmt(w.mb), `same stops; MATSim / ${esc(REF)}: ${fmt2(ratioOf(w.mb, w.rb))}`) : "") + `</div>`;
+    }
+
+    html += linesTable() + notes();
+    byId("tr-body").innerHTML = html;
+  }
+
+  function linesTable() {
+    const value = (l, k) => k === "n" ? l.n : k === "cp" ? change(l.v, PRE, CY) : k === "cl" ? change(l.v, CY, LAST) : l.v[+k.slice(1)];
+    const rows = LINES.slice().sort((a, b) => sortKey === "n" ? byNumber(a.n, b.n) : (value(b, sortKey) ?? -Infinity) - (value(a, sortKey) ?? -Infinity));
+    const cols = [["n", "line"], [null, "type"], ...YEARS.map((y, i) => [`y${i}`, i === CY ? `<b>${y}</b>` : String(y)]),
+                  ...(PRE >= 0 ? [["cp", `2019 → ${TD.countYear}`]] : []), ...(LAST !== CY ? [["cl", `${TD.countYear} → ${YEARS[LAST]}`]] : []), [null, ""]];
+    return `<h2>Lines (${rows.length})</h2><div class="note">Annual passengers in thousands; – : no figure (the line did not run, or ran under another number). Sorted by the underlined column, largest first.</div>` +
+      `<div class="scroll"><table class="t">${sortableHeader(cols, sortKey, "trends")}` +
+      rows.map(l => `<tr class="click${l.n === line ? " sel" : ""}" data-tr-line="${esc(l.n)}" title="${esc(l.route || "")}"><td>${esc(l.n)}</td><td>${esc(l.type || "")}</td>` +
+        l.v.map((v, i) => `<td>${i === CY ? "<b>" : ""}${v == null ? "–" : fmt(v / 1000)}${i === CY ? "</b>" : ""}</td>`).join("") +
+        (PRE >= 0 ? `<td>${pct(change(l.v, PRE, CY))}</td>` : "") + (LAST !== CY ? `<td>${pct(change(l.v, CY, LAST))}</td>` : "") +
+        `<td>${goLink("lines", l.n, "map")} ${STOP_LINES.includes(l.n) ? goLink("stops", l.n, "stops") : ""}</td></tr>`).join("") + `</table></div>`;
+  }
+
+  function notes() {
+    return `<h2>About the figures</h2><ul class="note">
+      <li>Annual passengers of the operator (all the days of the year), one figure per line and year: they have no stops, hours or directions and are not compared with MATSim.</li>
+      <li>2020–2021: COVID. 2022: works on the Grand-Pont, lines 1, 2, 4, 7 and 9 were replaced by the lines 84–88 of the “Réseau Grand Pont” for most of the year.</li>
+      <li>Before 2025 the night network is one line (N1); several lines changed their route or number over the years (the route shown is the latest one).</li>
+      <li>The boardings per working day of a line are the ones of the stops compared with MATSim, not of all its stops: they are not a share of its annual passengers.</li></ul>`;
+  }
+
+  function build() {
+    byId("tr").innerHTML = `<div id="tr-body"></div>`;
+    byId("tr").addEventListener("click", e => {
+      const th = e.target.closest("th.sort[data-view=trends]"), row = e.target.closest("tr[data-tr-line]");
+      if (th) { sortKey = th.dataset.sort; render(); }
+      else if (row && !e.target.closest("button")) { line = row.dataset.trLine; render(); byId("tab-trends").scrollTo({top: 0, behavior: "smooth"}); }
+    });
+    built = true;
+  }
+
+  return {available, show(arg) { if (!built) build(); if (arg != null && byName[arg]) line = arg; render(); }};
+})();
+
+// ================================================================ start
+const missing = {overview: "the stop comparison", stops: "the stop comparison", lines: "the line comparison", asym: "the line comparison", transfers: "the stop comparison", trends: "the TL stop comparison with the annual passengers (analysis.pt.tl_annual_counts_path)"};
+document.querySelectorAll("#tabs button").forEach(b => {
+  if (VIEWS[b.dataset.tab].available) return;
+  if (b.dataset.tab === "trends") { b.style.display = "none"; return; }   // only the operators with annual figures (TL)
+  b.disabled = true;
+  b.title = `Not available: run ${missing[b.dataset.tab]} of this simulation (it writes its part of the dashboard in the same folder)`;
+});
+const PARTS = {...CURRENT, ...(DATA.transfers ? {transfers: DATA.transfers} : {}), ...(DATA.trends ? {trends: DATA.trends} : {})};
+byId("generated").innerHTML = Object.entries(PARTS).map(([part, d]) => `${part} ${esc(d.generated)}`).join(" · ");
+byId("generated").title = Object.entries(PARTS).map(([part, d]) => `${part}: ${d.source}`).join("\n");
+document.querySelectorAll(".refname").forEach(el => el.textContent = REF);
+document.title = `${REF} count comparison`;
+if (DATA.order.length > 1) {
+  byId("variant-box").style.display = "";
+  byId("variant").innerHTML = DATA.order.map(v => `<option value="${esc(v)}"${v === VARIANT ? " selected" : ""}>${esc(DATA.labels[v])}</option>`).join("");
+  byId("variant").addEventListener("change", e => { location.hash = `${activeTab || "overview"}~${e.target.value}`; location.reload(); });
+}
+const [hashTab, hashArg] = (HASH || "").split("/");
+const startTab = VIEWS[hashTab] && VIEWS[hashTab].available ? hashTab : ["overview", "lines", "trends"].find(t => VIEWS[t].available);
+if (startTab) go(startTab, hashArg || undefined);
+else byId("tab-overview").innerHTML = `<div class="empty">No comparison data in this page.</div>`;
+</script></body></html>

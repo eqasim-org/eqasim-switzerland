@@ -1,8 +1,6 @@
 import numpy as np
 import pandas as pd
 
-import lemanis_2022
-
 CONFIDENCE_Z = 1.96  # ~95% CI assuming a normal distribution
 
 
@@ -11,7 +9,15 @@ def _with_totals(tpg_mofr):
     df["tpg_total_mean"] = df["boardings_raw_mean"] + df["alightings_raw_mean"]
     df["tpg_total_var"]  = df["boardings_raw_std"] ** 2 + df["alightings_raw_std"] ** 2
     df["matsim_total"]   = df["boardings_matsim"] + df["alightings_matsim"]
+    for event in ("boardings", "alightings"):
+        df[f"{event}_ref_mean"] = df[f"{event}_raw_mean"]
+        df[f"{event}_ref_var"]  = df[f"{event}_raw_std"] ** 2
     return df
+
+
+# Boardings and alightings kept apart in the stop tables, next to their sum (tpg_mean, tpg_var, matsim_total)
+SPLIT_COLUMNS = ["boardings_ref_mean", "boardings_ref_var", "boardings_matsim",
+                 "alightings_ref_mean", "alightings_ref_var", "alightings_matsim"]
 
 
 def _add_confidence_interval(df, mean_col = "tpg_mean", var_col = "tpg_var"):
@@ -50,6 +56,7 @@ def build_stop_hour_table(tpg_mofr, gtfs_stops, stops_in_perimeter):
         tpg_mean     = ("tpg_total_mean", "sum"),
         tpg_var      = ("tpg_total_var", "sum"),
         matsim_total = ("matsim_total", "sum"),
+        **{c: (c, "sum") for c in SPLIT_COLUMNS},
     )
 
     coords           = gtfs_stops[["stop_id", "stop_lat", "stop_lon"]].drop_duplicates("stop_id").copy()
@@ -65,7 +72,7 @@ def build_stop_hour_table(tpg_mofr, gtfs_stops, stops_in_perimeter):
     )
 
     grouped = grouped.set_index(keys + ["hour"]).reindex(full_index).drop(columns = "stop_name").reset_index()
-    grouped = grouped.fillna({"tpg_mean": 0, "tpg_var": 0, "matsim_total": 0})
+    grouped = grouped.fillna({c: 0 for c in ["tpg_mean", "tpg_var", "matsim_total"] + SPLIT_COLUMNS})
     grouped = grouped.merge(stop_info, on = keys, how = "left")
 
     grouped = _add_confidence_interval(grouped)
@@ -80,6 +87,7 @@ def build_full_day_table(stop_hour_df):
         tpg_mean     = ("tpg_mean", "sum"),
         tpg_var      = ("tpg_var", "sum"),
         matsim_total = ("matsim_total", "sum"),
+        **{c: (c, "sum") for c in SPLIT_COLUMNS},
     )
 
     grouped = _add_confidence_interval(grouped)
@@ -88,166 +96,20 @@ def build_full_day_table(stop_hour_df):
     return grouped
 
 
-def build_global_hourly_table(stop_hour_df):
-    grouped = stop_hour_df.groupby("hour", as_index = False).agg(
-        tpg_mean     = ("tpg_mean", "sum"),
-        tpg_var      = ("tpg_var", "sum"),
-        matsim_total = ("matsim_total", "sum"),
-    )
+def build_global_hourly_split_table(tpg_mofr, stops_in_perimeter):
+    """Perimeter-wide hourly table with the boardings and the alightings kept apart: one row per hour and event."""
+    df = tpg_mofr[tpg_mofr["gtfs_code"].isin(stops_in_perimeter)]
 
-    grouped = _add_confidence_interval(grouped)
+    tables = []
+    for event in ["boardings", "alightings"]:
+        grouped = df.assign(
+            tpg_mean     = df[f"{event}_raw_mean"],
+            tpg_var      = df[f"{event}_raw_std"] ** 2,
+            matsim_total = df[f"{event}_matsim"],
+        ).groupby("hour", as_index = False)[["tpg_mean", "tpg_var", "matsim_total"]].sum()
 
-    return grouped
+        grouped = grouped.set_index("hour").reindex(range(24), fill_value = 0).reset_index()
+        grouped["event"] = event
+        tables.append(_add_confidence_interval(grouped))
 
-
-def _split_line_direction(line_direction):
-    s         = line_direction.astype(str)
-    match     = s.str.extract(r"^(?P<line_base>.+)_(?P<direction_letter>[HR])$")
-    line_base = match["line_base"].fillna(s)
-
-    return line_base, match["direction_letter"]
-
-
-def build_line_hour_table(tpg_mofr):
-    df = _with_totals(tpg_mofr)
-
-    grouped = df.groupby(["line_direction", "hour"], as_index = False).agg(
-        tpg_mean     = ("tpg_total_mean", "sum"),
-        tpg_var      = ("tpg_total_var", "sum"),
-        matsim_total = ("matsim_total", "sum"),
-    )
-
-    full_index = pd.MultiIndex.from_product(
-        [grouped["line_direction"].unique(), range(24)], names=["line_direction", "hour"]
-    )
-    grouped = grouped.set_index(["line_direction", "hour"]).reindex(full_index).reset_index()
-    grouped = grouped.fillna({"tpg_mean": 0, "tpg_var": 0, "matsim_total": 0})
-
-    grouped["line_base"], grouped["direction_letter"] = _split_line_direction(grouped["line_direction"])
-
-    grouped = _add_confidence_interval(grouped)
-    grouped["pct_of_mean"] = compute_matsim_pct_of_mean(grouped["matsim_total"], grouped["tpg_mean"])
-
-    return grouped
-
-
-def build_line_full_day_table(line_hour_df):
-    grouped = line_hour_df.groupby(["line_direction", "line_base", "direction_letter"], as_index = False, dropna = False).agg(
-        tpg_mean    = ("tpg_mean", "sum"),
-        tpg_var     = ("tpg_var", "sum"),
-        matsim_total= ("matsim_total", "sum"),
-    )
-
-    grouped = _add_confidence_interval(grouped)
-    grouped["pct_of_mean"] = compute_matsim_pct_of_mean(grouped["matsim_total"], grouped["tpg_mean"])
-
-    return grouped
-
-
-def build_lemanis_stop_period_table(lemanis_mofr, gtfs_stops):
-    df = _with_totals(lemanis_mofr)
-
-    grouped = df.groupby(["gtfs_code", "stop_name", "period"], as_index = False).agg(
-        tpg_mean     = ("tpg_total_mean", "sum"),
-        tpg_var      = ("tpg_total_var", "sum"),
-        matsim_total = ("matsim_total", "sum"),
-    )
-
-    coords           = gtfs_stops[["stop_id", "stop_lat", "stop_lon"]].drop_duplicates("stop_id").copy()
-    coords["stop_x"] = gtfs_stops.geometry.x
-    coords["stop_y"] = gtfs_stops.geometry.y
-
-    stop_info = grouped[["gtfs_code", "stop_name"]].drop_duplicates("gtfs_code").merge(
-        coords, left_on = "gtfs_code", right_on = "stop_id", how = "left"
-    )
-
-    full_index = pd.MultiIndex.from_product(
-        [stop_info["gtfs_code"], lemanis_2022.PERIOD_ORDER], names = ["gtfs_code", "period"]
-    )
-
-    grouped = grouped.set_index(["gtfs_code", "period"]).reindex(full_index).drop(columns = "stop_name").reset_index()
-    grouped = grouped.fillna({"tpg_mean": 0, "tpg_var": 0, "matsim_total": 0})
-    grouped = grouped.merge(stop_info, on = "gtfs_code", how = "left")
-
-    grouped = _add_confidence_interval(grouped)
-    grouped["pct_of_mean"] = compute_matsim_pct_of_mean(grouped["matsim_total"], grouped["tpg_mean"])
-
-    return grouped
-
-
-def build_lemanis_stop_full_day_table(stop_period_df):
-    grouped = stop_period_df.groupby(
-        ["gtfs_code", "stop_name", "stop_lat", "stop_lon", "stop_x", "stop_y"], as_index = False
-    ).agg(
-        tpg_mean     = ("tpg_mean", "sum"),
-        tpg_var      = ("tpg_var", "sum"),
-        matsim_total = ("matsim_total", "sum"),
-    )
-
-    grouped = _add_confidence_interval(grouped)
-    grouped["pct_of_mean"] = compute_matsim_pct_of_mean(grouped["matsim_total"], grouped["tpg_mean"])
-
-    return grouped
-
-
-def build_lemanis_line_period_table(lemanis_mofr):
-    df = _with_totals(lemanis_mofr)
-
-    grouped = df.groupby(["line_direction", "period"], as_index = False).agg(
-        tpg_mean     = ("tpg_total_mean", "sum"),
-        tpg_var      = ("tpg_total_var", "sum"),
-        matsim_total = ("matsim_total", "sum"),
-    )
-
-    full_index = pd.MultiIndex.from_product(
-        [grouped["line_direction"].unique(), lemanis_2022.PERIOD_ORDER], names = ["line_direction", "period"]
-    )
-    grouped = grouped.set_index(["line_direction", "period"]).reindex(full_index).reset_index()
-    grouped = grouped.fillna({"tpg_mean": 0, "tpg_var": 0, "matsim_total": 0})
-
-    grouped["line_base"], grouped["direction_letter"] = _split_line_direction(grouped["line_direction"])
-
-    grouped = _add_confidence_interval(grouped)
-    grouped["pct_of_mean"] = compute_matsim_pct_of_mean(grouped["matsim_total"], grouped["tpg_mean"])
-
-    return grouped
-
-
-def build_lemanis_line_full_day_table(line_period_df):
-    grouped = line_period_df.groupby(["line_direction", "line_base", "direction_letter"], as_index = False, dropna = False).agg(
-        tpg_mean     = ("tpg_mean", "sum"),
-        tpg_var      = ("tpg_var", "sum"),
-        matsim_total = ("matsim_total", "sum"),
-    )
-
-    grouped = _add_confidence_interval(grouped)
-    grouped["pct_of_mean"] = compute_matsim_pct_of_mean(grouped["matsim_total"], grouped["tpg_mean"])
-
-    return grouped
-
-
-EXCLUDED_LINE_BASES = {f"C{i}" for i in range(1, 10)} | {"E+", "G+"}
-
-
-def filter_line_map_lines(line_hour_df, max_zero_hours = 8):
-    df = line_hour_df[~line_hour_df["line_base"].isin(EXCLUDED_LINE_BASES)]
-
-    zero_hours    = df.groupby("line_direction")["tpg_mean"].apply(lambda s: (s == 0).sum())
-    sparse_lines = zero_hours[zero_hours > max_zero_hours].index
-    df           = df[~df["line_direction"].isin(sparse_lines)]
-
-    matsim_totals   = df.groupby("line_direction")["matsim_total"].sum()
-    unmatched_lines = matsim_totals[matsim_totals == 0].index
-
-    return df[~df["line_direction"].isin(unmatched_lines)]
-
-
-def build_line_base_table(line_full_day_df):
-    grouped = line_full_day_df.groupby("line_base", as_index=False).agg(
-        tpg_mean     = ("tpg_mean", "sum"),
-        matsim_total = ("matsim_total", "sum"),
-    )
-
-    grouped["pct_of_mean"] = compute_matsim_pct_of_mean(grouped["matsim_total"], grouped["tpg_mean"])
-
-    return grouped
+    return pd.concat(tables, ignore_index = True)

@@ -10,8 +10,15 @@ and rides in no network. There is no single price list, so the ticket is rebuilt
    shares with another ride, or else to its own (group_rides).
 3. The price in that network: by number of zones, by SBB tariff kilometres, or by distance for the rides in no network
    (the calculators: zone_price, sbb_price, default_price).
-4. Free travel (GA, under 6, Junior card, Gleis 7, regional and zone subscriptions), half fare, 1st class, and the
-   discounts (by age, for students, for the people living or studying in a network's area).
+   With the Léman Pass (Pricing.lemanpass, see utils.gtfs_router.lemanpass), a journey into its area abroad can also take a
+   Léman Pass single ticket for its train part and the rides around it, the other rides priced as above: the cheaper
+   of the two ways is kept. With the Léman Pass, Unireso only sells the tickets of Zone 10: a way of paying with a
+   Unireso ticket into its zones abroad is not kept, unless no Léman Pass ticket fits the journey (_lemanpass_zones).
+4. Free travel (under 6, Junior card, Gleis 7, regional, zone and line subscriptions; the GA in Switzerland: a ride that
+   crosses the border is only paid abroad, see abroad_ride), half fare, 1st class, and the discounts (by age, for
+   students, for the people living or studying in a network's area). The half-fare card is a Swiss card: a ticket has half fare with it only if all its rides have all their stops in Switzerland (a Unireso ticket
+   Zone 10 + Zone 210 has none, nor a Léman Pass ticket, which always goes abroad). Under 16, half fare holds
+   everywhere (and the Léman Pass has its own child and youth prices).
 
 The fares themselves are read from the files of data/pricing (pricingDescription.xml, gtfs_zones.csv,
 SBB_all_distances.csv), so they can be changed without touching the code. Pricing.fares gives them as JSON and
@@ -24,6 +31,7 @@ are the calculators, and the readers of utils/pricing/inputs are Pricing.__init_
 ride is the sum of the straight-line distances between its stops (the MATSim route distance in Java).
 """
 import copy
+import itertools
 import math
 import os
 import re
@@ -33,10 +41,35 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 import pandas as pd
 
+from .lemanpass import HOME_ZONE as LEMANPASS_HOME_ZONE, NETWORK as LEMANPASS_NETWORK, single_profiles
+from .distance_fares import DistanceFares
+from .od_fares import OdFares
+
 PT_REGIONAL_RADIUS_KM = 10.0   # a regional subscription is valid when the origin and the destination are this close to home
 FIRST_CLASS_FACTOR = 1.7    # 1st class: the 2nd class price times this, rounded as usual
 MIN_ZONE_M = 200            # with the tracks: a zone crossed on less than this does not count (the stops at the border of two zones)
 RESIDENT_RADIUS_M = 1000    # without the zone polygons: a place is in the area of the networks of the stops this close to it
+# the stops in Switzerland by their id, only for the inputs that do not locate the stops (gtfs_zones.csv without the
+# LOCATION_COLUMN): the Swiss stops (8501120, 8501120:0:1, Parent8501120, ch:1:sloid:1120:0:1; the SLOIDs of the stops
+# abroad in the Swiss feed have 7 digits, ch:1:sloid:1400001 is Évian-les-Bains) and the Swiss stations in the French
+# feed (StopPoint:OCETrain:::TER-85162727, Genève-Champel)
+SWISS_STOP = re.compile(r"^(?:Parent)?85\d{5}(?::|$)|^(?:Parent)?ch:1:sloid:\d{1,6}(?!\d)|^StopPoint:OCE\w*:::\w*-85\d{6}$")
+# the optional columns of gtfs_zones.csv: the priority of the network of a row (the French local networks), and whether a
+# feed stop is in the area of the Swiss fares (true / false, located with the Swiss border by data.pt_pricing.pt_pricing)
+PRIORITY_COLUMN = "network priority"
+LOCATION_COLUMN = "in switzerland"
+# the zones valid for subscriptions only: no single ticket of their network is sold to or through them (a distance
+# ticket instead): the Berner Oberland in Libero (zones 800 and above) and the Franches-Montagnes in Onde Verte (42)
+SUBSCRIPTION_ONLY = {"Libero": lambda zone: zone.isdigit() and int(zone) >= 800, "OndeVerte": lambda zone: zone == "42"}
+
+
+def single_ticket_zones(zones):
+    """The zones of a ride ({network: [zones]}) without the networks that sell no single ticket for it: those where it
+    is in a zone valid for subscriptions only (SUBSCRIPTION_ONLY)."""
+    return {a: zs for a, zs in zones.items() if not (a in SUBSCRIPTION_ONLY and any(SUBSCRIPTION_ONLY[a](str(z)) for z in zs))}
+
+
+LOCAL_PRIORITY = 3   # the priority of the French local networks (PRIORITY_COLUMN), above the others (2) and the Z-Pass (1)
 
 
 def _java_round(value):
@@ -94,6 +127,7 @@ class Authority:
 
 NONE = Authority("None", 0)   # the rides in no network, priced by distance
 SBB = Authority("SBB", 0)
+PRICE_CAP = (120.0, 60.0)   # the most a journey costs (CHF): full fare, half fare (see Pricing)
 LABELS = {"None": "Distance-based"}   # the names of the authorities in the price breakdown
 
 
@@ -102,7 +136,7 @@ class Traveller:
     """Who travels: what changes the price."""
     age: int = 30
     halbtax: bool = False       # the half-fare card
-    ga: bool = False            # the GA travelcard: everything is free
+    ga: bool = False            # the GA travelcard: free in Switzerland, only the part of the rides abroad is paid
     verbund_abo: bool = False   # a regional subscription (free within PT_REGIONAL_RADIUS_KM of home)
     strecken_abo: bool = False  # a route subscription (the same)
     gleis7_abo: bool = False    # Gleis 7: free from 19:00 to 05:00 under 25
@@ -112,6 +146,9 @@ class Traveller:
     home: tuple = None          # (lat, lon), for the regional subscriptions and the discounts for residents
     study: tuple = None         # (lat, lon) of the place of study, for the discounts for residents
     subscriptions: dict = field(default_factory = dict)   # zone subscriptions: {network: set of zones, or None for all of them}
+    # line subscriptions: {line of od_fares (Y02) or fare of distance_fares (TER): the labels or stop places
+    # (stop_places) it holds, or None for all}: see parse_line_subscriptions
+    line_subscriptions: dict = field(default_factory = dict)
 
 
 def parse_subscriptions(text):
@@ -122,6 +159,63 @@ def parse_subscriptions(text):
         zones = {z.strip() for z in zones.split(",") if z.strip()}
         result[network.strip()] = None if not zones or zones == {"all"} else zones
     return result
+
+
+def parse_line_subscriptions(text):
+    """The line subscriptions written as text: "TER:87745000|87745497;Y02:TANINGES|ANNEMASSE;Y81:*" -> {"TER":
+    {"87745000", "87745497"}, "Y02": {...}, "Y81": None}. A line of od_fares (Y02) holds the labels of its fare grid, a
+    fare by distance (TER, CarsRegionExpress) the GTFS stop ids of the places of its stretch (stop_places: one id for
+    the platforms of a station); "*": all of them. A ride on the line (or with the fare) is covered when its boarding
+    and alighting labels (places) are held. The same text with readable names is for people only."""
+    result = {}
+    for item in filter(None, (part.strip() for part in (text or "").split(";"))):
+        line, _, held = item.partition(":")
+        held = {h.strip() for h in held.split("|") if h.strip()}
+        result[line.strip()] = None if not held or held == {"*"} else held
+    return result
+
+
+def line_stop_key(name):
+    """A stop name as the line subscriptions write it (without their separators)."""
+    return " ".join(str(name).replace("|", "/").replace(";", ",").split())
+
+
+PLACE_M = 300   # the stops of one name this close to each other (the platforms of a station) are one place
+_places = {}    # id of the stop ids of a network -> the place of each stop (stop_places)
+
+
+def stop_places(network):
+    """The place of each stop of a network, as an array of stop ids: the smallest stop id among the stops of the same
+    name (line_stop_key) linked by steps of at most PLACE_M (the platforms of a station, the two sides of a road). The
+    stretches of the line subscriptions hold places, so a ride from another platform of a held station is covered.
+    Cached by network (the networks of the dates of a feed share their stops)."""
+    key = id(network.stop_ids)
+    if key in _places:
+        return _places[key][1]
+    from scipy.spatial import cKDTree
+    ids = network.stop_ids.astype(str)
+    lat, lon = np.asarray(network.stop_lat, float), np.asarray(network.stop_lon, float)
+    xy = np.column_stack([lon * 111_320 * np.cos(np.radians(46.5)), lat * 110_540])
+    parent = np.arange(len(ids))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    names = pd.Series([line_stop_key(n) for n in network.stop_names])
+    for _, members in names.groupby(names).indices.items():
+        if len(members) < 2:
+            continue
+        for a, b in cKDTree(xy[members]).query_pairs(PLACE_M):
+            ra, rb = root(members[a]), root(members[b])
+            if ra != rb:
+                parent[max(ra, rb)] = min(ra, rb)
+    roots = np.array([root(i) for i in range(len(ids))])
+    smallest = pd.Series(ids).groupby(roots).transform("min").to_numpy()
+    _places[key] = (network.stop_ids, smallest)   # the stop ids kept alive, so that their id is not reused
+    return smallest
 
 
 @dataclass
@@ -154,6 +248,9 @@ class RideZones:
     sbb_km: float               # the SBB tariff distance between its first and last stops (-1: not on the SBB)
     from_name: str = ""
     to_name: str = ""
+    in_switzerland: bool = True # a stop in the area of the Swiss fares (Pricing.is_swiss_stop)
+    abroad: bool = False        # a stop outside Switzerland
+    tariff_factor: float = None # its tariff km per km, if its operator or line has an <operatorFare> (None: none)
 
 
 @dataclass
@@ -177,13 +274,18 @@ class PriceResult:
 class Pricing:
     """The fare model: Pricing("data/pricing").price(journey, network, traveller)."""
 
-    def __init__(self, folder, cap = False, tracks = None):
+    def __init__(self, folder, cap = PRICE_CAP, tracks = None):
         """folder: the pricing inputs (pricingDescription.xml, gtfs_zones.csv, SBB_all_distances.csv).
 
-        cap: prices capped at 60 CHF (35 with half fare), as in eqasim-java. tracks (gtfs_router.tracks): if given, the
+        cap: (full, half fare) the most a journey costs, in CHF (default PRICE_CAP: 120, 60 with the half fare: the
+        half-fare card or under 16); None: no cap (eqasim-java caps at 60 and 35). tracks (utils.gtfs_router.tracks): if given, the
         zones of a ride are the zones its track crosses and its distance is the length of the track; else the zones of
         its stops and the straight-line distances between them."""
         self.folder, self.cap, self.tracks = folder, cap, tracks
+        self.lemanpass = None   # the LemanPass (utils.gtfs_router.lemanpass), for the journeys into its area abroad; None: not priced
+        self.od = OdFares.load(folder)   # the lines priced by origin and destination (utils.gtfs_router.od_fares); None: none
+        # the rides priced by their distance (utils.gtfs_router.distance_fares: the TER, the cars Région Express); None: none
+        self.distance_fares = DistanceFares.read(os.path.join(folder, "pricingDescription.xml"))
         self._areas = {}   # (lat, lon) rounded -> the networks whose area holds it
         self._read_description(os.path.join(folder, "pricingDescription.xml"))
         self._read_zones(os.path.join(folder, "gtfs_zones.csv"))
@@ -198,6 +300,38 @@ class Pricing:
 
     # ------------------------------------------------------------------ inputs
 
+    def _read_operator_fares(self, root):
+        """The <operatorFare> of pricingDescription.xml (written by scripts/fit_operator_fares.py): the tariff km per km
+        of the rides of some operators or lines, priced on the distance tariff of the SBB when they are in no fare
+        network (default_price) instead of the distance-based default:
+
+            <operatorFare name="RhB Bernina">
+                <appliesTo agencies="Rhätische Bahn" routes="^(R19|RE9)$"/>
+                <tariffKmFactor value="1.9"/>
+            </operatorFare>
+
+        A ride gets the first that matches: its agency is one of agencies ("; " between them, all if none), and its
+        route name matches the regular expression routes (any if none). So the lines come before their operator."""
+        self.operator_fares = []
+        for e in root.findall("operatorFare"):
+            scope = e.find("appliesTo")
+            agencies = frozenset(a.strip() for a in scope.get("agencies", "").split(";") if a.strip())
+            routes = re.compile(scope.get("routes")) if scope.get("routes") else None
+            self.operator_fares.append((e.get("name"), agencies, routes, float(e.find("tariffKmFactor").get("value"))))
+        self._route_factors = {}   # route index -> its tariff factor (None: none), per network (id of its routes)
+
+    def tariff_factor(self, network, ride):
+        """The tariff km per km of a ride of the router (its first <operatorFare>), or None."""
+        if not self.operator_fares:
+            return None
+        route = int(network.trip_route[ride.trip])
+        key = (id(network.routes), route)
+        if key not in self._route_factors:
+            name, agency = str(network.routes["name"].iat[route]), str(network.routes["agency"].iat[route])
+            self._route_factors[key] = next((f for _, agencies, routes, f in self.operator_fares
+                                             if (not agencies or agency in agencies) and (routes is None or routes.search(name))), None)
+        return self._route_factors[key]
+
     def _read_description(self, path):
         """The fares of pricingDescription.xml: the default distance-based price, the SBB distance bands and minimum
         prices, the price of each network (a list by number of zones, or a centre zone and the others), and the age
@@ -209,6 +343,7 @@ class Pricing:
         self.sbb_min = float(s.find("minimumPrice").get("value"))
         self.sbb_min_halbtax = float(s.find("minimumPriceHalbtax").get("value"))
         self.sbb_bins = [(float(b.get("distance_min")), float(b.get("distance_max")), float(b.get("priceByKM"))) for b in s.findall("priceByKMByDistanceBin")]
+        self._read_operator_fares(root)
 
         # the calculator of each network: full and half-fare prices by number of zones (and the zones counting twice),
         # or, for a network around a centre zone (Unireso), the price of the centre zone and of each other zone
@@ -216,12 +351,19 @@ class Pricing:
         for a in root.findall("authority"):
             name = a.find("name").get("value")
             c = {"full": None, "halbtax": None, "double": set(), "center": None, "center_price": float("nan"),
-                 "center_price_halbtax": float("nan"), "additional_price": float("nan"), "additional_price_halbtax": float("nan")}
+                 "center_price_halbtax": float("nan"), "additional_price": float("nan"), "additional_price_halbtax": float("nan"),
+                 "by_age": []}
             center_based = a.find("zonalBased").get("value") == "centerbased"
             if not center_based:
                 for p in a.findall("priceListByZone"):
-                    prices = [float(v) for v in p.get("prices").split(", ")]
-                    c["halbtax" if p.get("halbtax") == "true" else "full"] = prices
+                    prices = [float(v.strip()) for v in p.get("prices").split(",")]
+                    if p.get("age_range"):
+                        # the prices of some ages (age_range="6_15"), on the tickets within some zones if zones is given
+                        low, high = (int(x) for x in p.get("age_range").split("_"))
+                        zones = {z.strip() for z in p.get("zones").split(",")} if p.get("zones") else None
+                        c["by_age"].append((low, high, prices, zones))
+                    else:
+                        c["halbtax" if p.get("halbtax") == "true" else "full"] = prices
                 two = a.find("zonesCountingAsTwo")
                 if two is not None:
                     c["double"] = {z.strip() for z in two.get("zones").split(", ")}
@@ -239,19 +381,38 @@ class Pricing:
 
     def _read_zones(self, path):
         """The fare networks and the zones of each stop, from gtfs_zones.csv (ZonalReader in Java): the networks of the
-        'tarif network' column (Z-Pass: priority 1, the others 2), and the zones of the 'zones' column ("ZVV:110, ...")."""
+        'tarif network' column (Z-Pass: priority 1, the others 2, or the highest of the optional 'network priority'
+        column of their rows: the French local networks, 3), and the zones of the 'zones' column ("ZVV:110, ...")."""
         df = pd.read_csv(path, dtype = str, keep_default_na = False)
+        priorities = df[PRIORITY_COLUMN] if PRIORITY_COLUMN in df else pd.Series("", index = df.index)
         self.authorities = {}
-        for text in df["tarif network"]:
+        for text, given in zip(df["tarif network"], priorities):
             for auth in re.sub(r"[\[\]' ]", "", text).split(","):
                 if auth and auth != "nan":
-                    self.authorities.setdefault(auth, Authority(auth, 1 if "ZPass" in auth else 2))
+                    priority = self.authorities.get(auth, Authority(auth, 1 if "ZPass" in auth else 2)).priority
+                    if given.strip():
+                        priority = max(priority, int(given))
+                    self.authorities[auth] = Authority(auth, priority)
+        # where the feed stops are ('in switzerland' column: located with the Swiss border by data.pt_pricing.pt_pricing)
+        self.in_switzerland = {}
+        if LOCATION_COLUMN in df:
+            located = df[df[LOCATION_COLUMN].str.strip() != ""]
+            self.in_switzerland = dict(zip(located["stop_id"].str.strip(), located[LOCATION_COLUMN].str.strip().str.lower() == "true"))
         self.zones_by_stop = {}   # stop id -> {(Authority, zone)}
         for stop_id, text in zip(df["stop_id"].str.strip(), df["zones"]):
             for entry in text.split(","):
                 parts = entry.strip().split(":")
                 if len(parts) == 2 and parts[0].strip() in self.authorities:
                     self.zones_by_stop.setdefault(stop_id, set()).add((self.authorities[parts[0].strip()], parts[1].strip()))
+        # the zones of all the rows of each station (DiDok number: Parent8578189 and 8578189:0:1 are in 8578189), for the
+        # stops of the feed found neither by their id nor by a row of their station: the SLOIDs of the 2026 feeds
+        # (ch:1:sloid:3006:4:6) in the stations that gtfs_zones.csv only has by platform (8503006:0:1, ...), as
+        # rekeyed_rows of data.pt_pricing.pt_pricing
+        self.zones_by_station = {}
+        for stop_id, zones in self.zones_by_stop.items():
+            station = java_station_id(stop_id[len("Parent"):] if stop_id.startswith("Parent") else stop_id)
+            if len(station) == 7 and station.isdigit():
+                self.zones_by_station.setdefault(station, set()).update(zones)
         self.network_zones = {}   # network -> all its zones
         for pairs in self.zones_by_stop.values():
             for auth, zone in pairs:
@@ -274,9 +435,21 @@ class Pricing:
 
     # ------------------------------------------------------------------ rides
 
+    def is_swiss_stop(self, stop_id):
+        """Whether a stop is in the area of the Swiss fares, where the half-fare card holds: as gtfs_zones.csv locates it
+        (with the Swiss border); for a stop it does not locate (older inputs), by its id (SWISS_STOP)."""
+        located = self.in_switzerland.get(stop_id)
+        return located if located is not None else bool(SWISS_STOP.match(stop_id))
+
     def _stop_zones(self, stop_id):
-        """The (Authority, zone) of a stop: those of its id and of its station (getZones in Java)."""
-        return self.zones_by_stop.get(stop_id, set()) | self.zones_by_stop.get(_simplified(stop_id), set())
+        """The (Authority, zone) of a stop: those of its id and of its station (getZones in Java); for a stop in no fare
+        network by either (at most the SBB, which every station of the distance table has), also those of all the rows
+        of its station (zones_by_station)."""
+        station = _simplified(stop_id)
+        zones = self.zones_by_stop.get(stop_id, set()) | self.zones_by_stop.get(station, set())
+        if all(auth is SBB or auth.id == "SBB" for auth, _ in zones):
+            zones = zones | self.zones_by_station.get(station, set())
+        return zones
 
     def ride_zones(self, stop_ids):
         """The zones of a ride from its stops (cleanZoneInfo in Java): {authority id: [zones]} for every network shared
@@ -304,17 +477,36 @@ class Pricing:
                         result[auth.id].append(zone)
         return result
 
-    def ride(self, network, ride):
+    def ride(self, network, ride, single = True):
         """The RideZones of a ride of the router: its networks and zones (from its track if there are tracks, else from
-        its stops), its distance, and its SBB tariff distance."""
+        its stops), its distance, and its SBB tariff distance. single: only the networks that sell a single ticket for
+        it (single_ticket_zones); False: all, with the zones valid for subscriptions only."""
         stop_ids = [str(network.stop_ids[s]) for s in ride.stops]
         zones = self.ride_zones(stop_ids)
         km = _ride_km(network, ride.stops)
         if self.tracks is not None and ride.pos >= 0:
             zones = self.track_zones(zones, stop_ids, self.tracks.crossed(network, ride), lambda a: self.tracks.pieces(network, ride, a))
             km = self.tracks.length_m(network, ride) / 1000
+        zones = self.local_zones(zones, stop_ids)
+        if single:
+            zones = single_ticket_zones(zones)
         sbb_km = self.sbb_distances.get((_simplified(stop_ids[0]), _simplified(stop_ids[-1])), -1.0) if "SBB" in zones else -1.0
-        return RideZones(zones, km, sbb_km, network.stop_names[ride.stops[0]], network.stop_names[ride.stops[-1]])
+        swiss = [self.is_swiss_stop(s) for s in stop_ids]
+        return RideZones(zones, km, sbb_km, network.stop_names[ride.stops[0]], network.stop_names[ride.stops[-1]], any(swiss), not all(swiss),
+                         self.tariff_factor(network, ride) if ride.trip is not None and ride.trip >= 0 else None)
+
+    def local_zones(self, zones, stop_ids):
+        """The zones of a ride in the French local networks (priority LOCAL_PRIORITY): the fewest zones that hold one zone
+        of each of its stops (smallest_zone_cover). A stop shared by two operators of a network is in both of their zones
+        (Thonon: STAR'T A and EVA'D), for the transfers, but a bus ride Évian - Thonon is one EVA'D zone. The other
+        networks are left as they are (cleanZoneInfo in Java does the same)."""
+        result = dict(zones)
+        for auth, listed in zones.items():
+            if len(listed) < 2 or self.authorities.get(auth, NONE).priority < LOCAL_PRIORITY:
+                continue
+            cover = set(smallest_zone_cover([{z for a, z in self._stop_zones(s) if a.id == auth} for s in dict.fromkeys(stop_ids)]))
+            result[auth] = [z for z in listed if z in cover]
+        return result
 
     def track_zones(self, zones, stop_ids, crossed, pieces_of):
         """The zones of a ride in each of its networks, from its track rather than only its stops.
@@ -404,22 +596,71 @@ class Pricing:
         If they cover all its stops, nothing is paid. If the ride leaves the subscription, it is paid from the last covered
         stop before it leaves to the first covered stop after, without the covered zones: an extension ticket. A ride that
         leaves the zones and comes back into them is paid in full, but for the covered zones."""
+        return self._uncovered(network, ride, subscriptions)[0]
+
+    def _uncovered(self, network, ride, subscriptions):
+        """uncovered_ride, with the part of the ride it is paid on (a ride of the router), or (None, None)."""
         stop_ids = [str(network.stop_ids[s]) for s in ride.stops]
         covered = [self.covering(s, subscriptions) is not None for s in stop_ids]
-        if all(covered):
+        return self._remaining(network, ride, covered, lambda a, z: self.zone_covered(a, z, subscriptions))
+
+    def line_covering(self, network, ride, whole, lines):
+        """The line subscription (its line or fare) that covers a ride, or None: a ride of a line of od_fares whose
+        boarding and alighting labels it holds, or a ride with a fare by distance whose first and last stops are on its
+        stretch (see parse_line_subscriptions). whole: the RideZones of the ride."""
+        if not lines:
             return None
+        if self.od is not None:
+            found = self.od.labels(network, ride)
+            if found is not None and found[0] in lines:
+                held = lines[found[0]]
+                if held is None or (found[1] in held and found[2] in held):
+                    return found[0]
+        if self.distance_fares is not None:
+            fare = self.distance_fares.fare(network, ride, whole)
+            if fare is not None and fare.name in lines:
+                held = lines[fare.name]
+                places = stop_places(network)
+                ends = (places[ride.stops[0]], places[ride.stops[-1]])
+                if held is None or all(e in held for e in ends):
+                    return fare.name
+        return None
+
+    def abroad_ride(self, network, ride):
+        """The part of a ride still to pay with a GA, which holds in Switzerland only, as (RideZones, the part of the
+        ride), or (None, None) if the ride stays in Switzerland: as uncovered_ride, with the Swiss stops (is_swiss_stop)
+        as the covered ones. A ride that crosses the border once is paid from the last Swiss stop before it (or until
+        the first Swiss stop after it), on the zones abroad: the zones of its Swiss stops are left out unless a stop
+        abroad has them too (Genève - Annemasse: the French Unireso zones, not Zone 10). abroadPart in Java
+        (SwissPtRoutePredictor)."""
+        stop_ids = [str(network.stop_ids[s]) for s in ride.stops]
+        swiss = [self.is_swiss_stop(s) for s in stop_ids]
+        zones_at = {False: set(), True: set()}
+        for s, here in zip(stop_ids, swiss):
+            zones_at[here] |= {(a.id, z) for a, z in self._stop_zones(s)}
+        swiss_only = zones_at[True] - zones_at[False]
+        return self._remaining(network, ride, swiss, lambda a, z: (a, z) in swiss_only)
+
+    def _remaining(self, network, ride, covered, zone_covered):
+        """The part of a ride still to pay (_uncovered, abroad_ride) as (RideZones, the part of the ride), or (None, None)
+        if all of it is covered. covered: whether each stop is covered; zone_covered(network, zone): whether a zone is,
+        to leave it out of the ticket."""
+        if all(covered):
+            return None, None
         first = covered.index(False)
         last = len(covered) - 1 - covered[::-1].index(False)
         if not any(covered[first:last + 1]):
             begin, end = max(first - 1, 0), min(last + 1, len(covered) - 1)
         else:
             begin, end = 0, len(covered) - 1
-        part = self.ride(network, replace(ride, stops = ride.stops[begin:end + 1], pos = ride.pos + begin if ride.pos >= 0 else -1))
-        zones = {a: [z for z in zs if not self.zone_covered(a, z, subscriptions)] for a, zs in part.zones.items()}
+        sub = replace(ride, stops = ride.stops[begin:end + 1], pos = ride.pos + begin if ride.pos >= 0 else -1)
+        part = self.ride(network, sub, single = False)
+        zones = {a: [z for z in zs if not zone_covered(a, z)] for a, zs in part.zones.items()}
         if part.zones and not any(zones.values()):
-            return None
-        part.zones = {a: zs for a, zs in zones.items() if zs}
-        return part
+            return None, None
+        # the zones left to pay, on a single ticket (the zones valid for subscriptions only are paid on another ticket)
+        part.zones = single_ticket_zones({a: zs for a, zs in zones.items() if zs})
+        return part, sub
 
     def _authorities_of(self, ride):
         """The Authorities of a ride (NONE for a ride in no network)."""
@@ -454,8 +695,17 @@ class Pricing:
     # ------------------------------------------------------------------ calculators: the price of one ticket
 
     def default_price(self, rides, halbtax, factor = 1.0):
-        """The price of rides in no network, by distance: a fixed part + a price per km + a price per km² (negative:
-        cheaper per km on long rides), times factor (1st class), halved with the half-fare card, rounded up."""
+        """The price of rides in no network, by distance. The rides of an operator with a tariff factor (<operatorFare>)
+        are one ticket on the distance tariff of the SBB, for the sum of their km times their factor (tariff_price). The
+        others: a fixed part + a price per km + a price per km² (negative: cheaper per km on long rides), times factor
+        (1st class), halved with the half-fare card, rounded up. Both are added up if a ticket has both."""
+        tariff = [r for r in rides if r.tariff_factor is not None]
+        rides = [r for r in rides if r.tariff_factor is None]
+        price = self.tariff_price(sum(r.tariff_factor * r.network_km for r in tariff), halbtax, factor) if tariff else 0.0
+        return _java_round(price + self._default_curve(rides, halbtax, factor)) if rides else price
+
+    def _default_curve(self, rides, halbtax, factor):
+        """The distanceBasedDefault price of rides (default_price)."""
         km = sum(r.network_km for r in rides)
         flat, per_km, power2 = self.default
         price = (flat + per_km * km + power2 * km * km) * factor
@@ -475,7 +725,11 @@ class Pricing:
     def sbb_price(self, rides, halbtax, factor = 1.0):
         """The SBB price of rides: their tariff distances added up and rounded by steps, each kilometre at the price of
         its distance band, times factor (1st class), rounded up, halved with the half-fare card, never below the minimum."""
-        distance = self._sbb_rounding(sum(r.sbb_km for r in rides))
+        return self.tariff_price(sum(r.sbb_km for r in rides), halbtax, factor)
+
+    def tariff_price(self, tariff_km, halbtax, factor = 1.0):
+        """The price of the distance tariff of the SBB for a tariff distance (sbb_price)."""
+        distance = self._sbb_rounding(tariff_km)
         price = 0.0
         for low, high, rate in self.sbb_bins:
             if distance >= int(low):
@@ -486,10 +740,14 @@ class Pricing:
         minimum = _round_up((self.sbb_min_halbtax if halbtax else self.sbb_min) * factor, 0.2)
         return _java_round(max(price / 2.0 if halbtax else price, minimum))
 
-    def zone_price(self, authority, rides, halbtax, factor = 1.0):
+    def zone_price(self, authority, rides, halbtax, factor = 1.0, age = None):
         """The price of rides in a zone network: the price list by number of zones visited (the zones counting as two
         count twice; beyond the end of the list, its last price), or for a network around a centre zone, the price of the
         centre zone plus a price for each other zone (the default price if the centre zone is not visited).
+
+        The list of the traveller's age (priceListByZone with age_range, and zones: only on the tickets within them) is
+        used if one applies; else the half-fare list with halbtax, the full one without (or the other one if a network
+        has only one: no half-fare list, as in the French local networks, means no half fare).
 
         factor: 1st class, the 2nd class price times it rounded up to 20 cents (the SBB rule, used for the zone
         networks too until their own rules are checked)."""
@@ -497,8 +755,10 @@ class Pricing:
         zones = {z for r in rides for z in r.zones.get(authority, [])}
         if not zones:
             raise ValueError("At least one zone must be visited")
-        if c["full"] is not None and c["halbtax"] is not None:
-            prices = c["halbtax"] if halbtax else c["full"]
+        if c["full"] is not None or c["halbtax"] is not None:
+            by_age = next((p for low, high, p, within in c["by_age"]
+                           if age is not None and low <= age <= high and (within is None or zones <= within)), None)
+            prices = by_age or ((c["halbtax"] or c["full"]) if halbtax else (c["full"] or c["halbtax"]))
             n = len(zones) + sum(1 for z in zones if z in c["double"])
             price = _java_round(prices[min(n, len(prices)) - 1])
             if factor != 1.0:
@@ -514,12 +774,12 @@ class Pricing:
             price = self.default_price(rides, halbtax, factor)
         return _java_round(price)
 
-    def _calculate(self, authority, rides, halbtax, factor = 1.0):
-        """The price of one ticket: the rides priced by an authority."""
+    def _calculate(self, authority, rides, halbtax, factor = 1.0, age = None):
+        """The price of one ticket: the rides priced by an authority (age: for the price lists by age)."""
         if authority == "SBB":
             return self.sbb_price(rides, halbtax, factor)
         if authority in self.calculators:
-            return self.zone_price(authority, rides, halbtax, factor)
+            return self.zone_price(authority, rides, halbtax, factor, age)
         return self.default_price(rides, halbtax, factor)   # "None" and the authorities without a price description
 
     # ------------------------------------------------------------------ journey
@@ -550,43 +810,84 @@ class Pricing:
         # free travel
         dep = journey.dep
         gleis7 = t.age < 25 and t.gleis7_abo and (dep < 5 * 3600 or dep >= 19 * 3600)
-        if t.ga or t.age < 6 or (t.age < 16 and t.junior_abo) or gleis7:
+        if t.age < 6 or (t.age < 16 and t.junior_abo) or gleis7:
             return PriceResult(0.0, 0.0, km)
+        # the GA holds in Switzerland only: the rides with all their stops there are free, and the rides that cross the
+        # border are only paid abroad (abroad_ride; SwissPtTripCost.withGeneralSubscription in Java)
+        ga_free = [t.ga and not w.abroad for w in wholes]
+        if all(ga_free):
+            return PriceResult(0.0, 0.0, km, [("GA", 0.0)])
         if (t.verbund_abo or t.strecken_abo) and t.home is not None and origin is not None and destination is not None:
             home_km = max(_km(origin, t.home), _km(destination, t.home))
             if home_km <= PT_REGIONAL_RADIUS_KM:
                 return PriceResult(0.0, 0.0, km)
 
-        # the zone subscriptions: what is left to pay of each ride, and the subscriptions that were used
-        rides, used = [], set()
-        for r, whole in zip(journey.rides, wholes):
-            part = self.uncovered_ride(network, r, t.subscriptions) if t.subscriptions else whole
-            if part is not None:
-                rides.append(part)
-            if part is None or part.zones != whole.zones or part.network_km != whole.network_km:   # a subscription helped
-                used |= {n for s in r.stops if (n := self.covering(str(network.stop_ids[s]), t.subscriptions))}
-        parts = [(f"{n} subscription", 0.0) for n in sorted(used)]
-        if not rides:
+        # the zone subscriptions: what is left to pay of each ride (None: nothing), and the subscriptions used on it
+        # (the rides the GA covers: nothing, with the GA as their subscription)
+        paid, used = [], []
+        for r, whole, free in zip(journey.rides, wholes, ga_free):
+            if free:
+                paid.append(None)
+                used.append({"GA"})
+                continue
+            line = self.line_covering(network, r, whole, t.line_subscriptions)
+            if line is not None:   # a line subscription: the whole ride is free
+                paid.append(None)
+                used.append({line})
+                continue
+            part, sub = self._uncovered(network, r, t.subscriptions) if t.subscriptions else (whole, r)
+            helped = part is None or part.zones != whole.zones or part.network_km != whole.network_km
+            subscriptions = {n for s in r.stops if (n := self.covering(str(network.stop_ids[s]), t.subscriptions))} if helped else set()
+            if t.ga and part is not None:
+                # the GA on what the zone subscriptions leave to pay (all of it in Switzerland: nothing)
+                rest = self.abroad_ride(network, sub)[0] if part.abroad else None
+                if rest is None or rest.zones != part.zones or rest.network_km != part.network_km:
+                    subscriptions.add("GA")
+                part = rest
+            paid.append(part)
+            used.append(subscriptions)
+        # the rides of the lines priced by origin and destination (od_fares: the cars Région Haute-Savoie): a ticket
+        # each (or for consecutive rides on the same line), at the price of their line, whatever the half fare and the
+        # class. od: {index of the first ride: (ticket, price)}; od_rides: the rides they cover
+        od, od_rides = self.od.prices(network, journey.rides, t.age, lambda k: paid[k] is not None) if self.od is not None else ({}, set())
+        # and the rides priced by their distance (distance_fares: the TER trains and the X coaches in France), the same way
+        if self.distance_fares is not None:
+            by_km, km_rides = self.distance_fares.prices(network, journey.rides, wholes, t.age, lambda k: paid[k] is not None and k not in od_rides)
+            od, od_rides = od | by_km, od_rides | km_rides
+        rides = [p for k, p in enumerate(paid) if p is not None and k not in od_rides]
+        parts = [(n if n == "GA" else f"{n} subscription", 0.0) for n in sorted(set().union(*used))]
+        if not rides and not od:
             return PriceResult(0.0, 0.0, km, parts)
-        paid_km = sum(r.network_km for r in rides)
+        paid_km = sum(p.network_km for p in paid if p is not None)
 
         # one ticket per network, with half fare (half-fare card or under 16), 1st class and the largest discount
         half = t.halbtax or t.age < 16
         factor = FIRST_CLASS_FACTOR if t.first_class else 1.0
-        discounts, areas = {}, []   # areas: the networks where the traveller lives or studies, found when first needed
-
-        def lives_in(authority):
-            if not areas:
-                areas.append(set().union(*(self.networks_at(network, p) for p in (t.home, t.study) if p)))
-            return authority in areas[0]
-
-        for authority, group in self.group_rides(rides).items():
-            price = self._calculate(authority, group, half, factor)
-            discount = max((d for d in self.discounts if d.applies(authority, t, lives_in)), key = lambda d: d.percent, default = None)
-            if discount is not None and discount.percent > 0:
-                price, discounts[authority] = _java_round(price * (1.0 - discount.percent / 100.0)), discount
-            parts.append((authority, price))
+        tickets, discounts = self._tickets(rides, network, t, half, factor) if rides else ([], {})
+        parts += [od[k] for k in sorted(od)] + tickets
         price = _java_round(sum(p for _, p in parts))
+
+        # or a Léman Pass single ticket for some rides (with no subscription: it is bought whole), and the others as above.
+        # Unireso only sells Zone 10 then: a way with a Unireso ticket abroad is kept only if no Léman Pass ticket fits
+        # (as isAbroadTicket in Java; not for a journey whose tickets are all of the French local
+        # networks: their zone prices come first)
+        if self.lemanpass is not None and not all(self.authorities.get(a, NONE).priority >= LOCAL_PRIORITY for a, _ in tickets):
+            profiles = single_profiles(t.age)   # no reduced price with the half-fare card: a Léman Pass ticket goes abroad
+            best = math.inf if self._lemanpass_zones(rides) else price
+            for start, end, trip, lp_price in self.lemanpass.single_tickets(journey.rides, wholes, network, self, profiles, 2 - t.first_class):
+                outside = [k for k in range(len(paid)) if not start <= k < end]
+                rest = [paid[k] for k in outside if paid[k] is not None and k not in od_rides]
+                if self._lemanpass_zones(rest):
+                    continue
+                rest_tickets, rest_discounts = self._tickets(rest, network, t, half, factor) if rest else ([], {})
+                if any(k in od_rides and k + 1 in od_rides and k + 1 not in od for k in (start - 1, end - 1) if 0 <= k < len(paid) - 1):
+                    continue   # a Léman Pass ticket would split a ticket of a line priced by origin and destination
+                rest_tickets = [od[k] for k in outside if k in od] + rest_tickets
+                total = _java_round(lp_price + sum(p for _, p in rest_tickets))
+                if total < best:
+                    subscriptions = sorted(set().union(*(used[k] for k in outside)))
+                    parts = [(n if n == "GA" else f"{n} subscription", 0.0) for n in subscriptions] + [(f"Léman Pass ({trip})", lp_price)] + rest_tickets
+                    price, discounts, best = total, rest_discounts, total
 
         # the older model: a price by distance only
         old = max(2.8, 2 * (0.21 * paid_km - 0.00015 * paid_km ** 2)) * factor
@@ -594,9 +895,46 @@ class Pricing:
             old /= 2.0
         old = _java_round(old)
         if self.cap:
-            cap = 35.0 if half else 60.0
+            cap = self.cap[1] if half else self.cap[0]
             price, old = min(price, cap), min(old, cap)
         return PriceResult(price, old, km, parts, discounts)
+
+    def _lemanpass_zones(self, rides):
+        """Whether the usual tickets of rides include a Unireso ticket with a zone abroad (other than Zone 10), which the
+        Léman Pass sells rather than Unireso (isAbroadTicket in Java)."""
+        group = self.group_rides(rides).get(LEMANPASS_NETWORK, []) if rides else []
+        return any(str(z) != LEMANPASS_HOME_ZONE for r in group for z in r.zones.get(LEMANPASS_NETWORK, ()))
+
+    @staticmethod
+    def _swiss_ticket(authority, rides):
+        """Whether the ticket of an authority for rides has the Swiss fares, where the half-fare card holds: as the GA,
+        only if none of its rides has a stop abroad (whatever the network: hasSwissFares in Java)."""
+        return not any(r.abroad for r in rides)
+
+    def _tickets(self, rides, network, t, half, factor):
+        """The tickets of rides (RideZones), one per network: ([(authority, price)], {authority: the Discount applied}),
+        with half fare (under 16, or with the half-fare card on a ticket with the Swiss fares, see _swiss_ticket), the 1st
+        class factor and the largest discount of each."""
+        parts, discounts, areas = [], {}, []   # areas: the networks where the traveller lives or studies, found when first needed
+
+        def lives_in(authority):
+            if not areas:
+                areas.append(set().union(*(self.networks_at(network, p) for p in (t.home, t.study) if p)))
+            return authority in areas[0]
+
+        groups = self.group_rides(rides)
+        # the rides priced on the distance tariff (an operator with a tariff factor) and the SBB: one ticket, on the sum
+        # of their tariff distances (as a Swiss ticket through several companies)
+        if "SBB" in groups and "None" in groups and all(r.tariff_factor is not None for r in groups["None"]):
+            groups["SBB"] = groups["SBB"] + [replace(r, sbb_km = r.tariff_factor * r.network_km) for r in groups.pop("None")]
+        for authority, group in groups.items():
+            half_here = half and (t.age < 16 or self._swiss_ticket(authority, group))
+            price = self._calculate(authority, group, half_here, factor, t.age)
+            discount = max((d for d in self.discounts if d.applies(authority, t, lives_in)), key = lambda d: d.percent, default = None)
+            if discount is not None and discount.percent > 0:
+                price, discounts[authority] = _java_round(price * (1.0 - discount.percent / 100.0)), discount
+            parts.append((authority, price))
+        return parts, discounts
 
     # ------------------------------------------------------------------ fares, as the price editor shows and changes them
 
@@ -609,7 +947,11 @@ class Pricing:
                 networks[name] = {"kind": "center", "center_zone": c["center"], "center": c["center_price"], "center_halbtax": c["center_price_halbtax"],
                                   "additional": c["additional_price"], "additional_halbtax": c["additional_price_halbtax"]}
             else:
-                networks[name] = {"kind": "zones", "full": c["full"], "halbtax": c["halbtax"], "double": sorted(c["double"])}
+                # halbtax None: no half-fare list (the French local networks); by_age: the lists of some ages, used
+                # instead of the others (zones: only on the tickets within them, None: on any ticket)
+                networks[name] = {"kind": "zones", "full": c["full"], "halbtax": c["halbtax"], "double": sorted(c["double"]),
+                                  "by_age": [{"age_min": low, "age_max": high, "prices": prices, "zones": sorted(within) if within is not None else None}
+                                             for low, high, prices, within in c["by_age"]]}
         flat, per_km, power2 = self.default
         return {"sbb": {"minimum": self.sbb_min, "minimum_halbtax": self.sbb_min_halbtax,
                         "bands": [{"from_km": low, "to_km": high, "chf_per_km": rate} for low, high, rate in self.sbb_bins]},
@@ -654,12 +996,25 @@ class Pricing:
                                    ("additional", "additional_price"), ("additional_halbtax", "additional_price_halbtax")):
                     c[price] = _number(n, key, name, c[price])
             else:
-                n = _object(n, name, {"kind", "full", "halbtax", "double"})
+                n = _object(n, name, {"kind", "full", "halbtax", "double", "by_age"})
                 for key in ("full", "halbtax"):
                     if key in n:
+                        if n[key] is None and c[key] is None:   # a network without this list (no half fare) stays so
+                            continue
                         if not isinstance(n[key], list) or not n[key] or len(n[key]) > 100:
                             raise ValueError(f"{name}.{key}: a list of prices, by number of zones")
                         c[key] = [_number({"price": v}, "price", f"{name}.{key}") for v in n[key]]
+                if "by_age" in n:   # only the prices of the age lists change: their ages and zones are those of the inputs
+                    if not isinstance(n["by_age"], list) or len(n["by_age"]) != len(c["by_age"]):
+                        raise ValueError(f"{name}.by_age: a list of {len(c['by_age'])} price lists by age")
+                    lists = []
+                    for k, ((low, high, _, within), given) in enumerate(zip(c["by_age"], n["by_age"])):
+                        given = _object(given, f"{name}.by_age[{k}]", {"age_min", "age_max", "prices", "zones"})
+                        prices = given.get("prices")
+                        if not isinstance(prices, list) or not prices or len(prices) > 100:
+                            raise ValueError(f"{name}.by_age[{k}].prices: a list of prices, by number of zones")
+                        lists.append((low, high, [_number({"price": v}, "price", f"{name}.by_age[{k}]") for v in prices], within))
+                    c["by_age"] = lists
         if "discounts" in changes:
             if not isinstance(changes["discounts"], list) or len(changes["discounts"]) > 50:
                 raise ValueError("discounts: a list (of at most 50)")
@@ -681,6 +1036,23 @@ class Pricing:
                 other.discounts.append(Discount(str(d.get("name") or f"Discount {k + 1}")[:60], percent, ages[0], ages[1], d.get("student"), tuple(networks),
                                                 d.get("residents", False)))
         return other
+
+
+def smallest_zone_cover(stop_zones):
+    """The fewest zones that hold one zone of each stop (stop_zones: the set of zones of each stop), as a sorted list;
+    between as few zones, the ones held by the most stops, then the first by their ids (smallestZoneCover in Java)."""
+    everything = sorted(set().union(*stop_zones)) if stop_zones else []
+    needed = [s for s in stop_zones if s]
+    for size in range(1, len(everything) + 1):
+        best, best_held = None, -1
+        for candidate in itertools.combinations(everything, size):   # in the order of the ids: the first one wins ties
+            if all(any(z in s for z in candidate) for s in needed):
+                held = sum(sum(1 for z in candidate if z in s) for s in needed)
+                if held > best_held:
+                    best, best_held = list(candidate), held
+        if best is not None:
+            return best
+    return everything
 
 
 def _object(value, where, keys = None):

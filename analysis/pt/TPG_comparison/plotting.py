@@ -1,6 +1,3 @@
-import base64
-import io
-
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import numpy as np
@@ -100,72 +97,6 @@ def plot_heatmap_for_line(counts, option = "boardings", line = "1_H", output_pat
     handles = [plt.Rectangle((0, 0), 1, 1, color = error_colors[i]) for i in range(len(error_order))]
     ax.legend(handles, error_order, loc = "upper right", bbox_to_anchor = (1.25, 1), title = "Error Category")
 
-    plt.tight_layout()
-    plt.savefig(output_path)
-    plt.close()
-
-
-def plot_comparison_for_line(counts, option = "boardings", line = "1_H", output_path = ""):
-    counts2  = counts.copy()
-    px_mvmts = counts2[["stop_name", "line_direction", "hour"] + [c for c in counts.columns if option in c]]
-
-    columns_option = [c for c in px_mvmts.columns if option in c]
-
-    df_stop_line = px_mvmts[(px_mvmts["line_direction"] == line)]
-    df_stop_line = df_stop_line.groupby("hour", as_index = False)[columns_option].sum()
-
-    _, ax = plt.subplots(figsize = (10, 6))
-
-    x = df_stop_line["hour"]
-
-    ax.vlines(x, df_stop_line[f"{option}_raw_min"], df_stop_line[f"{option}_raw_max"],
-               color = "lightgray", linewidth = 3, label = "Min-Max range")
-
-    ax.hlines(df_stop_line[f"{option}_raw_q10"], x - 0.15, x + 0.15, color = "#0f556d", linewidth = 2, label = "10th percentile")
-    ax.hlines(df_stop_line[f"{option}_raw_q50"], x - 0.1,  x + 0.1,  color = "#5c3b13", linewidth = 2, label = "Median (50th)")
-    ax.hlines(df_stop_line[f"{option}_raw_q90"], x - 0.15, x + 0.15, color = "#0f556d", linewidth = 2, label = "90th percentile")
-
-    ax.scatter(x, df_stop_line[f"{option}_matsim"], s = 10, color = "black", zorder = 5, label = f"MATSim {option}")
-
-    ax.set_xlim(-1, 24)
-    ax.grid()
-    ax.set_xlabel("hour")
-    ax.set_ylabel(f"Number of {option}")
-    ax.set_title(f"Boardings for line {line}")
-    ax.legend(loc = "upper left")
-    plt.tight_layout()
-    plt.savefig(output_path)
-    plt.close()
-
-
-def plot_comparison_for_stop(counts, option = "boardings", stop = "Genève, gare Cornavin", output_path = ""):
-    counts2  = counts.copy()
-    px_mvmts = counts2[["stop_name", "line_direction", "hour"] + [c for c in counts.columns if option in c]]
-
-    columns_option = [c for c in px_mvmts.columns if option in c]
-
-    df_stop_line = px_mvmts[(px_mvmts["stop_name"] == stop)]
-    df_stop_line = df_stop_line.groupby("hour", as_index = False)[columns_option].sum()
-
-    _, ax = plt.subplots(figsize = (10, 6))
-
-    x = df_stop_line["hour"]
-
-    ax.vlines(x, df_stop_line[f"{option}_raw_min"], df_stop_line[f"{option}_raw_max"],
-               color = "lightgray", linewidth = 3, label = "Min-Max range")
-
-    ax.hlines(df_stop_line[f"{option}_raw_q10"], x - 0.15, x + 0.15, color = "#0f556d", linewidth = 2, label = "10th percentile")
-    ax.hlines(df_stop_line[f"{option}_raw_q50"], x - 0.1,  x + 0.1,  color = "#5c3b13", linewidth = 2, label = "Median (50th)")
-    ax.hlines(df_stop_line[f"{option}_raw_q90"], x - 0.15, x + 0.15, color = "#0f556d", linewidth = 2, label = "90th percentile")
-
-    ax.scatter(x, df_stop_line[f"{option}_matsim"], s = 10, color = "black", zorder = 5, label = f"MATSim {option}")
-
-    ax.set_xlim(-1, 24)
-    ax.grid()
-    ax.set_xlabel("hour")
-    ax.set_ylabel(f"Number of {option}")
-    ax.set_title(f"Boardings for stop {stop}")
-    ax.legend(loc = "upper left")
     plt.tight_layout()
     plt.savefig(output_path)
     plt.close()
@@ -283,80 +214,36 @@ def plot_border_crossing_loads(df, title, output_path):
     plt.close(fig)
 
 
-def plot_global_hourly_comparison(global_hourly_df, output_path, reference_name = "TPG"):
-    df = global_hourly_df.sort_values("hour")
+def plot_global_hourly_split_comparison(global_hourly_split_df, output_path, reference_name = "TPG", year = None):
+    """MATSim against the reference per hour over the perimeter: one panel for the boardings and one for the alightings."""
+    events    = ["boardings", "alightings"]
+    reference = f"{reference_name} {year}" if year else reference_name
 
-    _, ax = plt.subplots(figsize = (12, 6))
+    _, axes = plt.subplots(2, 1, figsize = (12, 10), sharex = True, sharey = True)
 
-    ax.fill_between(df["hour"], df["tpg_lo"], df["tpg_hi"], color = "black", alpha = 0.15, label = f"{reference_name} 2024 (95% CI)")
-    ax.plot(df["hour"], df["tpg_mean"], "-s", color = "black", linewidth = 1.2, markersize = 4, label = f"{reference_name} 2024 (mean)")
-    ax.plot(df["hour"], df["matsim_total"], "-o", color = "steelblue", linewidth = 1.5, markersize = 5, label = "MATSim (scaled)")
+    for ax, event in zip(axes, events):
+        df = global_hourly_split_df[global_hourly_split_df["event"] == event].sort_values("hour")
 
-    ax.set_xticks(df["hour"])
-    ax.set_xlabel("Hour of day")
-    ax.set_ylabel("Total passenger events (boardings + alightings)")
-    ax.set_title(f"MATSim vs {reference_name} 2024: total passenger events by hour, perimeter-wide")
-    ax.legend()
-    ax.grid(True, alpha = 0.3)
+        ax.fill_between(df["hour"], df["tpg_lo"], df["tpg_hi"], color = "black", alpha = 0.15, label = f"{reference} (95% CI)")
+        ax.plot(df["hour"], df["tpg_mean"], "-s", color = "black", linewidth = 1.2, markersize = 4, label = f"{reference} (mean)")
+        ax.plot(df["hour"], df["matsim_total"], "-o", color = "steelblue", linewidth = 1.5, markersize = 5, label = "MATSim (scaled)")
+
+        ax.set_xticks(df["hour"])
+        ax.set_ylabel(f"Total {event}")
+        ax.set_title(f"MATSim vs {reference}: {event} by hour, perimeter-wide")
+
+        tpg_total, matsim_total = df["tpg_mean"].sum(), df["matsim_total"].sum()
+        ax.text(
+            0.01, 0.97,
+            f"Daily {event}\n{reference}: {tpg_total:,.0f}\nMATSim: {matsim_total:,.0f} ({100 * matsim_total / tpg_total:.0f}%)",
+            transform = ax.transAxes, va = "top", ha = "left", fontsize = 10,
+            bbox = dict(boxstyle = "round", facecolor = "white", edgecolor = "0.7", alpha = 0.9),
+        )
+        ax.legend()
+        ax.grid(True, alpha = 0.3)
+
+    axes[-1].set_xlabel("Hour of day")
 
     plt.tight_layout()
     plt.savefig(output_path, dpi = 150, bbox_inches = "tight")
     plt.close()
-
-
-def render_period_chart_png(period_df, title, period_order):
-    df = period_df.set_index("period").reindex(period_order).reset_index()
-
-    fig, ax = plt.subplots(figsize = (5, 2.6))
-
-    x     = np.arange(len(period_order))
-    width = 0.35
-
-    tpg_err = np.where(df["tpg_hi"].notna(), (df["tpg_hi"] - df["tpg_lo"]) / 2, 0.0)
-
-    ax.bar(x - width / 2, df["tpg_mean"].fillna(0), width, color = "black", alpha = 0.75, label = "Lemanis (reported)")
-    ax.errorbar(x - width / 2, df["tpg_mean"].fillna(0), yerr = tpg_err, fmt = "none", ecolor = "gray", capsize = 3)
-    ax.bar(x + width / 2, df["matsim_total"].fillna(0), width, color = "steelblue", label = "MATSim (scaled)")
-
-    ax.set_xticks(x)
-    ax.set_xticklabels(period_order, fontsize = 7, rotation = 12)
-    ax.set_ylabel("Passenger events", fontsize = 8)
-    ax.set_title(title, fontsize = 9)
-    ax.tick_params(labelsize = 7)
-    ax.legend(fontsize = 6, loc = "upper left")
-    ax.grid(True, axis = "y", alpha = 0.3)
-
-    plt.tight_layout()
-
-    buffer = io.BytesIO()
-    fig.savefig(buffer, format = "png", dpi = 110)
-    plt.close(fig)
-    buffer.seek(0)
-
-    return base64.b64encode(buffer.read()).decode("ascii")
-
-
-def render_hourly_chart_png(hourly_df, title, reference_name = "TPG"):
-    df = hourly_df.sort_values("hour")
-
-    fig, ax = plt.subplots(figsize = (5, 2.6))
-
-    ax.fill_between(df["hour"], df["tpg_lo"], df["tpg_hi"], color = "black", alpha = 0.15, label = f"{reference_name} (95% CI)")
-    ax.plot(df["hour"], df["tpg_mean"], "-s", color = "black", linewidth = 1, markersize = 3, label = f"{reference_name} (mean)")
-    ax.plot(df["hour"], df["matsim_total"], "-o", color = "steelblue", linewidth = 1.2, markersize = 3.5, label = "MATSim (scaled)")
-
-    ax.set_xlabel("Hour of day", fontsize = 8)
-    ax.set_ylabel("Passenger events", fontsize = 8)
-    ax.set_title(title, fontsize = 9)
-    ax.tick_params(labelsize = 7)
-    ax.legend(fontsize = 6, loc = "upper left")
-    ax.grid(True, alpha = 0.3)
-
-    plt.tight_layout()
-
-    buffer = io.BytesIO()
-    fig.savefig(buffer, format = "png", dpi = 110)
-    plt.close(fig)
-    buffer.seek(0)
-
-    return base64.b64encode(buffer.read()).decode("ascii")

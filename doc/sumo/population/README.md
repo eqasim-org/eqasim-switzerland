@@ -80,7 +80,8 @@ trip coordinates rather than rebuilding those inputs.
 From the repository root:
 
 ```bash
-uv run -m synpp config_dib_10.yml \
+uv run -m synpp config.yml \
+    --run sumo.scenario.population.plans \
     --run sumo.macro_scenario.plans \
     --working-directory cache_sumo
 ```
@@ -93,7 +94,8 @@ register this stage and load its returned path with `context.stage(...)`.
 Export freight and delivery traffic separately:
 
 ```bash
-uv run -m synpp config_dib_10.yml \
+uv run -m synpp config.yml \
+    --run sumo.scenario.population.trips \
     --run sumo.macro_scenario.vehicles \
     --working-directory cache_sumo
 ```

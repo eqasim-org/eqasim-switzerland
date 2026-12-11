@@ -81,6 +81,8 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [Secondary-location neural models](synthesis/population/spatial/secondary_nn/README.md)
 - [Public transport pass ownership and fare categories](synthesis/population/models/ga_ownership.md)
 - [Zones of the regional PT subscriptions](synthesis/population/models/subscription_zones.md)
+- [Subscriptions of the French population](data/external_population/subscription_zones.md)
+- [Map of the PT subscriptions](analysis/pt/subscriptions_map.md)
 - [Traffic-count matching](analysis/counts/matching/README.md)
 - [Additional cantonal weekday traffic counts](analysis/counts/additional_cantons.md)
 - [Travel-time comparison trips within cities](analysis/travel_times.md)

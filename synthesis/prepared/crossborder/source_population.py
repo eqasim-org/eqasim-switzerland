@@ -62,6 +62,11 @@ def configure(context):
         context.stage("data.external_population.constants")
         context.stage("synthesis.population.destinations")
 
+        # The zones of the subscriptions of the French population (from their network and commute); false: none
+        context.config("use_external_subscription_zones", default=True)
+        if context.config("use_subscription_zones") and context.config("use_external_subscription_zones"):
+            context.stage("data.external_population.subscription_zones")
+
 
 def execute(context):
 
@@ -237,6 +242,15 @@ def _append_external(context, cst, df_persons, df_activities, df_vehicles):
     external_persons = external_persons[external_persons["home_x"].notna()]
     external_persons = external_persons[external_persons["home_y"].notna()]
 
+    # The zone and line subscriptions of the French subscribers (data.external_population.subscription_zones)
+    if context.config("use_subscription_zones") and context.config("use_external_subscription_zones"):
+        zones = context.stage("data.external_population.subscription_zones")
+        external_persons = external_persons.merge(
+            zones[["person_id", "subscription_zones", "subscription_lines"]], on="person_id", how="left"
+        )
+        for column in ("subscription_zones", "subscription_lines"):
+            external_persons[column] = external_persons[column].fillna("")
+
     external_activities["destination_id"] = external_activities[
         "destination_id"
     ].astype(object)
@@ -337,10 +351,12 @@ def _normalise_tables(df_persons, df_activities, df_vehicles):
     """Resolve booleans/dtypes and keep sorted, complete person/plan/fleet rows."""
     df_persons["is_car_passenger"] = df_persons["is_car_passenger"].fillna(False)
 
-    # Only the Swiss synthetic persons have subscription zones: the external and cross-border agents get none
-    df_persons["subscription_zones"] = df_persons.get(
-        "subscription_zones", pd.Series("", index=df_persons.index)
-    ).fillna("")
+    # The Swiss and French subscribers have subscription zones, the French ones also line subscriptions (a coach line,
+    # a TER stretch): the cross-border agents get none
+    for column in ("subscription_zones", "subscription_lines"):
+        df_persons[column] = df_persons.get(
+            column, pd.Series("", index=df_persons.index)
+        ).fillna("")
 
     # Extra scenario markers stay available to PersonWriter; imported external
     # populations have no such classification and receive explicit False defaults.
@@ -359,7 +375,7 @@ def _normalise_tables(df_persons, df_activities, df_vehicles):
     ).fillna("ordinary_models")
     df_persons = df_persons[
         PERSON_FIELDS
-        + ["subscription_zones"]
+        + ["subscription_zones", "subscription_lines"]
         + [field for field in ("has_ga", "has_junior", "has_regional_or_route", "has_fare_network_pass") if field in df_persons]
         + residence_flags
         + ["non_private_model_status"]

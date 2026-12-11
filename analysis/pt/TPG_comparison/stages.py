@@ -4,13 +4,13 @@ import re
 import pandas as pd
 import comparison
 import gtfs_utils
-import interactive_map
 import line_matching
 import lemanis_2022
 import lemanis_2024
 import sbb
 import plotting
 import tpg_data
+from analysis.pt import dashboard
 
 from analysis.pt.counts_matching import filter_to_simulated_flow
 
@@ -26,8 +26,7 @@ def _resolve_tpg_stats_path(processed_counts_dir, year, suffix = ""):
     if not candidates:
         raise FileNotFoundError(
             f"No processed TPG stats found for {year} (looked for {pattern}). "
-            f"Run `python tpg_raw_stats.py --out ...` (2024) or "
-            f"`python tpg_raw_stats_2025.py --out ...` (2025) first."
+            f"Run analysis.pt.TPG_comparison.tpg_raw_stats_{year} first (analysis.pt.tpg_rebuild_counts: true)."
         )
 
     return candidates[-1]  
@@ -45,7 +44,7 @@ def _load_gtfs_and_matched_counts(data):
     tpg_lines = tpg_lines.merge(tpg_stops[["stop_code", "gtfs_code"]], left_on = "Code", right_on = "stop_code", how = "inner")
     tpg_lines = tpg_lines.rename(columns = {"Ligne": "line_name"})[["line_name", "gtfs_code"]]
     tpg_lines["gtfs_code"] = tpg_lines["gtfs_code"].astype(str)
-    counts_ge["stop_id_gtfs_base"] = counts_ge["stop_id_gtfs"].astype(str).str.split(":").str[0]
+    counts_ge["stop_id_gtfs_base"] = counts_ge["stop_id_gtfs"].map(gtfs_utils.stop_code)
     counts_ge = line_matching.select_line_ids(counts_ge, tpg_lines, data.stop_coordinates, label = "TPG")
     counts_ge = counts_ge.drop(columns = "stop_id_gtfs_base")
 
@@ -78,7 +77,7 @@ def _build_lemanis_period_mofr(data):
 
     lemanis_codes = set(lemanis_stats["gtfs_code"])
     all_stop_ids  = gtfs_stops["stop_id"].astype(str)
-    lemanis_stop_ids = all_stop_ids[all_stop_ids.str.split(":").str[0].isin(lemanis_codes)].values
+    lemanis_stop_ids = all_stop_ids[all_stop_ids.map(gtfs_utils.stop_code).isin(lemanis_codes)].values
 
     matsim_counts = data.counts_in(lemanis_stop_ids)
 
@@ -89,7 +88,7 @@ def _build_lemanis_period_mofr(data):
     print(f"Lemanis lines matched to MATSim line names: {sorted(set(lex_lines) - set(missing_lines))}")
 
     matsim_counts = matsim_counts[matsim_counts["line_name"].isin(lex_lines)].copy()
-    matsim_counts["stop_id_gtfs_base"] = matsim_counts["stop_id_gtfs"].str.split(":").str[0]
+    matsim_counts["stop_id_gtfs_base"] = matsim_counts["stop_id_gtfs"].map(gtfs_utils.stop_code)
     matsim_counts["boardings"]  = matsim_counts["boardings"]  / cfg.input_downsampling
     matsim_counts["alightings"] = matsim_counts["alightings"] / cfg.input_downsampling
 
@@ -147,7 +146,8 @@ def _build_tpg_mofr(data, year):
     counts_ge[line_column] = counts_ge[line_column].astype(str)
 
     if has_direction:
-        matsim_side = counts_ge[["stop_id_gtfs_base", "line_direction", "hour", "boardings", "alightings"]]
+        # one row per key: the MATSim counts have one row per vehicle, which would repeat the TPG rows in the merge
+        matsim_side = counts_ge.groupby(["stop_id_gtfs_base", "line_direction", "hour"], as_index = False)[["boardings", "alightings"]].sum()
         merge_right = ["stop_id_gtfs_base", "line_direction", "hour"]
 
     else:
@@ -255,7 +255,7 @@ def run_stop_all_lines(data, output_dir, stop = "Annemasse"):
     counts.to_csv(f"{output_dir}/tpg_stop_all_lines_{slug}.csv", index = False)
     lemanis_df = None
     if cfg.include_lemanis:
-        stop_bases = set(selected["stop_id"].astype(str).str.split(":").str[0])
+        stop_bases = set(selected["stop_id"].map(gtfs_utils.stop_code))
         lemanis_stats = _load_lemanis_period_stats(cfg)
         lemanis_stats = lemanis_stats[lemanis_stats["gtfs_code"].astype(str).isin(stop_bases)]
 
@@ -291,11 +291,17 @@ def run_sbb_stations(data, output_dir, year = 2024, day = "workday", prefix = "t
     if stations.empty:
         print(f"WARNING: no SBB station of {cfg.sbb_path} lies inside the perimeter {cfg.perimeter_shapefile}: nothing to map")
 
-    counts    = data.matsim_counts
-    movements = counts.groupby(counts["stop_id_gtfs"].str.split(":").str[0])[["boardings", "alightings"]].sum() / cfg.input_downsampling
-    movements = movements["boardings"] + movements["alightings"]
+    # MATSim boardings and alightings of the station (all its stops, all lines), per day and per hour
+    counts = data.matsim_counts
+    station = counts["stop_id_gtfs"].map(gtfs_utils.stop_code)
+    hourly  = counts.groupby([station, counts["hour"] % 24])[["boardings", "alightings"]].sum() / cfg.input_downsampling
+    daily   = hourly.groupby(level = 0).sum()
 
-    stations["matsim_total"]   = stations["uic"].map(movements).fillna(0.0)
+    stations["matsim_boardings"]  = stations["uic"].map(daily["boardings"]).fillna(0.0)
+    stations["matsim_alightings"] = stations["uic"].map(daily["alightings"]).fillna(0.0)
+    stations["matsim_total"]      = stations["matsim_boardings"] + stations["matsim_alightings"]
+    stations.attrs["matsim_hourly"] = {uic: [hourly.loc[uic][c].reindex(range(24), fill_value = 0.0).round(1).tolist() for c in ("boardings", "alightings")]
+                                       for uic in stations["uic"] if uic in daily.index}
     stations["pct_of_sbb"]     = 100 * stations["matsim_total"] / stations["sbb_total"].clip(lower = 1.0)
     stations["sbb_total"]      = stations["sbb_total"].astype(float)
 
@@ -336,8 +342,12 @@ def run_lemanis_border_crossing(data, output_dir, day = "workday"):
     return result
 
 
-def run_global_comparison(data, output_dir, year, border_crossing_df = None, sbb_station_df = None):
+def run_global_comparison(data, output_dir, year, border_crossing_df = None, sbb_station_df = None, dashboard_dir = None,
+                          variant = None, transfers = True):
+    """Tables and charts of the year in output_dir; the stops part of the dashboard (and the transfers part, MATSim only,
+    with transfers) in dashboard_dir (output_dir by default), as the variant of the page (the year when it has several)."""
     cfg = data.cfg
+    dashboard_dir = dashboard_dir or output_dir
     gtfs_stops, tpg_stops, tpg_mofr, stops_in_ge, lemanis_period_mofr = _build_tpg_mofr(data, year)
 
     os.makedirs(output_dir, exist_ok = True)
@@ -345,9 +355,11 @@ def run_global_comparison(data, output_dir, year, border_crossing_df = None, sbb
 
     stop_hour_df     = comparison.build_stop_hour_table(tpg_mofr, gtfs_stops, stops_in_ge)
     full_day_df      = comparison.build_full_day_table(stop_hour_df)
-    global_hourly_df = comparison.build_global_hourly_table(stop_hour_df)
+    global_hourly_df = comparison.build_global_hourly_split_table(tpg_mofr, stops_in_ge)
 
-    plotting.plot_global_hourly_comparison(global_hourly_df, f"{output_dir}/tpg_global_hourly_comparison.png")
+    plotting.plot_global_hourly_split_comparison(
+        global_hourly_df, f"{output_dir}/tpg_global_hourly_comparison_boardings_alightings.png", year = year,
+    )
 
     hour_range = (cfg.map_hour_start, cfg.map_hour_end)
     windowed_stop_hour_df = stop_hour_df[stop_hour_df["hour"].between(*hour_range)]
@@ -357,47 +369,13 @@ def run_global_comparison(data, output_dir, year, border_crossing_df = None, sbb
     stop_hour_df.to_csv(f"{output_dir}/tpg_stop_hour_comparison.csv", index = False)
     windowed_full_day_df.to_csv(f"{output_dir}/tpg_stop_full_day_comparison.csv", index = False)
 
-    lemanis_stop_period_df   = None
-    lemanis_stop_full_day_df = None
-
-    if lemanis_period_mofr is not None and not lemanis_period_mofr.empty:
-        lemanis_stop_period_df   = comparison.build_lemanis_stop_period_table(lemanis_period_mofr, gtfs_stops)
-        lemanis_stop_full_day_df = comparison.build_lemanis_stop_full_day_table(lemanis_stop_period_df)
-
-    interactive_map.build_hourly_map(
-        stop_hour_df, f"{output_dir}/tpg_stop_map_by_hour.html",
-        perimeter_shapefile = cfg.perimeter_shapefile, hour_range = hour_range,
+    dashboard.write_stops(
+        dashboard_dir, "tpg", "TPG", year, tpg_mofr, gtfs_stops, stops_in_ge, cfg.perimeter_shapefile, hour_range,
+        "line_direction", sbb_station_df = sbb_station_df, border_crossing_df = border_crossing_df,
+        lemanis_period_mofr = lemanis_period_mofr, lemanis_periods = lemanis_2022.PERIOD_ORDER,
+        source = cfg.matsim_output_folder, sample_note = f"MATSim counts scaled by 1/{cfg.input_downsampling:g}.", variant = variant,
     )
-    interactive_map.build_full_day_map(
-        windowed_stop_hour_df, windowed_full_day_df, f"{output_dir}/tpg_stop_map_{cfg.map_hour_start}_{cfg.map_hour_end}.html",
-        perimeter_shapefile      = cfg.perimeter_shapefile,
-        lemanis_stop_period_df   = lemanis_stop_period_df,
-        lemanis_stop_full_day_df = lemanis_stop_full_day_df,
-        border_crossing_df = border_crossing_df, sbb_station_df = sbb_station_df,
-    )
-
-    line_hour_df          = comparison.build_line_hour_table(tpg_mofr)
-    line_hour_df          = comparison.filter_line_map_lines(line_hour_df)
-    windowed_line_hour_df = line_hour_df[line_hour_df["hour"].between(*hour_range)]
-    line_full_day_df      = comparison.build_line_full_day_table(windowed_line_hour_df)
-    line_base_df          = comparison.build_line_base_table(line_full_day_df)
-
-    lemanis_line_period_df = None
-    if lemanis_period_mofr is not None and not lemanis_period_mofr.empty:
-        lemanis_line_period_df   = comparison.build_lemanis_line_period_table(lemanis_period_mofr)
-        lemanis_line_full_day_df = comparison.build_lemanis_line_full_day_table(lemanis_line_period_df)
-        lemanis_line_base_df     = comparison.build_line_base_table(lemanis_line_full_day_df)
-        line_base_df             = pd.concat([line_base_df, lemanis_line_base_df], ignore_index = True)
-
-    line_geometries_df = tpg_data.build_line_route_geometries(cfg.tpg_data_path, tpg_stops, gtfs_stops)
-    if cfg.include_lemanis:
-        lemanis_geometries_df = lemanis_2022.build_line_route_geometries(gtfs_stops, None, weekday_df = _load_lemanis_weekday_counts(cfg))
-        line_geometries_df    = pd.concat([line_geometries_df, lemanis_geometries_df], ignore_index = True)
-
-    interactive_map.build_line_map(
-        windowed_line_hour_df, line_base_df, line_geometries_df, f"{output_dir}/tpg_line_map_{cfg.map_hour_start}_{cfg.map_hour_end}.html",
-        perimeter_shapefile = cfg.perimeter_shapefile,
-        lemanis_line_period_df = lemanis_line_period_df,
-    )
+    if transfers:
+        dashboard.write_transfers(dashboard_dir, "tpg", "TPG", cfg.matsim_output_folder, data.schedule_path, cfg.perimeter_shapefile, cfg.input_downsampling)
 
     return stop_hour_df, full_day_df, global_hourly_df

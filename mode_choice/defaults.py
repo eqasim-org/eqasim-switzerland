@@ -1,8 +1,9 @@
 """Single source for population mode-choice defaults and policy constants.
 
 Fitted coefficients/scales stay in the DMC parameter files; shared estimation
-settings come from dmc.static_parameters. Override runtime defaults in config_dib_10.yml.
+settings come from dmc.static_parameters. Override runtime defaults in your configuration (config.yml).
 """
+from matsim.config.tools import PT_PRICING_FILES, PT_PRICING_MODULE
 from scripts.monitoring import monitored
 from synthesis.prepared.schema import PRIMARY_HOME_PURPOSE
 
@@ -156,7 +157,7 @@ ROUTING_COST_FILENAME = "cost.parquet"
 # Files read by MultiModeRouter, relative to the original MATSim config.
 ROUTER_CONFIG_INPUTS = {
     "transit": ("transitScheduleFile", "vehiclesFile"),
-    "ptZones": ("ptZonesFilePath", "sbbDistancesPath", "pricingDescriptionPath"),
+    PT_PRICING_MODULE: tuple(PT_PRICING_FILES),
     "swissRustRouting": ("libraryPath", "installationDirectory", "sourceDirectory"),
 }
 

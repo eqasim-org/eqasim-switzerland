@@ -14,7 +14,7 @@ INPUT_PATHS = {
     "transit": ("transitScheduleFile", "vehiclesFile"),
     "vehicles": ("vehiclesFile",),
     "eqasim": ("modeParametersPath", "costParametersPath"),
-    "ptZones": ("ptZonesFilePath", "sbbDistancesPath", "pricingDescriptionPath"),
+    tools.PT_PRICING_MODULE: tuple(tools.PT_PRICING_FILES),
     "eqasim:alphaCalibration": ("filePath",),
     "eqasim:calibration": ("filePath", "eqasimCachePath"),
     "eqasim:networkParameters": ("countsFile",),

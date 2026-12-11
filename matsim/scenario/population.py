@@ -310,6 +310,16 @@ class PersonWriter:
                 "java.lang.String",
                 escape(regional_products),
             )
+        # the line subscriptions of the French subscribers, as utils.gtfs_router.pricing.parse_line_subscriptions reads
+        # them ("TER:<stop id>|<stop id>;Y02:TANINGES|ANNEMASSE"): LineSubscription in eqasim-java
+        line_products = getattr(p, "subscription_lines", "")
+        line_products = str(line_products).strip() if pd.notna(line_products) else ""
+        if line_products:
+            writer.add_attribute(
+                "LineSubscriptionProducts",
+                "java.lang.String",
+                escape(line_products),
+            )
 
         writer.add_attribute(
             "isCarPassenger",

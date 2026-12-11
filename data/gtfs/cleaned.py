@@ -17,8 +17,9 @@ This file reads GTFS schedule.
 
 The steps mirror the standalone merge script (merge_gtfs.py): every feed is cleaned, the trips that
 a block_id splits between agencies are merged, the Swiss consolidated feed and the standalone SNCF
-feed (if both are present) are made consistent with each other, then the feeds are merged and the
-cross-border stations are bridged.
+feed (if both are present) are made consistent with each other, then the feeds are merged: the trains
+published twice, or in part by one feed and whole by the other, are removed, the stations listed by several
+feeds take one name (of the Swiss feed in Switzerland, of the French feed in France), and they are bridged.
 """
 
 def configure(context):
@@ -44,6 +45,14 @@ def configure(context):
     # TPG lines of the Swiss feed that the TPG feed does not have and that are removed rather than kept (the airport
     # lines, at the request of TPG). Only used with gtfs_tpg_file.
     context.config("gtfs_tpg_removed_lines", default = ["A1", "A2", "A3", "A4", "A5", "A6"])
+
+    # Agencies of the merged feed replaced by another one: {removed: replacement}. Their routes, trips and the stops only
+    # they serve are removed when the replacement is in the feed. By default the copies of the French bus networks in the
+    # Swiss feed that the French feeds have entirely: EVA'D, STAR'T, TAC, SIBRA (priced as data.pt_pricing.french_networks)
+    # and Mobi'Vals (RDTAin in the Swiss feed). The other rides published twice are removed one by one on the scenario day
+    # (gtfs.drop_duplicate_trips).
+    context.config("gtfs_replaced_agencies", default = {"87_EVA": "EVAD", "87_BUT": "THONON:Network:1:LOC", "87_TAC": "1",
+                                                        "87_RDT": "MOBIVALS:Network:1:LOC", "87_SIB": "SIBRA"})
 
     # Transfer times added between the stops closer than this without a rule (see gtfs.add_nearby_transfers). MATSim
     # lets the passengers walk between stops up to its beeline walk distance (transitRouter.maxBeelineWalkConnectionDistance,
@@ -120,9 +129,21 @@ def execute(context):
                    for slot, column in (("routes", "route_id"), ("stops", "stop_id"))}
     feeds = [f for _, f in feeds]
 
+    # The stops of the Swiss feed, whose names the stations in Switzerland listed by several feeds take, the others
+    # taking the name of the French feed (merge_feeds() appends _m<k> to the ids of the k-th feed that an earlier feed
+    # already has). Without a Swiss feed, no station is renamed.
+
+    swiss_stops = set()
+    if swiss_idx is not None:
+        swiss_stops = {s for i in ids_by_feed["stops"][swiss_idx] for s in (i, f"{i}_m{swiss_idx + 1}")}
+
     # Merge feeds
     merged_feed = gtfs.merge_feeds(feeds) if len(feeds) > 1 else feeds[0]
+    merged_feed = gtfs.drop_replaced_agencies(merged_feed, context.config("gtfs_replaced_agencies"))
+    merged_feed = gtfs.drop_duplicate_trips(merged_feed, scenario_date(context))
+    merged_feed = gtfs.drop_contained_trips(merged_feed, scenario_date(context))
     merged_feed = gtfs.rename_swiss_leman_routes(merged_feed)
+    merged_feed = gtfs.unify_station_names(merged_feed, swiss_stops)
     transfers_feeds = _transfer_pairs(merged_feed)
     merged_feed = gtfs.bridge_cross_source_stations(merged_feed)
     transfers_bridged = merged_feed["transfers"].copy() if "transfers" in merged_feed else None

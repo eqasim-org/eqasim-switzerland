@@ -1,8 +1,6 @@
-import numpy as np
 import pandas as pd
 
 PERIOD_ORDER     = ["6h-9h", "16h-19h", "9h-16h and 19h-6h"]
-ALL_DAY_LABEL    = "All day"
 _OPERATING_HOURS = {
     "6h-9h": [6, 7, 8],
     "16h-19h": [16, 17, 18],
@@ -104,33 +102,3 @@ def to_period_shape(weekday_df):
         out[f"{prefix}_std"] = 0.0
 
     return out
-
-
-def build_line_route_geometries(gtfs_stops, path, weekday_df = None):
-    if weekday_df is None:
-        weekday_df = load_weekday_counts(path)
-
-    df = weekday_df.copy()
-    df["gtfs_code"] = df["stop"].map(STOP_NAME_TO_GTFS_CODE)
-    df = df[df["gtfs_code"].notna()]
-
-    coords = gtfs_stops[["stop_id", "stop_lat", "stop_lon", "geometry"]].drop_duplicates("stop_id").set_index("stop_id")
-    all_codes = [c for c in df["gtfs_code"].unique() if c in coords.index]
-
-    points = np.array([[coords.loc[c].geometry.x, coords.loc[c].geometry.y] for c in all_codes])
-    _, _, vt = np.linalg.svd(points - points.mean(axis = 0))
-    corridor_axis = vt[0]
-    projection = {
-        c: float(np.dot([coords.loc[c].geometry.x, coords.loc[c].geometry.y] - points.mean(axis = 0), corridor_axis))
-        for c in all_codes
-    }
-
-    records = []
-    for line, group in df.groupby("line"):
-        line_codes = sorted({c for c in group["gtfs_code"] if c in projection}, key = lambda c: projection[c])
-        line_coords = [(coords.loc[c].stop_lat, coords.loc[c].stop_lon) for c in line_codes]
-        if len(line_coords) < 2:
-            continue
-        records.append({"line": line, "direction_letter": None, "coords": line_coords})
-
-    return pd.DataFrame(records)

@@ -16,8 +16,6 @@ def configure(context):
     context.config("osm_file", "switzerland-latest.osm.gz")
     context.config("border_offset", 50000)
     context.config("add_traffic_lights", True)
-    context.config("cross_border_exclude_shapefiles", default=None)
-    context.config("include_external_population", default = True)
 
 
 CAR_ROAD_TAGS = {'motorway', 'trunk', 'primary', 'secondary', 'tertiary','unclassified', 'residential', 'motorway_link', 
