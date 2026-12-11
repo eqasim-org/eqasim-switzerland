@@ -1,0 +1,13 @@
+# Merge into the scenario's config section, replacing existing values for these keys.
+# The scenario controls facility_density_strength separately (default 0.0).
+locations_algorithm: rda
+secondary_activities.chain_solver: force_model
+secondary_activities.force_model.calibration_mode: manual
+# Use Balexert as the sole manual adjustment.
+secondary_activities.force_model.attractors: uniform
+secondary_activities.force_model.child_escort_school_multiplier: 1.0
+secondary_activities.force_model.errand_centres: []
+secondary_activities.force_model.shop_centres:
+  - {x: 2497591.0, y: 1119463.0, radius_m: 1500, strength_m: 40}
+secondary_activities.force_model.leisure_centres:
+  - {x: 2497591.0, y: 1119463.0, radius_m: 1500, strength_m: 40}

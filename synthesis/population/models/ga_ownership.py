@@ -37,10 +37,10 @@ def execute(context):
     adults = persons.loc[persons.age.ge(16), ["person_id", "home_x", "home_y"]]
     population_ranks = home_ranks(adults, context.stage("data.spatial.postal_codes"), ranks)
 
-    # Estimate the national product mix among weekday children reporting either card.
+    # Estimate the national product mix among children reporting either card on any survey day.
 
-    survey = pd.read_csv(root / PERSONS, encoding="latin1", usecols=["tag", "alter", "WP", "f41610a", "f41610f"])
-    children = survey.loc[survey.tag.between(1, 5) & survey.alter.between(6, 15)
+    survey = pd.read_csv(root / PERSONS, encoding="latin1", usecols=["alter", "WP", "f41610a", "f41610f"])
+    children = survey.loc[survey.alter.between(6, 15)
                           & survey.f41610a.isin([1, 2]) & survey.f41610f.isin([1, 2])]
     # Codes 1, 2 and 3 correspond to GA only, Junior only and both.
     products = children.f41610a.eq(1).astype(int) + 2 * children.f41610f.eq(1).astype(int)
@@ -79,19 +79,22 @@ def home_ranks(persons, polygons, ranks):
 
 
 def ranked_probabilities(model, train_x, pop_x, train_y, weights, survey_rank, pop_rank, base):
-    """Redistribute baseline expected GA ownership across residents with known ranks."""
+    """Redistribute expected GA ownership. pop_x may build feature rows for a batch of positions."""
     known = np.isfinite(pop_rank) & (base[:, 1] > 0) & (base[:, 1] < 1)
-    if not known.any() or not np.isfinite(survey_rank).any():
+    classes = np.unique(train_y)
+    if not known.any() or not np.isfinite(survey_rank).any() or 1 not in classes or len(classes) < 2:
         return base
     model.fit(np.column_stack((train_x, survey_rank)), train_y, sample_weight=weights)
+    ga_column = np.flatnonzero(classes == 1)[0]
     # Bound the extra prediction matrix for full-population runs.
     indices = np.flatnonzero(known)
     ranked_ga = np.empty(len(indices))
     batch_size = 100_000
     for start in range(0, len(indices), batch_size):
         batch = indices[start:start + batch_size]
-        features = np.column_stack((pop_x[batch], pop_rank[batch]))
-        ranked_ga[start:start + len(batch)] = model.predict_proba(features)[:, 1]
+        rows = pop_x(batch) if callable(pop_x) else pop_x[batch]
+        features = np.column_stack((rows, pop_rank[batch]))
+        ranked_ga[start:start + len(batch)] = model.predict_proba(features)[:, ga_column]
     old = base[known]
     target = old[:, 1].mean()
     eps = np.finfo(float).eps
@@ -111,8 +114,8 @@ def ranked_probabilities(model, train_x, pop_x, train_y, weights, survey_rank, p
 
 
 def assign_ownership(persons, product_probabilities, seed):
-    """Keep the pooled routing draw and label the actual products of Swiss residents."""
-    pooled = persons.PT_SUB_draw.eq(1)
+    """Split the assigned GA/Junior entitlement into the underlying ownership flags."""
+    pooled = persons["pt_subscription" if "pt_subscription" in persons else "PT_SUB_draw"].eq(1)
     persons["has_ga"] = pooled & persons.age.ge(16)
     persons["has_junior"] = False
     children = persons.loc[pooled & persons.age.between(6, 15), "person_id"].sort_values()

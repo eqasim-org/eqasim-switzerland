@@ -7,6 +7,7 @@ The final Swiss discretization/objective remains responsible for feasibility.
 import numpy as np
 import numpy.linalg as la
 from .errand_centres import CENTRE_KEYS, adjust_field
+from . import facility_density
 
 class ForceField:
     def __init__(self, grid_params, force_field, mean = 1.0, ceiling = 10.0):
@@ -59,6 +60,7 @@ class ForceFieldChainSolver:
             if centres:
                 field = self.force_fields[purpose]
                 field.field = adjust_field(field.field, grid_parameters, centres, ff_ceiling)
+        facility_density.apply_pulls(self.force_fields, grid_parameters, ff_ceiling)
 
     def solve(self, problem, distances):
         origin, destination = problem["origin"], problem["destination"]
