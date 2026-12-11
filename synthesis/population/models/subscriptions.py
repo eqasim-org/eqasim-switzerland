@@ -1,6 +1,5 @@
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from catboost import CatBoostClassifier
 import logging
 
@@ -9,15 +8,22 @@ from dmc.pt_quality import encode_pt_quality
 from synthesis.population.models import ga_ownership
 
 logger = logging.getLogger("synpp")
+MUNICIPAL_PASS_PRIOR_N = 50
+PASS_HOLDER_DEFAULTS = {
+    "has_fare_network_pass": False,
+    "has_regional_or_route": False,
+    "fare_network_pass_probability": 0.0,
+    "regional_or_route_probability": 0.0,
+}
 
 # ---------------------------------------------------------
 # helper: stochastic draw from class probabilities
 # ---------------------------------------------------------
 def draw_multinomial_from_proba(proba_matrix, classes, seed=None):
     rng = np.random.default_rng(seed)
-    cum_proba = np.cumsum(proba_matrix, axis=1)
+    cum_proba = np.cumsum(proba_matrix[:, :-1], axis=1)
     r = rng.random(proba_matrix.shape[0])[:, None]
-    chosen_idx = (r < cum_proba).argmax(axis=1)
+    chosen_idx = (r >= cum_proba).sum(axis=1)
     return classes[chosen_idx]
 
 
@@ -153,7 +159,7 @@ def configure(context):
 
 def execute(context):
     from synthesis.population.models.non_private import execute_without_home_only
-    defaults = {"pt_subscription": 0}
+    defaults = {"pt_subscription": 0, **PASS_HOLDER_DEFAULTS}
     if context.config(ga_ownership.OPTION):
         defaults.update(has_ga=False, has_junior=False)
     result = execute_without_home_only(context, "synthesis.population.enriched", _execute_model, defaults)
@@ -166,15 +172,11 @@ def _execute_model(context):
     # -------------------------------------------------------------------
     # CONFIG
     # -------------------------------------------------------------------
-    PT_MODEL = "catboost"      # "rf" or "gbm" or "catboost"
-    SEED_PT = random_seed
     DIAG_CANTON_ID = "1"
     MIN_AGE = 6
-    USE_DRAW_DIAG = True
 
     # split ages into 6-15 and 16+
     AGE_SPLIT = 16
-    SEED_PT_YOUTH = random_seed + 1
 
     # Survey columns (per your assumption)
     SURVEY_TARGET_COL = "subscription"        # values 0..4
@@ -194,53 +196,25 @@ def _execute_model(context):
     # 0. LOAD DATA
     # -------------------------------------------------------------------
     survey_df = _as_df(context.stage("data.microcensus.persons")).copy()
-    # only use those interviewed on a workday, because those on the weekend do not have commute information
-    survey_df = survey_df[survey_df["workday"]]
     # booleans (make sure they're boolean and missing -> False)
     cols = [
         "subscriptions_ga",
         "subscriptions_halbtax",
         "subscriptions_verbund",
         "subscriptions_strecke",
-        "subscriptions_gleis7",
         "subscriptions_junior",
-        "subscriptions_other",
     ]
     for c in cols:
         survey_df[c] = coerce_boolean_series(survey_df[c], name=c)
 
-    ga  = survey_df["subscriptions_ga"]
-    ht  = survey_df["subscriptions_halbtax"]
-    vb  = survey_df["subscriptions_verbund"]
-    junior = survey_df["subscriptions_junior"]
-    strecke = survey_df["subscriptions_strecke"]
-
-    # ---------------------------------------------------------
-    # combine junior and ga for those below 16
-    # combine strecke and verbund abo into one
-    # ---------------------------------------------------------
-
-    survey_df["subscriptions_ga_combined"] = ga | (junior & (pd.to_numeric(survey_df["age"], errors="coerce") < 16))
-    survey_df["subscriptions_verbund_combined"] = vb | strecke
-
-    # use combined flags from here on
-    ga = survey_df["subscriptions_ga_combined"]
-    vb = survey_df["subscriptions_verbund_combined"]
-
-    # any subscription at all (includes ga/ht/vb and the other types)
-    any_sub = survey_df[cols].any(axis=1)
-
-    # default 0 if none
-    survey_df["subscription"] = 0
-
-    # prioritize GA first
-    survey_df.loc[ga, "subscription"] = 1
-
-    # then the verbund/halbtax combos for non-GA people
-    non_ga = ~ga
-    survey_df.loc[non_ga & vb & ~ht, "subscription"] = 2
-    survey_df.loc[non_ga & ht & ~vb, "subscription"] = 3
-    survey_df.loc[non_ga & ht & vb,  "subscription"] = 4
+    survey_df["subscriptions_ga_combined"] = (
+        survey_df["subscriptions_ga"] | (survey_df["age"].lt(16) & survey_df["subscriptions_junior"])
+    )
+    survey_df[SURVEY_TARGET_COL] = _fare_code(
+        survey_df["subscriptions_ga_combined"],
+        survey_df["subscriptions_verbund"] | survey_df["subscriptions_strecke"],
+        survey_df["subscriptions_halbtax"],
+    )
 
     survey_hh_df = _as_df(context.stage("data.microcensus.household_persons"))
     survey_commute = context.stage("data.microcensus.commute")
@@ -331,13 +305,14 @@ def _execute_model(context):
     )
     pop_df["commute_km"] = pop_df["commute_km"].fillna(0.0).clip(lower=0.0)
 
-    # ---- define bins from survey: weighted tertiles among commuters (>0)
+    # Use usual commute distances on all survey days for the diagnostic distance bands.
+    survey_df["usual_commute_km"] = _reported_usual_commute_km(survey_df)
     ww = pd.to_numeric(survey_df.get(SURVEY_WEIGHT_COL), errors="coerce").values if SURVEY_WEIGHT_COL in survey_df.columns else None
-    commuter_mask = (survey_df["commute_km"].values > 0) & np.isfinite(survey_df["commute_km"].values)
+    commuter_mask = survey_df["usual_commute_km"].gt(0).to_numpy()
 
     if commuter_mask.sum() >= 50:
         q30, q95 = weighted_quantile(
-            survey_df.loc[commuter_mask, "commute_km"].values,
+            survey_df.loc[commuter_mask, "usual_commute_km"].values,
             [3/10, 95/100],
             sample_weight=(ww[commuter_mask] if ww is not None else None)
         )
@@ -355,7 +330,7 @@ def _execute_model(context):
         else:
             return "long"
 
-    survey_df["commute_class"] = survey_df["commute_km"].apply(commute_class_from_km).astype(str)
+    survey_df["commute_class"] = survey_df["usual_commute_km"].apply(commute_class_from_km).astype(str)
     pop_df["commute_class"]    = pop_df["commute_km"].apply(commute_class_from_km).astype(str)
 
     # -------------------------------------------------------------------
@@ -487,6 +462,7 @@ def _execute_model(context):
     # Use ordered accessibility codes without changing the stored OVGK labels.
     for df in (survey_df, pop_df):
         df["ovgk_code"] = encode_pt_quality(df["ovgk"])
+        df["log_home_population"] = np.log1p(df["population_density"])
 
     # -------------------------------------------------------------------
     # 4. TARGET PREP (survey)
@@ -550,6 +526,7 @@ def _execute_model(context):
         "age",
         "commute_km",
         "ovgk_code",
+        "log_home_population",
     ]
 
     # We will align names by only taking intersection of columns we actually have in each df
@@ -566,169 +543,55 @@ def _execute_model(context):
         for c in num_cols:
             df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0)
 
-    # make sure driving license is coded 0/1 and not True/False
-    s = survey_df["driving_license"].astype(str).str.strip().str.lower()
-    survey_df["driving_license"] = s.map({"true": 1, "false": 0})
+    # Keep missing licence responses distinct from a reported absence of a licence.
+    licence = survey_df["driving_license"].astype("string").str.strip().str.lower()
+    licence = pd.to_numeric(licence.replace({"true": "1", "false": "0"}), errors="coerce")
+    survey_df["driving_license"] = licence.where(licence.isin([0, 1]))
 
     # -------------------------------------------------------------------
     # 6. DESIGN MATRICES
     # -------------------------------------------------------------------
     # TWO design matrices: one for ages 6-15, one for ages 16+
 
-    # Split masks
-    train_mask_youth = survey_train_mask & (survey_df["age"] >= MIN_AGE) & (survey_df["age"] < AGE_SPLIT)
-    train_mask_adult = survey_train_mask & (survey_df["age"] >= AGE_SPLIT)
+    # Build the common features for each age group.
 
-    pop_mask_youth = (pop_df["age"] >= MIN_AGE) & (pop_df["age"] < AGE_SPLIT)
-    pop_mask_adult = (pop_df["age"] >= AGE_SPLIT)
+    youth_cat_wanted = ["age_bin", "sex", "canton_id", "municipality_type"]
+    youth_num_wanted = ["age", "ovgk_code", "log_home_population"]
+    cat_cols_youth = [c for c in youth_cat_wanted if c in survey_df and c in pop_df]
+    num_cols_youth = [c for c in youth_num_wanted if c in survey_df and c in pop_df]
+    cat_cols_adult = ["age_bin_16plus" if c == "age_bin" else c for c in cat_cols]
 
-    # -------------------------
-    # youth model features
-    # -------------------------
-    youth_cat_wanted = ["age_bin", "sex", "canton_id", "municipality_type", "commute_class"]
-    youth_num_wanted = ["age", "ovgk_code"]
+    # Assign regional holdings, then use that person's holdings when assigning their other cards.
 
-    cat_cols_youth = [c for c in youth_cat_wanted if c in survey_df.columns and c in pop_df.columns]
-    num_cols_youth = [c for c in youth_num_wanted if c in survey_df.columns and c in pop_df.columns]
+    for field, default in PASS_HOLDER_DEFAULTS.items():
+        pop_df[field] = default
+    pop_df["pt_subscription"] = 0
+    usual_km = survey_df["usual_commute_km"]
+    ranks = context.stage(ga_ownership.STAGE) if context.config(ga_ownership.OPTION) else None
+    valid_regional = survey_train_mask & survey_df.get("regional_pass_answer_valid", True)
+    for youth, categorical, numeric in (
+        (True, cat_cols_youth, num_cols_youth), (False, cat_cols_adult, num_cols),
+    ):
+        sample = valid_regional & (survey_df["age"].lt(AGE_SPLIT) == youth)
+        residents = pop_df["age"].ge(MIN_AGE) & (pop_df["age"].lt(AGE_SPLIT) == youth)
+        if not residents.any():
+            continue
+        if not sample.any():
+            raise ValueError("No usable MZ regional pass responses for a modelled age group")
+        train = _subscription_features(survey_df, sample, categorical, numeric)
+        features = _subscription_features(pop_df, residents, categorical, numeric).reindex(columns=train.columns, fill_value=0.0)
+        _assign_regional_passes(survey_df, pop_df, train, features, usual_km, youth, random_seed)
+        _assign_fare_from_holdings(survey_df, pop_df, train, features, usual_km, youth, random_seed, ranks)
 
-    # ensure proper types for youth-only cols
-    for df in (survey_df, pop_df):
-        for c in cat_cols_youth:
-            df[c] = df[c].astype("string").fillna("Missing").astype(str)
-        for c in num_cols_youth:
-            df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0)
-
-    Xs_y = pd.get_dummies(survey_df.loc[train_mask_youth, cat_cols_youth], drop_first=False)
-    Xp_y = pd.get_dummies(pop_df.loc[pop_mask_youth, cat_cols_youth], drop_first=False)
-    if num_cols_youth:
-        Xs_y[num_cols_youth] = survey_df.loc[train_mask_youth, num_cols_youth].astype(float).values
-        Xp_y[num_cols_youth] = pop_df.loc[pop_mask_youth, num_cols_youth].astype(float).values
-    Xp_y = Xp_y.reindex(columns=Xs_y.columns, fill_value=0.0)
-
-    y_y = survey_df.loc[train_mask_youth, SURVEY_TARGET_COL].astype("int64").values
-    w_y = survey_df.loc[train_mask_youth, SURVEY_WEIGHT_COL].astype(float).values
-
-    # --- Adult/16+ model: swap to age_bin_16plus (so lowest bin is 16-25)
-    cat_cols_adult = []
-    for c in cat_cols:
-        if c == "age_bin":
-            cat_cols_adult.append("age_bin_16plus")
-        else:
-            cat_cols_adult.append(c)
-    cat_cols_adult = [c for c in cat_cols_adult if c in survey_df.columns and c in pop_df.columns]
-
-    Xs_a = pd.get_dummies(survey_df.loc[train_mask_adult, cat_cols_adult], drop_first=False)
-    Xp_a = pd.get_dummies(pop_df.loc[pop_mask_adult, cat_cols_adult], drop_first=False)
-    if num_cols:
-        Xs_a[num_cols] = survey_df.loc[train_mask_adult, num_cols].astype(float).values
-        Xp_a[num_cols] = pop_df.loc[pop_mask_adult, num_cols].astype(float).values
-    Xp_a = Xp_a.reindex(columns=Xs_a.columns, fill_value=0.0)
-
-    y_a = survey_df.loc[train_mask_adult, SURVEY_TARGET_COL].astype("int64").values
-    w_a = survey_df.loc[train_mask_adult, SURVEY_WEIGHT_COL].astype(float).values
-
-    # -------------------------------------------------------------------
-    # 7. FIT MODEL (multiclass: 0..4)
-    # -------------------------------------------------------------------
-    def build_pt_model(model_type: str):
-        mt = str(model_type).lower().strip()
-        if mt == "gbm":
-            return HistGradientBoostingClassifier(
-                loss="log_loss",
-                max_depth=8,
-                learning_rate=0.05,
-                max_iter=600,
-                min_samples_leaf=80,
-                random_state=random_seed
-            )
-        elif mt == "rf":
-            return RandomForestClassifier(
-                n_estimators=900,
-                max_depth=None,
-                min_samples_leaf=10,
-                random_state=random_seed,
-                n_jobs=-1
-            )
-        elif mt in ("catboost", "cat"):
-            return CatBoostClassifier(
-                loss_function="MultiClass",
-                iterations=1000,
-                learning_rate=0.03,
-                depth=10,
-                l2_leaf_reg=6.0,
-                random_seed=random_seed,
-                verbose=False,
-                bootstrap_type="Bernoulli",
-                subsample=0.8
-            )
-        else:
-            raise ValueError(f"Unknown model_type={model_type}, use 'gbm', 'rf', or 'catboost'.")
-
-    # Fit youth model
-    pt_model_youth = build_pt_model(PT_MODEL)
-    Xs_y_np = Xs_y.to_numpy(dtype=float, copy=False)
-    Xp_y_np = Xp_y.to_numpy(dtype=float, copy=False)
-
-    logger.info("Started to fit PT subscription model (6-15) using: %s", PT_MODEL)
-    pt_model_youth.fit(Xs_y_np, y_y, sample_weight=w_y)
-    logger.info("Fitted PT subscription model (6-15) using: %s", PT_MODEL)
-
-    # Fit adult model (16+)
-    pt_model_adult = build_pt_model(PT_MODEL)
-    Xs_a_np = Xs_a.to_numpy(dtype=float, copy=False)
-    Xp_a_np = Xp_a.to_numpy(dtype=float, copy=False)
-
-    logger.info("Started to fit PT subscription model (16+) using: %s", PT_MODEL)
-    pt_model_adult.fit(Xs_a_np, y_a, sample_weight=w_a)
-    logger.info("Fitted PT subscription model (16+) using: %s", PT_MODEL)
-
-    # -------------------------------------------------------------------
-    # 8. PREDICT + STOCHASTIC DRAW (person-level in pop)
-    # -------------------------------------------------------------------
-    classes = np.array([0, 1, 2, 3, 4], dtype="int64")
-
-    # youth predictions
-    proba_y = pt_model_youth.predict_proba(Xp_y_np)
-    draw_y = draw_multinomial_from_proba(proba_y, classes, seed=SEED_PT_YOUTH).astype("int64")
-    hat_y  = classes[proba_y.argmax(axis=1)].astype("int64")
-
-    # adult predictions
-    proba_a = pt_model_adult.predict_proba(Xp_a_np)
-    if context.config(ga_ownership.OPTION):
-        survey_ranks, population_ranks, product_mix = context.stage(ga_ownership.STAGE)
-        train_rank = survey_df.loc[train_mask_adult, "person_id"].map(survey_ranks).to_numpy(dtype=float)
-        pop_rank = pop_df.loc[pop_mask_adult, "person_id"].map(population_ranks).to_numpy(dtype=float)
-        expected = proba_a[:, 1].sum()
-        proba_a = ga_ownership.ranked_probabilities(
-            build_pt_model(PT_MODEL), Xs_a_np, Xp_a_np, y_a, w_a, train_rank, pop_rank, proba_a)
-        logger.info("SBB GA rank covers %d/%d adult survey respondents and %d/%d model residents. "
-                    "Expected adult GA holders before and after: %.6f and %.6f",
-                    np.isfinite(train_rank).sum(), len(train_rank), np.isfinite(pop_rank).sum(), len(pop_rank),
-                    expected, proba_a[:, 1].sum())
-    draw_a = draw_multinomial_from_proba(proba_a, classes, seed=SEED_PT).astype("int64")
-    hat_a  = classes[proba_a.argmax(axis=1)].astype("int64")
-
-    pop_df["PT_SUB_hat"] = 0
-    pop_df["PT_SUB_draw"] = 0
-
-    # assign back by segment
-    pop_df.loc[pop_mask_youth, "PT_SUB_hat"]  = hat_y
-    pop_df.loc[pop_mask_youth, "PT_SUB_draw"] = draw_y
-
-    pop_df.loc[pop_mask_adult, "PT_SUB_hat"]  = hat_a
-    pop_df.loc[pop_mask_adult, "PT_SUB_draw"] = draw_a
-
-    # For ages < MIN_AGE keep 0
-    pop_df.loc[pop_df["age"] < MIN_AGE, ["PT_SUB_hat", "PT_SUB_draw"]] = 0
-    if context.config(ga_ownership.OPTION):
-        ga_ownership.assign_ownership(pop_df, product_mix, random_seed)
+    if ranks is not None:
+        ga_ownership.assign_ownership(pop_df, ranks[2], random_seed)
 
     # -------------------------------------------------------------------
     # 9. DIAGNOSTICS (survey weighted vs pop modeled, person-level)
     # -------------------------------------------------------------------
     logger.info("\n================== DIAGNOSTICS (Survey vs Modeled Pop, PT subscription) ==================")
 
-    pop_ycol = "PT_SUB_draw" if USE_DRAW_DIAG else "PT_SUB_hat"
+    pop_ycol = "pt_subscription"
     classes_sorted = [0, 1, 2, 3, 4]
 
     # add a diagnostics age_group
@@ -745,6 +608,7 @@ def _execute_model(context):
         survey_df[SURVEY_TARGET_COL].between(0, 4, inclusive="both") &
         survey_df[SURVEY_WEIGHT_COL].notna() & (survey_df[SURVEY_WEIGHT_COL] > 0)
     )
+    survey_mask &= survey_df.get("regional_pass_answer_valid", True) & survey_df.get("ga_half_fare_answer_valid", True)
     pop_mask = (pop_df["age"] >= MIN_AGE) & pop_df[pop_ycol].notna()
 
     def overall_dist_weighted(df, ycol, wcol):
@@ -857,7 +721,7 @@ def _execute_model(context):
 
     logger.info("\n================== COMMUTE DIAGNOSTIC (WORK ONLY | subscription==1) ==================")
 
-    pop_sub_col = "PT_SUB_draw" if USE_DRAW_DIAG else "PT_SUB_hat"
+    pop_sub_col = pop_ycol
 
     required_s = ["commute_work_km", SURVEY_TARGET_COL, SURVEY_WEIGHT_COL]
     required_p = ["commute_work_km", pop_sub_col]
@@ -892,7 +756,7 @@ def _execute_model(context):
         s_sub1 = (pd.to_numeric(survey_df[SURVEY_TARGET_COL], errors="coerce") == 1)
         s_w = pd.to_numeric(survey_df[SURVEY_WEIGHT_COL], errors="coerce")
 
-        s_mask = (s_work > COMMUTE_DIAG_THRESHOLD_KM) & s_work.notna() & s_w.notna() & (s_w > 0)
+        s_mask = survey_mask & (s_work > COMMUTE_DIAG_THRESHOLD_KM) & s_work.notna() & s_w.notna() & (s_w > 0)
         s_bin = pd.cut(s_work[s_mask], bins=bins, labels=labels, right=False, include_lowest=False)
 
         s_tmp = pd.DataFrame({
@@ -963,13 +827,12 @@ def _execute_model(context):
        'N_children_under_3', 'N_children_under_6', 'N_children_under_12',
        'N_children_under_18', 'employed', 'job_position',
        'is_student', 'ovgk', "sp_region",
-       'driving_license', 'number_of_cars_class', 'car_availability', 'bike_availability', 'PT_SUB_draw', 'mz_person_id', 'is_car_passenger',
-       'income_class', 'is_crossing_the_border', 'destination_country_raw']
+       'driving_license', 'number_of_cars_class', 'car_availability', 'bike_availability', 'pt_subscription', 'mz_person_id', 'is_car_passenger',
+       'income_class', 'is_crossing_the_border', 'destination_country_raw', *PASS_HOLDER_DEFAULTS]
     keep_columns += [name for name in pop_df if name.startswith("non_private_") or name == "is_synthetic_household"]
     if context.config(ga_ownership.OPTION):
         keep_columns.extend(["has_ga", "has_junior"])
     pop_df = pop_df[keep_columns]
-    pop_df = pop_df.rename(columns={"PT_SUB_draw": "pt_subscription"})
 
     for column in [
         "person_id", "household_id", "sex", "canton_id", "nationality",
@@ -979,3 +842,159 @@ def _execute_model(context):
 
     pop_df["car_availability"] = binary_code_series(pop_df["car_availability"])
     return pop_df
+
+
+def _subscription_features(people, mask, categorical, numeric):
+    features = pd.get_dummies(people.loc[mask, categorical])
+    features[numeric] = people.loc[mask, numeric].astype(float)
+    return features
+
+
+def _ownership_classifier(seed):
+    return CatBoostClassifier(loss_function="MultiClass", iterations=700, depth=5,
+                              learning_rate=0.03, l2_leaf_reg=10.0, bootstrap_type="Bernoulli",
+                              subsample=0.8, random_seed=seed, verbose=False, allow_writing_files=False)
+
+
+def _regional_product(network, route):
+    return np.select([network, route], [2, 1], default=0)
+
+
+def _fare_code(ga_or_junior, regional_or_route, half_fare):
+    """Encode assigned products using the existing five downstream fare categories."""
+    return np.select([ga_or_junior, regional_or_route & half_fare, regional_or_route, half_fare],
+                     [1, 4, 2, 3], default=0)
+
+
+def _reported_usual_commute_km(survey):
+    """Use the usual address when known, then the diary destination for that purpose."""
+    distances = []
+    for purpose, diary_column in (("work", "commute_work_km"), ("education", "commute_edu_km")):
+        km = survey[diary_column]
+        x, y = f"{purpose}_x", f"{purpose}_y"
+        if x in survey and y in survey:
+            usual = np.hypot(survey[x] - survey["home_x"], survey[y] - survey["home_y"]) / 1000
+            if purpose == "work":
+                usual = usual.where(survey["employed"].eq(True))
+            km = usual.where(np.isfinite(usual)).fillna(km)
+        distances.append(km)
+    return pd.concat(distances, axis=1).max(axis=1).fillna(0.0)
+
+
+def _pass_holder_features(base, persons, distance, youth):
+    if youth:
+        features = base.drop(columns=base.columns[base.columns.str.startswith("commute_class_")])
+        features["log_usual_km"] = np.log1p(distance.loc[base.index])
+    else:
+        features = base.copy()
+        features["commute_km"] = distance.loc[base.index]
+    features["household_size"] = persons.loc[base.index, "household_size"].clip(1, 8)
+    features["income_class"] = persons.loc[base.index, "income_class"]
+    if youth:
+        features["household_cars"] = pd.to_numeric(persons.loc[base.index, "HH_CAR_OWN_class"])
+    else:
+        features["driving_license"] = persons.loc[base.index, "driving_license"]
+        features["N_cars_per_adult"] = persons.loc[base.index, "N_cars_per_adult"]
+    return features.to_numpy(dtype=float, na_value=np.nan)
+
+
+def _municipal_network_odds(municipalities, weights, observed, predicted):
+    """Return a network-pass odds multiplier per municipality, shrunk by effective survey size."""
+    rows = pd.DataFrame({"municipality": pd.to_numeric(municipalities, errors="coerce"),
+                         "w": weights, "w2": weights ** 2,
+                         "holders": weights * observed, "expected": weights * predicted})
+    totals = rows.loc[rows["municipality"].gt(0)].groupby("municipality").sum()
+    effective_n = totals["w"] ** 2 / totals["w2"]
+    base = (totals["expected"] / totals["w"]).clip(1e-9, 1 - 1e-9)
+    observed_rate = totals["holders"] / totals["w"]
+    target = (effective_n * observed_rate + MUNICIPAL_PASS_PRIOR_N * base) / (effective_n + MUNICIPAL_PASS_PRIOR_N)
+    return (target / (1 - target)) / (base / (1 - base))
+
+
+def _assign_regional_passes(survey, population, train_features, pop_features, usual_km, youth, seed):
+    """Fit MZ product classes and make one seeded, mutually exclusive draw per resident."""
+    if pop_features.empty or train_features.empty:
+        return
+    respondents = survey.loc[train_features.index]
+    # Class 2 includes anyone reporting a fare-network pass, including dual holders.
+    product = _regional_product(respondents["subscriptions_verbund"], respondents["subscriptions_strecke"])
+    classes = np.unique(product)
+    odds = None
+    if len(classes) > 1:
+        model = _ownership_classifier(seed)
+        x_train = _pass_holder_features(train_features, survey, usual_km, youth)
+        model.fit(x_train, product, sample_weight=respondents["person_weight"])
+        classes = model.classes_.astype(int)
+        if 2 in classes and "mz_home_municipality_id" in respondents and "home_municipality_id" in population:
+            network = model.predict_proba(x_train)[:, np.flatnonzero(classes == 2)[0]]
+            odds = _municipal_network_odds(respondents["mz_home_municipality_id"], respondents["person_weight"],
+                                          product == 2, network)
+
+    # Score in batches to bound memory for the full Swiss population. Generate draws in person-ID order.
+    sorted_index = population.loc[pop_features.index, "person_id"].sort_values().index
+    rng = np.random.default_rng(np.random.SeedSequence([seed, 3, int(youth)]))
+    for start in range(0, len(sorted_index), 100_000):
+        index = sorted_index[start:start + 100_000]
+        probabilities = np.zeros((len(index), 3))
+        if len(classes) == 1:
+            probabilities[:, classes[0]] = 1.0
+        else:
+            x = _pass_holder_features(pop_features.loc[index], population, population["commute_km"], youth)
+            probabilities[:, classes] = model.predict_proba(x)
+            if odds is not None:
+                municipality = pd.to_numeric(population.loc[index, "home_municipality_id"], errors="coerce")
+                probabilities[:, 2] *= municipality.map(odds).fillna(1.0).to_numpy()
+                probabilities /= probabilities.sum(axis=1, keepdims=True)
+        network = probabilities[:, 2]
+        any_pass = network + probabilities[:, 1]
+        u = rng.random(len(index))
+        population.loc[index, "fare_network_pass_probability"] = network
+        population.loc[index, "regional_or_route_probability"] = any_pass
+        population.loc[index, "has_fare_network_pass"] = u < network
+        population.loc[index, "has_regional_or_route"] = u < any_pass
+
+
+def _assign_fare_from_holdings(survey, population, train, features, usual_km, youth, seed, ranks):
+    """Learn GA/Junior or Half Fare conditional on the person's regional product."""
+    respondents = survey.loc[train.index]
+    if "ga_half_fare_answer_valid" in respondents:
+        respondents = respondents.loc[respondents["ga_half_fare_answer_valid"]]
+    if respondents.empty:
+        raise ValueError("No usable MZ GA or Half Fare responses for a modelled age group")
+    other = np.select([respondents["subscriptions_ga_combined"], respondents["subscriptions_halbtax"]],
+                      [1, 2], default=0)
+    classes = np.unique(other)
+    index = population.loc[features.index, "person_id"].sort_values().index
+    if len(classes) == 1:
+        draw = np.full(len(index), classes[0])
+    else:
+        regional = _regional_product(respondents["subscriptions_verbund"], respondents["subscriptions_strecke"])
+        train = train.loc[respondents.index].assign(regional_product=regional)
+        train_x = _pass_holder_features(train, survey, usual_km, youth)
+        weights = respondents["person_weight"]
+        model = _ownership_classifier(seed)
+        model.fit(train_x, other, sample_weight=weights)
+
+        def batch_features(positions):
+            rows = index[positions]
+            regional = _regional_product(population.loc[rows, "has_fare_network_pass"],
+                                         population.loc[rows, "has_regional_or_route"])
+            base = features.loc[rows].assign(regional_product=regional)
+            return _pass_holder_features(base, population, population["commute_km"], youth)
+
+        probabilities = np.zeros((len(index), 3))
+        classes = model.classes_.astype(int)
+        for start in range(0, len(index), 100_000):
+            batch = slice(start, start + 100_000)
+            probabilities[batch, classes] = model.predict_proba(batch_features(batch))
+
+        if not youth and ranks is not None:
+            survey_rank = respondents["person_id"].map(ranks[0]).to_numpy(dtype=float)
+            pop_rank = population.loc[index, "person_id"].map(ranks[1]).to_numpy(dtype=float)
+            probabilities = ga_ownership.ranked_probabilities(
+                _ownership_classifier(seed), train_x, batch_features, other, weights, survey_rank, pop_rank, probabilities)
+
+        draw = draw_multinomial_from_proba(probabilities, np.arange(3), np.random.SeedSequence([seed, 4, int(youth)]))
+
+    population.loc[index, "pt_subscription"] = _fare_code(
+        draw == 1, population.loc[index, "has_regional_or_route"], draw == 2)

@@ -142,9 +142,23 @@ def execute(context):
     df_mz_persons["subscriptions_halbtax"] = df_mz_persons["f41610b"] == 1
     df_mz_persons["subscriptions_verbund"] = df_mz_persons["f41610c"] == 1
     df_mz_persons["subscriptions_strecke"] = df_mz_persons["f41610d"] == 1
+    # A reported network pass determines the ownership class even if the route answer is missing.
+    df_mz_persons["regional_pass_answer_valid"] = (
+        df_mz_persons["subscriptions_verbund"] |
+        (df_mz_persons["f41610c"].eq(2) & df_mz_persons["f41610d"].isin([1, 2]))
+    )
+    columns.append("regional_pass_answer_valid")
     df_mz_persons["subscriptions_gleis7"]  = df_mz_persons["f41610e"] == 1
     df_mz_persons["subscriptions_junior"]  = df_mz_persons["f41610f"] == 1
     df_mz_persons["subscriptions_other"]   = df_mz_persons["f41610g"] == 1
+
+    # GA or Junior takes precedence. The Half Fare question is skipped for children in MZ 2015.
+    child = df_mz_persons["age"].lt(16)
+    reported_ga = df_mz_persons["subscriptions_ga"] | (child & df_mz_persons["subscriptions_junior"])
+    no_ga = df_mz_persons["f41610a"].eq(2) & (~child | df_mz_persons["f41610f"].eq(2))
+    half_fare_known = df_mz_persons["f41610b"].isin([1, 2]) | (child & df_mz_persons["f41610b"].eq(-99))
+    df_mz_persons["ga_half_fare_answer_valid"] = reported_ga | (no_ga & half_fare_known)
+    columns.append("ga_half_fare_answer_valid")
 
     df_mz_persons["subscriptions_ga_class"]      = df_mz_persons["f41651"] == 1
     df_mz_persons["subscriptions_verbund_class"] = df_mz_persons["f41653"] == 1

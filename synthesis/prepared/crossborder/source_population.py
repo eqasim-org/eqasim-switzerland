@@ -376,7 +376,7 @@ def _normalise_tables(df_persons, df_activities, df_vehicles):
     df_persons = df_persons[
         PERSON_FIELDS
         + ["subscription_zones", "subscription_lines"]
-        + [field for field in ("has_ga", "has_junior") if field in df_persons]
+        + [field for field in ("has_ga", "has_junior", "has_regional_or_route", "has_fare_network_pass") if field in df_persons]
         + residence_flags
         + ["non_private_model_status"]
     ]

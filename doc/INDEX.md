@@ -78,7 +78,7 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [Matching predictive validation and embedding analysis](analysis/matching/README.md)
 - [RDA secondary destination calibration](synthesis/population/spatial/secondary/README.md)
 - [Secondary-location neural models](synthesis/population/spatial/secondary_nn/README.md)
-- [GA ownership by postcode and Junior travelcards](synthesis/population/models/ga_ownership.md)
+- [Public transport pass ownership and fare categories](synthesis/population/models/ga_ownership.md)
 - [Zones of the regional PT subscriptions](synthesis/population/models/subscription_zones.md)
 - [Subscriptions of the French population](data/external_population/subscription_zones.md)
 - [Map of the PT subscriptions](analysis/pt/subscriptions_map.md)
