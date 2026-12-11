@@ -66,7 +66,7 @@ SNCF_STOP = re.compile(r"^StopPoint:OCE\w*:::\w*-(\d{7})\d$")
 
 def configure(context):
     context.config("data_path")
-    pt_pricing_option = context.config("generate_pt_pricing_inputs", default=False)
+    pt_pricing_option = context.config("generate_pt_pricing_inputs", default = False)
 
     # Re-keying of gtfs_zones.csv to the stop ids of the feed: always (a row for each feed stop it does not find, with the
     # zones of its station), auto (only when the check below fails; the SNCF stops always) or never

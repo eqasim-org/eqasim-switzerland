@@ -7,8 +7,8 @@ import matsim.runtime.java as java
 import matsim.runtime.maven as maven
 
 DEFAULT_EQASIM_VERSION = "2.0.0"
-DEFAULT_EQASIM_BRANCH = "cmdp_new_developments"
-DEFAULT_EQASIM_COMMIT = -1
+DEFAULT_EQASIM_BRANCH  = "cmdp_new_developments"
+DEFAULT_EQASIM_COMMIT  = "4ba3014"
 
 
 def configure(context):
