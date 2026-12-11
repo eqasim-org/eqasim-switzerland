@@ -27,7 +27,7 @@ def configure(context):
     context.stage("data.constants")
     context.stage("synthesis.population.spatial.primary.work.work_remotly")
 
-    context.config("swiss_cross_border_background_traffic", default=False)
+    context.config("swiss_cross_border_background_traffic", default=True)
     context.config("random_seed")
     context.config("specific_day_scenario", default = "workday")
     method = context.config("trip_time_shuffle", default="half_hour")

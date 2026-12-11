@@ -81,7 +81,7 @@ def configure(context):
 
     context.config("random_seed")
     context.config("vocational_apprentice_repair_fraction", DEFAULT_REPAIR_FRACTION)
-    if context.config("apprentice_geographic_trial", default=False):
+    if context.config("apprentice_geographic_trial", default=True):
         context.stage("data.structural_survey.apprentice_targets")
 
 

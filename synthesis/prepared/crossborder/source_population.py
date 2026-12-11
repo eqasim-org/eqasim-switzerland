@@ -49,7 +49,7 @@ def configure(context):
     context.stage("data.constants")
 
     context.stage("synthesis.vehicles.vehicles")
-    if context.config("swiss_cross_border_background_traffic", default=False):
+    if context.config("swiss_cross_border_background_traffic", default=True):
         context.stage("synthesis.prepared.background_crossings")
 
     context.config("include_cross_border", default=False)

@@ -8,7 +8,14 @@ import pandas as pd
 
 from data.cross_border.reference_files import file_versions
 
-DEFAULT_CAR_CROSSING_TARGETS = {"Vallorbe (544)": 18}
+DEFAULT_CAR_CROSSING_TARGETS = {
+    "Vallorbe (544)": 18600,
+    # Brogeda's 2025 all-days mean is used as the model-day target.
+    "Chiasso Autostrada (421)": 33990,
+    "Gruppe M: GE -> F. Dép. Haute-Savoie": 136244,
+    # 123,771 measured passages plus 2,858 estimated for FID 186.
+    "Gruppe N: GE/VD -> F. Dép. Ain": 126629,
+}
 
 
 def configure(context):

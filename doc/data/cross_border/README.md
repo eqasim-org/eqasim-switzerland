@@ -157,9 +157,10 @@ explicitly reported: pooling cannot manufacture its geographic support. A new
 as such; it is not interpreted as an observed zero. In the configured weekday
 inputs, all 29 road groups meet the checks for both residence populations.
 
-By default, within each supported group, 2021 relative weights and journey patterns remain
-unchanged. Rail and coach retain the former person-based national OD/purpose
-calibration method. Invalid 2021 car occupancies (noninteger, less than one, or
+For supported groups without a 2015 mix adjustment, the residence calibration
+preserves the 2021 relative weights and journey patterns. Rail and coach retain
+the former person-based national OD/purpose calibration method. Invalid 2021
+car occupancies (noninteger, less than one, or
 above nine; above two for motorcycles) are sampled from valid 2021 peers of the
 same vehicle type and, when supported, purpose, using the configured seed and
 original 2021 vehicle weights. This only repairs passenger expansion. It never
@@ -167,8 +168,8 @@ changes a vehicle weight or removes its driver.
 
 ### Select the 2015 road-vehicle mix by interview group
 
-The working Geneva configuration selects the following survey interview-place IDs
-(`BEFRAGUNGSORTID`). Edit this list to select other groups. The default is `[]`.
+The default selects the following survey interview-place IDs
+(`BEFRAGUNGSORTID`). Set an empty list to disable mix calibration.
 
 ```yaml
 config:
@@ -196,8 +197,8 @@ and fitted entries before location and population overlap filters.
 
 ### Keep Swiss-resident diaries and export dedicated crossings as background traffic
 
-Set `swiss_cross_border_background_traffic: true` to keep the source resident's
-ordinary diary, including a home-only day. Each eligible Swiss survey event
+By default, `swiss_cross_border_background_traffic: true` keeps the source
+resident's ordinary diary, including a home-only day. Each eligible Swiss survey event
 then produces one additional MATSim agent with ID `background_ch_<resident ID>`,
 `backgroundTraffic=true`, and `sourceResidentId`. The agent belongs to the
 `crossborder` subpopulation and uses the assigned mode, direction, border
@@ -205,18 +206,19 @@ facility and sampled time. Its Swiss endpoint uses the source home facility.
 Only the original resident belongs to the household. Count the background agent
 in transport demand and exclude it from resident person and diary statistics.
 The setting applies nationwide, after survey mix calibration, overlap filtering
-and truck/outside exclusions. The default `false` replaces the selected
-resident's diary with the dedicated crossing.
+and truck/outside exclusions. Set the option to `false` to replace the
+selected resident's diary with the dedicated crossing.
 
 ### Optional manual car targets
 
-`cross_border_car_crossing_targets` defaults to `{"Vallorbe (544)": 18}`
-(full-population daily passages in both directions). Set it to `null` to disable
-manual targets. An explicit mapping replaces the default mapping; for example:
+`cross_border_car_crossing_targets` defaults to the model-day counts below.
+Set it to `null` to disable manual targets. An explicit mapping replaces the
+default mapping.
 
 ```yaml
 cross_border_car_crossing_targets:
-    "Vallorbe (544)": 18
+    "Vallorbe (544)": 18600
+    "Chiasso Autostrada (421)": 33990
     "Gruppe M: GE -> F. Dép. Haute-Savoie": 136244
     # Includes an explicitly assumed 2,858 passages at unmeasured FID 186.
     "Gruppe N: GE/VD -> F. Dép. Ain": 126629

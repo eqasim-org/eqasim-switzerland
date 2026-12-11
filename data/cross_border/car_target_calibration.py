@@ -14,7 +14,7 @@ from data.cross_border.survey_calibration import calibrate_demand
 def configure(context):
     context.config("data_path")
     context.config("specific_day_scenario", "workday")
-    context.config("cross_border_car_2015_mix_groups", [])
+    context.config("cross_border_car_2015_mix_groups", [103, 105, 125, 126])
     requested = context.config("cross_border_car_crossing_targets", DEFAULT_CAR_CROSSING_TARGETS)
     context.config("cross_border_car_target_method", "entry_group")
     context.stage("data.cross_border.car_targets")

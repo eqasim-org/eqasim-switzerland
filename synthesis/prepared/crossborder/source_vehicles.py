@@ -9,7 +9,7 @@ VEHICLE_FIELDS = ["vehicle_id", "type_id", "age", "euro"]
 
 def configure(context):
     context.stage("synthesis.vehicles.vehicles")
-    if context.config("swiss_cross_border_background_traffic", default=False):
+    if context.config("swiss_cross_border_background_traffic", default=True):
         context.stage("synthesis.prepared.background_crossings")
     context.config("use_airports", default=True)
     if context.config("use_airports"):

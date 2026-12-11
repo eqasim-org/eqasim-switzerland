@@ -31,9 +31,9 @@ def configure_assignment(context, kind):
         context.stage("data.external_population.commutes")
         context.stage("data.spatial.swiss_border")
         context.config("fr_sample_rate", default=1.0)
-    if context.config("apprentice_geographic_trial", default=False):
+    if context.config("apprentice_geographic_trial", default=True):
         context.stage(WORK + "apprentice_municipalities")
-    context.config("workplace_unbiased_rounding", default=False)
+    context.config("workplace_unbiased_rounding", default=True)
     context.config("random_seed")
     context.config("input_downsampling")
 

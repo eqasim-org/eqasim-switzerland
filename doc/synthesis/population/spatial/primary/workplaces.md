@@ -17,7 +17,7 @@ workplace_reference_year: 2023
 workplace_unbiased_rounding: true
 ```
 
-The reference year defaults to 2023 and selects the survey year for home-based work and workplace stock comparisons. Fixed and mobile workers use the pooled commute shares from each origin. Municipal totals follow from these shares and the resident workforce. Unbiased rounding defaults to false. Enabling it preserves every origin/segment worker total while allowing low-probability destinations to retain their expected shares over repeated seeds.
+The reference year defaults to 2023 and selects the survey year for home-based work and workplace stock comparisons. Fixed and mobile workers use the pooled commute shares from each origin. Municipal totals follow from these shares and the resident workforce. Unbiased rounding is enabled by default. It preserves every origin/segment worker total while allowing low-probability destinations to retain their expected shares over repeated seeds.
 
 ## Repeat the validation
 
@@ -69,7 +69,7 @@ The earlier municipal calibration replay and its documentation are available on 
 
 ## Joint residence and workplace trial
 
-Set `apprentice_geographic_trial: true` in the scenario config to enable both changes. It defaults to false. Download the three original FSO releases with the command above. The production trial uses the ordinary raw Structural Survey inputs. The 2024 survey is optional for independent validation.
+Both changes are enabled by default through `apprentice_geographic_trial: true`. Download the three original FSO releases with the command above. The production trial uses the ordinary raw Structural Survey inputs. The 2024 survey is optional for independent validation.
 
 For each training year the trial subtracts the weighted number of explicitly reported apprentices from the national dual-training register total. This gives the number to select from ambiguous vocational students, replacing the uniform repair fraction for that run. Domestic employer addresses reported by apprentices in the other training years provide possible workplaces. The fit uses the same year's employer-canton counts, seven residence-region shares and under-25 share. The residence-region control has half weight relative to the initial employer-based estimate. The resulting repair probabilities are applied by residence canton and age group. Survey weights and reported apprentice statuses are preserved. `data.structural_survey.apprentice_targets` writes `residence_repair_rates.csv`. The existing employment model learns from the corrected records.
 
