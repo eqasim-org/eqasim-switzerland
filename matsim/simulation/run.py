@@ -39,6 +39,7 @@ def configure(context):
     context.config("threads", volatile=True)
     context.config("use_vdf", False)
     context.config("use_dsim", False)
+    context.config("use_rust_router", True)
     context.config("preventwaitingtoentertraffic", False)
 
 
@@ -62,6 +63,9 @@ def execute(context):
         arguments.extend(["--use-dsim", "true", "--config:dsim.threads", str(context.config("threads"))])
     elif external and not vdf:
         arguments.extend(["--use-dsim", "false", "--config:controller.mobsim", "qsim"])
+    if not vdf:
+        rust_router = tools.parse_boolean(context.config("use_rust_router"), "use_rust_router")
+        arguments.extend(["--useRustRouter", str(rust_router).lower()])
     arguments.extend(["--config:global.numberOfThreads", str(context.config("threads"))])
 
     # Run both input modes through the same CMDP launcher and output directory.

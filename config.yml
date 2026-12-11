@@ -73,6 +73,7 @@ config:
     enable_mode_choice: false # Run population mode choice before preparing MATSim.
     mode_choice_calibrate_alphas: true # With mode choice: calibrate shares, route choice and personal car ASCs; false disables all calibration.
     last_iteration: 140 # Final MATSim iteration; smaller values run faster.
+    use_rust_router: true # Use the native Rust PT router during QSim/DSim simulation.
     network_calibration.disutilities_code_version: v1 # Penalty model: v1 (default) or v2 (shared road/city/region effects).
 
     # Optional local inputs

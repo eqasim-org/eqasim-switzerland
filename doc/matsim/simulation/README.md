@@ -18,6 +18,7 @@ config:
   threads: 8
   use_vdf: false
   use_dsim: false
+  use_rust_router: true
 ```
 
 If `simulation_config_path` is empty, it defaults to `<output_prefix>config.xml`.
@@ -35,6 +36,13 @@ iteration or nests results under `experiment_name`. VDF enables network events;
 DSim selection applies only without VDF. The stage returns its cache directory
 in either mode. Changes to the source config or referenced input file metadata
 invalidate the existing-scenario run cache.
+
+`use_rust_router` defaults to `true`. For QSim and DSim, the stage passes
+`--useRustRouter true` to `org.eqasim.switzerland.ch_cmdp.RunSimulation`.
+Set it to `false` to pass `--useRustRouter false` and use the Java PT router.
+This applies to pipeline-prepared and supplied scenarios. VDF uses its separate
+launcher and does not receive this switch. Native installation and preprocessing
+are managed by the configured eqasim runtime through its `swissRustRouting` settings.
 
 Use the same `run.sh` launcher and a configuration whose run list selects this
 stage. No separate simulation shell script is required. Selecting `matsim.output`
