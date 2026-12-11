@@ -23,6 +23,7 @@ def configure(context):
     chain_solver = context.config("secondary_activities.chain_solver", default="default")
     if chain_solver not in ("default", "force_model"):
         raise ValueError("secondary_activities.chain_solver must be 'default' or 'force_model'")
+    context.config("threads", volatile=True)
     mode = calibration.mode_name(context.config(calibration.MODE, default="manual"))
     if mode == "auto":
         context.stage(calibration.STAGE)
@@ -84,7 +85,6 @@ def configure(context):
         context.stage("data.locations_fr.secondary")
 
     context.config("random_seed")
-    context.config("threads", volatile=True)
 
 
 def execute(context):
@@ -162,36 +162,14 @@ def execute(context):
         car_loop=0.8, pt_loop=1.0, car_passenger_loop = 1.0, remote_walk = 0.0
     ))
 
-    # Segment into subsamples (pt agents with car availability / without car availability in the same batch)
+    # Queue several homogeneous batches per worker to balance difficult chains.
 
-    processes = max(1, min(context.config("threads"), 24))
-
-    unique_person_ids_carAvail = df_trips[df_trips["car_availability"] == True]["person_id"].unique()
-    unique_person_ids_noCar = df_trips[df_trips["car_availability"] == False]["person_id"].unique()
-    
-    number_of_persons = len(unique_person_ids_carAvail) + len(unique_person_ids_noCar)
-    processes_carAvail = int((len(unique_person_ids_carAvail)/number_of_persons) * processes)
-    unique_person_ids_carAvail = np.array_split(unique_person_ids_carAvail, processes_carAvail)
-    unique_person_ids_noCar = np.array_split(unique_person_ids_noCar, processes - processes_carAvail)
-    unique_person_ids = unique_person_ids_carAvail + unique_person_ids_noCar
-    assert len(unique_person_ids) == processes
-
-    rng = np.random.RandomState(context.config("random_seed"))
-    random_seeds = rng.randint(10000, size=processes)
-
-    # Create batch problems for parallelization
-
-    batches = []
-
-    for index in range(processes):
-        batch_trips = df_trips[df_trips["person_id"].isin(unique_person_ids[index])]
-        batches.append((
-            batch_trips,
-            df_primary[df_primary["person_id"].isin(unique_person_ids[index])],
-            random_seeds[index],
-            crs,
-            batch_trips["car_availability"].iloc[0] # all persons in batch have same car availability
-        ))
+    batches = prepare_assignment_batches(df_trips, df_primary, context.config("threads"),
+                                         context.config("random_seed"), crs)
+    processes = min(int(context.config("threads")), len(batches))
+    number_of_persons = df_trips.person_id.nunique()
+    logger.info("RDA assignment: %d persons, %d workers, %d car-separated batches",
+                number_of_persons, processes, len(batches))
 
     # Load detour factors if they are used
 
@@ -216,7 +194,8 @@ def execute(context):
                 df_convergence.append(df_convergence_item)
 
     df_locations = pd.concat(df_locations).sort_values(by=["person_id", "trip_index"])
-    df_convergence = pd.concat(df_convergence)
+    df_convergence = pd.concat(df_convergence).sort_values(
+        ["person_id", "activity_index"]).reset_index(drop=True)
 
     logger.info("Success rate: %f", df_convergence["valid"].mean())
     logger.info("RDA country preference: %d rejected valid proposals, %d valid fallbacks, %d invalid preference fallbacks",
@@ -255,6 +234,48 @@ def france_repair_attempts(value):
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)) or value < 0:
         raise ValueError("secondary_rda_france_repair_attempts must be a nonnegative integer")
     return int(value)
+
+
+def prepare_assignment_batches(trips, primary, threads, random_seed, crs):
+    """Create up to five nonempty batches per worker, with one car group each.
+
+    Batch seeds depend on the configured seed and batch order, so execution order
+    does not affect assignments. Keep complete persons together and preserve the
+    sorted order expected by the assignment-problem iterator.
+    """
+    if isinstance(threads, bool) or not isinstance(threads, (int, np.integer)) or threads < 1:
+        raise ValueError("RDA threads must be a positive integer")
+    people = trips[["person_id", "car_availability"]].drop_duplicates()
+    if people.empty:
+        raise ValueError("No persons available for RDA assignment")
+    if (people.person_id.duplicated().any() or people.car_availability.isna().any()
+            or not people.car_availability.isin([True, False]).all()):
+        raise ValueError("Every RDA person must have one known car-availability group")
+    groups = [people.loc[people.car_availability.eq(available), "person_id"].sort_values().to_numpy()
+              for available in (True, False)]
+    target = min(5 * int(threads), len(people))
+    if all(len(group) for group in groups):
+        # Proportional allocation, with at least one batch for each car group.
+        lower = max(1, target - len(groups[1]))
+        upper = min(len(groups[0]), target - 1)
+        count = min(upper, max(lower, round(target * len(groups[0]) / len(people))))
+        counts = (count, target - count)
+    else:
+        counts = [target if len(group) else 0 for group in groups]
+    chunks = [(chunk, available) for group, count, available in zip(groups, counts, (True, False))
+              if count for chunk in np.array_split(group, count)]
+
+    # Group row positions once instead of scanning every trip for every batch.
+
+    person_batch = {person: index for index, (chunk, _) in enumerate(chunks) for person in chunk}
+    trip_rows = trips.groupby(trips.person_id.map(person_batch), sort=False).indices
+    primary_rows = primary.groupby(primary.person_id.map(person_batch), sort=False).indices
+    rng = np.random.RandomState(random_seed)
+    seeds = rng.randint(2**32, size=len(chunks), dtype=np.uint32)
+    return [(trips.iloc[trip_rows[index]].sort_values(["person_id", "trip_index"]),
+             primary.iloc[primary_rows[index]].sort_values("person_id"),
+             int(seeds[index]), crs, available)
+            for index, (_, available) in enumerate(chunks)]
 
 
 def prepare_locations(context):
@@ -497,4 +518,4 @@ def validate(context):
     return hashlib.sha256(b"".join((root / name).read_bytes() for name in
         ("opening_hours.py", "components.py", "problems.py", "rda.py",
          "force_model/solver.py", "force_model/errand_centres.py", "force_model/calibration.py",
-         "force_model/facility_density.py"))).hexdigest()
+         "force_model/facility_density.py")) + str(context.config("threads")).encode()).hexdigest()

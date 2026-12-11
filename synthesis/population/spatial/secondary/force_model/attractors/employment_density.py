@@ -25,7 +25,7 @@ def configure(context):
 
 def execute(context):
 
-    # Start from the same catalogue, ordering and unit weights as the baseline.
+    # Start from the selected company-count or employee-count base weights.
 
     uniform = context.stage("synthesis.population.spatial.secondary.force_model.attractors.uniform")
     betas = {p: context.config(PREFIX + "density_beta." + p) for p in PURPOSES}
@@ -49,7 +49,12 @@ def execute(context):
     for purpose, beta in betas.items():
         mask = selected.activity_type.eq(purpose)
         if mask.any():
-            weighted.loc[selected.index[mask], "weight"] = relative_weights(density[mask], beta)
+            index = selected.index[mask]
+            base = uniform.loc[index, "weight"].to_numpy(dtype=float)
+            values = base * relative_weights(density[mask], beta)
+            if values.sum() > 0:
+                values *= base.sum() / values.sum()
+            weighted.loc[index, "weight"] = values
     return weighted
 
 

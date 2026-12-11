@@ -15,6 +15,21 @@ does not register or calculate force-field dependencies. The neural secondary
 location algorithm is unaffected. The stage still returns the same locations
 and convergence tables, including destination IDs and trip indices.
 
+Both solvers use cached Numba kernels. The ordinary gravity loop was already
+compiled; repeated feasible-distance sampling and the force-model relaxation
+loop are compiled as well. Force relaxation includes bilinear grid interpolation
+and reuses scratch arrays rather than allocating arrays at every iteration.
+Adjusted force grids, including centre and facility-density corrections, are
+passed by reference. Company and employee weighting use the same kernels.
+
+Compiled uniform draws synchronize with each worker's existing MT19937
+`RandomState`, including its cached normal draw and the number of draws consumed
+at early convergence. Kernels run without `fastmath` or additional threads.
+Opening-hour checks, OVGK eligibility, facility lookup, detour checks, country
+preferences and the assignment attempt limits keep their existing behavior.
+The assignment stage's helper-code validation invalidates results when these
+kernels change. Existing cached inputs are not rewritten.
+
 The implementation is adapted from
 [eqasim-france commit 7d219a0](https://github.com/eqasim-org/eqasim-france/tree/7d219a070917919625c795e5b9fd0071184f6b67/synthesis/population/spatial/secondary/force_model)
 under GPL-2.0. It uses the upstream settings:
@@ -22,6 +37,7 @@ under GPL-2.0. It uses the upstream settings:
 | Setting | Default |
 | --- | --- |
 | `secondary_activities.force_model.attractors` | `uniform` |
+| `secondary_activities.force_model.attractor_weight` | `companies` |
 | `secondary_activities.force_model.cell_size` | 250 m |
 | `secondary_activities.force_model.grid_margin` | 2,000 m |
 | Spring relaxation coefficient | 0.3 |
@@ -29,21 +45,49 @@ under GPL-2.0. It uses the upstream settings:
 | Maximum chain-relaxation iterations | 1,000 |
 | Movement convergence tolerance / history | 250 m / 50 iterations |
 
+Set `secondary_activities.force_model.attractor_weight: employees` to use each
+destination's `number_employees` as its force-field mass instead of one unit per
+company/destination. Missing employment counts use one unit (logged); explicit
+zeros stay zero and negative/infinite values are rejected. Offered purposes,
+opening-hour eligibility and facility selection remain unchanged. The optional
+employment-density modifier multiplies these base weights while preserving their
+total per purpose and configured region. Automatic calibration carries the choice
+into every candidate and the exported selected settings.
+
 The optional stage
 `synthesis.population.spatial.secondary.force_model.force_field` constructs
 purpose-specific fields from `synthesis.population.destinations`, covering its
-Swiss and foreign facilities in EPSG:2056. Under uniform weighting, each facility contributes one unit
+Swiss and foreign facilities in EPSG:2056. With `attractor_weight: companies`, each facility contributes one unit
 of attraction for every offered `shop`, `leisure` or `other` purpose. Other
 purposes receive spring relaxation without a purpose field, as upstream.
 Employee weights are still applied during final destination selection.
 
 The force is the sum of `weight * delta / distance**3`, with the upstream
-125 m regularization for distances below 1 m. Every attractor contributes;
+125 m regularization for distances below 1 m. Every positive-weight attractor contributes;
 there is no radius cutoff or grid approximation of attractor coordinates.
-Serial Numba kernels process grid-row batches in Synpp workers (up to 24),
+Serial Numba kernels process grid-row batches using the configured worker count,
 avoiding a separate full grid and temporary coordinate arrays per worker.
+Within a row, blocks of 64 cells use contiguous scratch arrays so Numba can
+vectorize across cells without `fastmath`. Each cell still sums attractors in
+their original order. Zero-weight attractors are omitted after constructing the
+grid extent and subtype weights; empty purpose groups retain an all-zero field.
+The grid resolution, near-zero regularization and long-range formula are unchanged.
 The first field computation can still be expensive: its work scales with
 grid-cell count times attractor count. Synpp caches and reuses the fields.
+
+RDA assignment also uses the configured `threads`, with no 24-worker cap. It
+queues five batches per requested worker (fewer when there are fewer persons),
+allocated proportionally between persons with and without car availability.
+Every batch contains only one car-availability group and keeps all trips of a
+person together. Idle workers take the next batch as soon as they finish.
+Force-field construction similarly queues up to five row batches per worker.
+
+Each assignment batch receives its own seed from `random_seed`. Thus worker
+scheduling and completion order do not affect the result. Changing `threads`
+changes the partition and random streams; the assignment cache validation
+includes the worker count. Results differ from the former one-batch-per-worker
+partition. More workers also mean more worker-local destination indexes and
+force grids in memory.
 
 Only the continuous solver for chains with both primary anchors changes.
 Single-anchor tails and anchor-free chains retain the current solvers. Sampled
@@ -288,11 +332,11 @@ Primary anchors and other purposes have no country factor. Swiss-only proposals
 pass this check immediately.
 
 A rejection triggers another complete RDA attempt, including distance resampling.
-The separate acceptance RNG uses the worker seed plus 1,000,003 (modulo 2^32),
+The separate acceptance RNG uses the batch seed plus 1,000,003 (modulo 2^32),
 without advancing that stream for probabilities 0 or 1. With the preference
 disabled, the physical solver follows the original random stream. As before,
-changing the worker partition can change results. With the preference enabled,
-additional RDA attempts also change later draws within a worker; comparisons
+changing the batch partition can change results. With the preference enabled,
+additional RDA attempts also change later draws within a batch; comparisons
 should focus on aggregate outcomes rather than individual causal effects.
 
 The existing 200-attempt limit includes geometric failures and country rejections.
@@ -404,12 +448,12 @@ If no acceptable combination is found, the original fallback is returned intact.
 This is a deliberately limited repair, not a guarantee of Swiss assignment or
 convergence.
 
-Repair candidate and objective RNGs use the worker seed plus 2,000,003 and
+Repair candidate and objective RNGs use the batch seed plus 2,000,003 and
 3,000,001 respectively, modulo 2^32. The normal RDA and country-acceptance streams
 are untouched. All replacement candidates within a chain use common detour random
 numbers, preventing repeated evaluations from passing merely through a new draw.
 Consequently, enabling repair leaves the original proposals and all unaffected
-chains unchanged for a fixed worker partition and seed.
+chains unchanged for a fixed batch partition and seed.
 
 Convergence adds `pre_repair_valid`, `pre_repair_probability`, `repair_attempted`,
 `repair_trials`, `repair_success` and `repair_status`. Final `valid` and preference

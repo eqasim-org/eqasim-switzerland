@@ -2,8 +2,34 @@ import numpy as np
 import numpy.linalg as la
 from numba import njit
 import logging
+from contextlib import contextmanager
 
 logger = logging.getLogger("synpp")
+
+
+class UniformRandomStream:
+    """Let compiled kernels draw from the existing RandomState's MT19937 stream.
+
+    Synchronize at kernel boundaries, preserving cached normal draws as well as
+    the exact number of uniforms consumed before an early exit. Each worker owns
+    its stream; no global Numba random state or extra seed is used.
+    """
+
+    def __init__(self, random):
+        self.random = random
+        self.generator = np.random.Generator(np.random.MT19937(0))
+
+    @contextmanager
+    def synchronized(self):
+        name, key, position, has_gauss, cached_gaussian = self.random.get_state()
+        self.generator.bit_generator.state = {
+            "bit_generator": name, "state": {"key": key, "pos": position}}
+        try:
+            yield self.generator
+        finally:
+            state = self.generator.bit_generator.state["state"]
+            self.random.set_state((name, state["key"], state["pos"], has_gauss, cached_gaussian))
+
 def check_feasibility(distances, direct_distance, consider_total_distance=True):
     return calculate_feasibility(distances, direct_distance, consider_total_distance) == 0.0
 

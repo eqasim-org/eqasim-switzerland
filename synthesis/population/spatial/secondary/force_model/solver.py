@@ -6,6 +6,9 @@ The final Swiss discretization/objective remains responsible for feasibility.
 """
 import numpy as np
 import numpy.linalg as la
+from numba import njit, types
+from numba.typed import List
+from ..rda import UniformRandomStream
 from .errand_centres import CENTRE_KEYS, adjust_field
 from . import facility_density
 
@@ -62,6 +65,16 @@ class ForceFieldChainSolver:
                 field.field = adjust_field(field.field, grid_parameters, centres, ff_ceiling)
         facility_density.apply_pulls(self.force_fields, grid_parameters, ff_ceiling)
 
+        # Keep references to the adjusted grids; do not duplicate them per chain.
+        self._fields = List.empty_list(types.float64[:, :, ::1])
+        self._purpose_indices = {}
+        for purpose, field in self.force_fields.items():
+            self._purpose_indices[purpose] = len(self._fields)
+            self._fields.append(np.ascontiguousarray(field.field, dtype=float))
+        self._grid = (float(grid_parameters["xmin"]), float(grid_parameters["ymin"]),
+                      float(grid_parameters["cell_size"]))
+        self._stream = UniformRandomStream(random)
+
     def solve(self, problem, distances):
         origin, destination = problem["origin"], problem["destination"]
 
@@ -85,41 +98,91 @@ class ForceFieldChainSolver:
         if np.sum(distances) < direct_distance:
             return dict(valid = False, locations = locations, iterations = None)
 
-        origin_weights = np.ones((problem["size"], 2))
-        origin_weights[0,:] = 2.0
+        purposes = np.array([self._purpose_indices.get(purpose, -1)
+                             for purpose in problem["purposes"]], dtype=np.int64)
+        with self._stream.synchronized() as random:
+            locations, k = _relax_force_chain(
+                locations, origin.reshape(2), destination.reshape(2),
+                np.asarray(distances, dtype=float), purposes, self._fields,
+                *self._grid, random, self.alpha, self.maximum_iterations, self.eps, self.eps_iter)
+        return dict(valid=True, locations=locations, iterations=k)
 
-        destination_weights = np.ones((problem["size"], 2))
-        destination_weights[-1,:] = 2.0
 
-        field_forces = None
-        current_distances = None
+@njit(cache=True)
+def _interpolate_force(field, x, y, xmin, ymin, cell):
+    xi = int(np.floor((x - xmin) / cell))
+    yi = int(np.floor((y - ymin) / cell))
+    if xi < 0 or xi + 1 >= field.shape[0] or yi < 0 or yi + 1 >= field.shape[1]:
+        return 0., 0.
+    tx = (x - (xmin + xi * cell)) / cell
+    ty = (y - (ymin + yi * cell)) / cell
+    fx = ((1 - tx) * (1 - ty) * field[xi, yi, 0]
+          + (1 - tx) * ty * field[xi, yi + 1, 0]
+          + tx * (1 - ty) * field[xi + 1, yi, 0]
+          + tx * ty * field[xi + 1, yi + 1, 0])
+    fy = ((1 - tx) * (1 - ty) * field[xi, yi, 1]
+          + (1 - tx) * ty * field[xi, yi + 1, 1]
+          + tx * (1 - ty) * field[xi + 1, yi, 1]
+          + tx * ty * field[xi + 1, yi + 1, 1])
+    return fx, fy
 
-        stored_locations = np.zeros((self.eps_iter, problem["size"], 2))
 
-        for k in range(self.maximum_iterations):
-            stored_locations[k % self.eps_iter, :, :] = locations
+@njit(cache=True)
+def _relax_force_chain(locations, origin, destination, distances, purposes, fields,
+                       xmin, ymin, cell, random, alpha, maximum_iterations, eps, eps_iter):
+    """Spring relaxation and bilinear attraction, with the original stopping rule.
 
-            deltas = np.vstack([locations[0] - origin, locations[1:] - locations[:-1], destination - locations[-1]])
-            current_distances = la.norm(deltas, axis=1)
-            if not np.isfinite(current_distances).all():
+    Scratch arrays are reused. All segment directions are computed before any
+    point is moved; no fastmath or nested worker threads change arithmetic order.
+    """
+    size = len(locations)
+    stored_locations = np.zeros((eps_iter, size, 2))
+    current_distances = np.empty(size + 1)
+    directions = np.empty((size + 1, 2))
+    k = -1
+    for k in range(maximum_iterations):
+        stored_locations[k % eps_iter, :, :] = locations
+        for i in range(size + 1):
+            if i == 0:
+                dx, dy = locations[0, 0] - origin[0], locations[0, 1] - origin[1]
+            elif i == size:
+                dx, dy = destination[0] - locations[-1, 0], destination[1] - locations[-1, 1]
+            else:
+                dx, dy = locations[i, 0] - locations[i - 1, 0], locations[i, 1] - locations[i - 1, 1]
+            length = np.sqrt(dx * dx + dy * dy)
+            if not np.isfinite(length):
                 raise RuntimeError("NaN value")
+            current_distances[i] = length
+            directions[i, 0], directions[i, 1] = dx, dy
 
-            random_angles = self.random.random(problem["size"] + 1) * np.pi * 2.0
-            directions = np.stack([np.cos(random_angles), np.sin(random_angles)], axis=1)
-            directions[current_distances > 0.0, :] = deltas[current_distances > 0.0, :] / current_distances[current_distances > 0.0, np.newaxis]
+        # Consume every original draw, even when a nonzero segment sets its direction.
+        angles = random.random(size + 1) * np.pi * 2.0
+        for i in range(size + 1):
+            if current_distances[i] > 0.:
+                directions[i, 0] /= current_distances[i]
+                directions[i, 1] /= current_distances[i]
+            else:
+                directions[i, 0] = np.cos(angles[i])
+                directions[i, 1] = np.sin(angles[i])
 
-            spring_forces_a = .5 * self.alpha * (directions * (distances - current_distances)[:, np.newaxis])[:-1] * origin_weights
-            spring_forces_b = .5 * self.alpha * (directions * (current_distances - distances)[:, np.newaxis])[1:] * destination_weights
-            field_forces = np.zeros((problem["size"], 2))
-            for i, purpose in enumerate(problem["purposes"]):
-                if purpose in self.force_fields:
-                    field_forces[i, :] = self.force_fields[purpose].calculate_force(locations[i, 0], locations[i, 1])
+        for i in range(size):
+            fx, fy = 0., 0.
+            if purposes[i] >= 0:
+                fx, fy = _interpolate_force(fields[purposes[i]], locations[i, 0], locations[i, 1], xmin, ymin, cell)
+            for c in range(2):
+                pull = (.5 * alpha * (directions[i, c] * (distances[i] - current_distances[i]))
+                        * (2. if i == 0 else 1.))
+                push = (.5 * alpha * (directions[i + 1, c] * (current_distances[i + 1] - distances[i + 1]))
+                        * (2. if i == size - 1 else 1.))
+                locations[i, c] += (pull + push) + (fx if c == 0 else fy)
 
-            adjustments = spring_forces_a + spring_forces_b + field_forces
-            locations += adjustments
-
-            if k >= self.eps_iter:
-                if np.all(la.norm(locations - stored_locations[(k + 1) % self.eps_iter, :, :], axis=1) < self.eps):
-                    break
-
-        return dict(valid = True, locations = locations, iterations = k)
+        if k >= eps_iter:
+            converged = True
+            for i in range(size):
+                dx = locations[i, 0] - stored_locations[(k + 1) % eps_iter, i, 0]
+                dy = locations[i, 1] - stored_locations[(k + 1) % eps_iter, i, 1]
+                if not np.sqrt(dx * dx + dy * dy) < eps:
+                    converged = False
+            if converged:
+                break
+    return locations, k

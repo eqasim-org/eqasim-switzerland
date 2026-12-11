@@ -2,6 +2,7 @@ import synthesis.population.spatial.secondary.rda as rda
 import sklearn.neighbors
 import numpy as np
 import logging
+from numba import njit
 from synthesis.population.spatial.secondary.opening_hours import eligible_candidates
 
 logger = logging.getLogger("synpp")
@@ -48,23 +49,127 @@ class CustomDistanceSampler(rda.FeasibleDistanceSampler):
             id(item): bool(np.isfinite(item["cdf"]).all() and np.all(np.diff(item["cdf"]) >= 0))
             for mode in distributions.values() for item in mode["distributions"]
         }
+        # Flatten once per worker; kernels receive array slices, not Python dicts.
+        cdfs, values, offset = [], [], 0
+        self._slices = {}
+        for mode in distributions.values():
+            for item in mode["distributions"]:
+                self._slices[id(item)] = (offset, offset + len(item["cdf"]))
+                cdfs.append(item["cdf"])
+                values.append(item["values"])
+                offset += len(item["cdf"])
+        self._cdf = np.ascontiguousarray(np.concatenate(cdfs), dtype=float)
+        self._values = np.ascontiguousarray(np.concatenate(values), dtype=float)
+        self._stream = rda.UniformRandomStream(random) if isinstance(random, np.random.RandomState) else None
 
-    def sample_distances(self, problem):
+    def _select_distributions(self, problem):
         # Modes and travel times are fixed throughout one assignment problem.
         if self._cached_problem is not problem:
             selected = []
             for mode, travel_time in zip(problem["modes"], problem["travel_times"]):
                 distribution = self.distributions["walk" if mode == "remote_walk" else mode]
                 item = distribution["distributions"][np.count_nonzero(travel_time > distribution["bounds"])]
-                selected.append((item["values"], item["cdf"], self._sorted_cdfs[id(item)]))
+                selected.append((*self._slices[id(item)], self._sorted_cdfs[id(item)]))
             self._cached_problem, self._selected_distributions = problem, selected
-        distances = np.zeros(len(problem["modes"]))
+            self._starts = np.array([row[0] for row in selected], dtype=np.int64)
+            self._ends = np.array([row[1] for row in selected], dtype=np.int64)
+            self._sorted = np.array([row[2] for row in selected], dtype=np.bool_)
+
+    def sample_distances(self, problem):
+        self._select_distributions(problem)
         uniforms = self.random.random_sample(len(self._selected_distributions))
-        for index, ((values, cdf, sorted_cdf), uniform) in enumerate(zip(self._selected_distributions, uniforms)):
-            # side='left' exactly matches count(uniform > cdf), including ties.
-            position = np.searchsorted(cdf, uniform, side="left") if sorted_cdf else np.count_nonzero(uniform > cdf)
-            distances[index] = values[position]
-        return distances
+        return _draw_distances(uniforms, self._cdf, self._values, self._starts, self._ends, self._sorted)
+
+    def sample(self, problem):
+        origin, destination = problem["origin"], problem["destination"]
+        if origin is None or destination is None or self._stream is None:
+            return super().sample(problem)
+        direct_distance = float(np.linalg.norm(destination - origin))
+        if direct_distance < 1e-3 and problem["size"] == 1:
+            return super().sample(problem)
+        # Most easy chains succeed immediately: avoid copying RNG state for them.
+        distances = self.sample_distances(problem)
+        delta = _distance_delta(distances, direct_distance)
+        if delta == 0. or self.maximum_iterations == 1:
+            return dict(valid=delta == 0., distances=distances, iterations=0)
+        with self._stream.synchronized() as random:
+            distances, delta, iteration = _sample_feasible_distances(
+                random, self._cdf, self._values, self._starts, self._ends,
+                self._sorted, direct_distance, self.maximum_iterations, distances, delta)
+        return dict(valid=delta == 0., distances=distances, iterations=iteration)
+
+
+@njit(cache=True)
+def _draw_distances(uniforms, cdf, values, starts, ends, sorted_cdfs):
+    distances = np.empty(len(starts))
+    for i in range(len(starts)):
+        start, end = starts[i], ends[i]
+        uniform = uniforms[i]
+        if sorted_cdfs[i]:
+            # Left insertion preserves strict comparison at duplicate CDF values.
+            left, right = start, end
+            while left < right:
+                middle = (left + right) // 2
+                if cdf[middle] < uniform:
+                    left = middle + 1
+                else:
+                    right = middle
+            position = left
+        else:
+            position = start
+            for j in range(start, end):
+                position += uniform > cdf[j]
+        if position >= end:
+            raise IndexError("Distance CDF does not cover the sampled probability")
+        distances[i] = values[position]
+    return distances
+
+
+@njit(cache=True)
+def _pairwise_sum(values):
+    """Keep NumPy's summation order at feasibility boundaries (no fastmath)."""
+    n = len(values)
+    if n < 8:
+        total = -0.0
+        for i in range(n):
+            total += values[i]
+        return total
+    if n > 128:
+        middle = (n // 2) // 8 * 8
+        return _pairwise_sum(values[:middle]) + _pairwise_sum(values[middle:])
+    totals = values[:8].copy()
+    end = n - n % 8
+    for i in range(8, end, 8):
+        for j in range(8):
+            totals[j] += values[i + j]
+    total = ((totals[0] + totals[1]) + (totals[2] + totals[3])) + ((totals[4] + totals[5]) + (totals[6] + totals[7]))
+    for i in range(end, n):
+        total += values[i]
+    return total
+
+
+@njit(cache=True)
+def _distance_delta(distances, direct_distance):
+    total = _pairwise_sum(distances)
+    delta = -np.inf
+    for distance in distances:
+        delta = max(delta, distance - direct_distance - (total - distance))
+    return max(delta, direct_distance - total, 0.)
+
+
+@njit(cache=True)
+def _sample_feasible_distances(random, cdf, values, starts, ends, sorted_cdfs, direct_distance,
+                               maximum_iterations, best_distances, best_delta):
+    iteration = 0
+    for iteration in range(1, maximum_iterations):
+        distances = _draw_distances(random.random(len(starts)), cdf, values, starts, ends, sorted_cdfs)
+        delta = _distance_delta(distances, direct_distance)
+        if delta < best_delta:
+            best_delta = delta
+            best_distances[:] = distances
+            if delta == 0.:
+                break
+    return best_distances, best_delta, iteration
 
 
 class CandidateIndex:

@@ -4,9 +4,13 @@ Reference: eqasim-org/eqasim-france 7d219a070917919625c795e5b9fd0071184f6b67
 (GPL-2.0). Row batches and a serial Numba kernel bound worker memory without
 approximating or truncating the French model's long-range attraction.
 """
+import logging
+
 import numpy as np
 from numba import njit
 from . import calibration, subtypes
+
+logger = logging.getLogger("synpp")
 
 
 def configure(context):
@@ -47,8 +51,8 @@ def execute(context):
 
     # Sum every attractor exactly; split grid rows rather than duplicating full grids.
 
-    processes = max(1, min(int(context.config("threads")), grid["nx"], 24))
-    edges = np.linspace(0, grid["nx"], min(processes * 4, grid["nx"]) + 1, dtype=int)
+    processes = max(1, min(int(context.config("threads")), grid["nx"]))
+    edges = np.linspace(0, grid["nx"], min(processes * 5, grid["nx"]) + 1, dtype=int)
     batches = list(zip(edges[:-1], edges[1:]))
     groups = {p: points[attractors.activity_type.to_numpy() == p] for p in attractors.activity_type.unique()}
     selected_purposes = subtypes.selected_purposes(context.config(subtypes.OPTION))
@@ -57,6 +61,13 @@ def execute(context):
         weights = subtypes.align_weights(context.stage(subtypes.STAGE)[list(selected_purposes)], other[:, :2])
         for name in weights:
             groups[name] = np.column_stack((other[:, :2], other[:, 2] * weights[name].to_numpy()))
+    # Zero mass contributes no force; retain the original grid extent and order.
+
+    for purpose, selected in groups.items():
+        positive = np.ascontiguousarray(selected[selected[:, 2] > 0.])
+        logger.info("Force field %s: %d positive-weight attractors; %d zero-weight omitted",
+                    purpose, len(positive), len(selected) - len(positive))
+        groups[purpose] = positive
     fields = {}
     for purpose, selected in groups.items():
         field = np.empty((grid["nx"], grid["ny"], 2))
@@ -83,22 +94,39 @@ def calculate_field(grid, attractors, start=0, end=None):
                        int(start), int(end), int(grid["ny"]), np.asarray(attractors, dtype=float))
 
 
-@njit(cache=True)
+@njit(cache=True, error_model="numpy")
 def _field_rows(xmin, ymin, cell, start, end, ny, attractors):
+    """Vectorize across small cell blocks, preserving attractor summation order.
+
+    Contiguous scratch arrays let LLVM use SIMD without fastmath or approximate
+    reciprocals. The norm regularization ensures a positive divisor, so NumPy's
+    error model removes unnecessary division checks without changing the formula.
+    """
     field = np.zeros((end - start, ny, 2))
+    block_size = 64
+    fx = np.empty(block_size)
+    fy = np.empty(block_size)
     for i in range(start, end):
         x = xmin + i * cell
-        for j in range(ny):
-            y = ymin + j * cell
-            fx, fy = 0., 0.
+        for left in range(0, ny, block_size):
+            width = min(block_size, ny - left)
+            fx[:] = 0.
+            fy[:] = 0.
             for k in range(len(attractors)):
-                dx, dy = attractors[k, 0] - x, attractors[k, 1] - y
-                norm = np.sqrt(dx * dx + dy * dy)
-                if norm < 1.:
-                    norm = 125.  # Upstream near-zero regularization (metres).
-                scale = attractors[k, 2] / norm ** 3
-                fx += dx * scale
-                fy += dy * scale
-            field[i - start, j, 0] = fx
-            field[i - start, j, 1] = fy
+                weight = attractors[k, 2]
+                if weight == 0.:
+                    continue
+                dx = attractors[k, 0] - x
+                for b in range(width):
+                    y = ymin + (left + b) * cell
+                    dy = attractors[k, 1] - y
+                    norm = np.sqrt(dx * dx + dy * dy)
+                    if norm < 1.:
+                        norm = 125.  # Upstream near-zero regularization (metres).
+                    scale = weight / norm ** 3
+                    fx[b] += dx * scale
+                    fy[b] += dy * scale
+            for b in range(width):
+                field[i - start, left + b, 0] = fx[b]
+                field[i - start, left + b, 1] = fy[b]
     return field

@@ -158,6 +158,7 @@ def profiles(context, configure=False):
     scales = setting(SCALES, [0., .5, 1., 1.5])
     attraction = setting(PREFIX + "attractors", "uniform")
     facility_pull = setting(facility_density.OPTION, 0.)
+    weighting = setting(PREFIX + "attractor_weight", "companies")
     setting(PREFIX + "canton_ids", list(range(1, 27)))
     betas = {purpose: setting(PREFIX + "density_beta." + purpose, 0.) for purpose in ("shop", "leisure", "other")}
     centres = {purpose: errand_centres.validate_centres(setting(PREFIX + key, []), PREFIX + key)
@@ -175,7 +176,7 @@ def profiles(context, configure=False):
         else:
             factors = dict.fromkeys(AXES, scale)
         profile = {MODE: "manual", subtypes.REFIT: bool(selected), PREFIX + "attractors": attraction,
-                   facility_density.OPTION: facility_pull}
+                   facility_density.OPTION: facility_pull, PREFIX + "attractor_weight": weighting}
         for purpose, key in errand_centres.CENTRE_KEYS.items():
             active = purpose in selected or purpose != "other_services"
             values = axis_scales(factors[purpose], len(centres[purpose]), purpose)
