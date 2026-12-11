@@ -16,16 +16,16 @@ def execute(context):
 
     if not context.config("calibrate_pt_routing_params"):
         params = {"travelTimeRail_u_h": -1.0,
-                  "travelTimeBus_u_h": -2.013,
-                  "travelTimeTram_u_h": -1.412,
-                  "travelTimeSubway_u_h": -1.412,
-                  "travelTimeOther_u_h": -0.306,
-                  "waitTime_u_h": -1.851,
-                  "walkTime_u_h": -2.932,
+                  "travelTimeBus_u_h": -2.020,
+                  "travelTimeTram_u_h": -1.435,
+                  "travelTimeSubway_u_h": -1.435,
+                  "travelTimeOther_u_h": -0.300,
+                  "waitTime_u_h": -1.867,
+                  "walkTime_u_h": -2.941,
                   "perTransfer_u": 0.0,
                   "raptorPenalties:transfer_intermodal": 0.240,
-                  "raptorPenalties:transfer_rail": 0.328,
-                  "raptorPenalties:transfer_other": 0.116}
+                  "raptorPenalties:transfer_rail": 0.329,
+                  "raptorPenalties:transfer_other": 0.114}
 
 
     else:
