@@ -36,6 +36,45 @@ def wait(process, path):
         time.sleep(.2)
 
 
+def snapshot_evaluations(source, root):
+    """Freeze the compact history, retrying if a live writer changes the file."""
+    history = source/'history.jsonl'
+    for attempt in range(20):
+        before = history.stat()
+        content = history.read_text()
+        after = history.stat()
+        if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size) or not content.endswith('\n'):
+            time.sleep(.1)
+            continue
+        try:
+            records = [json.loads(line) for line in content.splitlines() if line.strip()]
+            break
+        except json.JSONDecodeError:
+            time.sleep(.1)
+    else:
+        raise RuntimeError('Could not take a consistent calibration history snapshot')
+    if not records:
+        raise ValueError('Calibration has no completed evaluations to compare')
+    best = min((r for r in records if r['phase'] != 'sensitivity'), key=lambda r:r['objective'])
+    fields = ['evaluation','phase','parameters','objective','train_loss','validation_loss','timestamp_utc']
+    (root/'history_snapshot.jsonl').write_text(''.join(json.dumps({k:r[k] for k in fields if k in r})+'\n' for r in records))
+    generations = []
+    path = source/'generations.jsonl'
+    if path.exists():
+        lines = path.read_text().splitlines()
+        for i,line in enumerate(lines):
+            try:
+                generations.append(json.loads(line))
+            except json.JSONDecodeError:
+                if i != len(lines)-1:
+                    raise
+    completed = sum(r['phase']=='optimization' for r in records)
+    generations = [g for g in generations if g['candidate_evaluations'] <= completed]
+    (root/'generations_snapshot.jsonl').write_text(''.join(json.dumps(g)+'\n' for g in generations))
+    write_json(root/'best_snapshot.json',best)
+    return best
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('cache', type=Path)
@@ -64,7 +103,7 @@ def main():
     default_parameters = {k: -defaults[v] for k, v in mapping.items()}
     default_parameters.update({k: defaults['raptorPenalties:' + k]
                               for k in ['transfer_rail', 'transfer_intermodal', 'transfer_other']})
-    best = json.loads((source / 'best.json').read_text())
+    best = snapshot_evaluations(source, root)
     candidates = dict(default=default_parameters, best=best['parameters'])
     if args.use_exported:
         exported = json.loads((source/'parameters.json').read_text())
@@ -363,7 +402,9 @@ def report(root, reference, results, losses, provenance, settings):
 def convergence_section(root, provenance):
     """Plot evaluated candidates and incumbents; exclude post-fit sensitivity probes."""
     source = Path(provenance['source_cache'])
-    history_path = source/'history.jsonl'
+    history_path = root/'history_snapshot.jsonl'
+    if not history_path.exists():
+        history_path = source/'history.jsonl'
     if not history_path.exists():
         return ''
     history = [json.loads(line) for line in history_path.read_text().splitlines() if line.strip()]
@@ -387,7 +428,10 @@ def convergence_section(root, provenance):
     best_indices = np.maximum.accumulate(np.where(np.r_[True, incumbent[1:] < incumbent[:-1]], np.arange(len(frame)), 0))
     best = int(np.argmin(objective))
     optim = frame.loc[frame.phase.eq('optimization')].reset_index(drop=True)
-    generations = [json.loads(line) for line in (source/'generations.jsonl').read_text().splitlines()] if (source/'generations.jsonl').exists() else []
+    generation_path = root/'generations_snapshot.jsonl'
+    if not generation_path.exists():
+        generation_path = source/'generations.jsonl'
+    generations = [json.loads(line) for line in generation_path.read_text().splitlines()] if generation_path.exists() else []
     boundaries = []
     previous_restart = None
     for generation in generations:
@@ -446,7 +490,8 @@ def convergence_section(root, provenance):
     ax.legend(ncol=2, fontsize=9)
     figure.savefig(root/'objective_convergence.png', dpi=150)
     report_path = source/'report.json'
-    stop = json.loads(report_path.read_text()).get('optimization', {}) if report_path.exists() else {}
+    completed = provenance.get('completed', report_path.exists())
+    stop = json.loads(report_path.read_text()).get('optimization', {}) if completed and report_path.exists() else {}
     summary = dict(candidate_evaluations=int(len(optim)), total_plotted=len(frame),
                    sensitivity_probes_excluded=sum(row['phase']=='sensitivity' for row in history),
                    best_evaluation=int(x[best]), best_objective=float(objective[best]),
@@ -455,7 +500,8 @@ def convergence_section(root, provenance):
     termination = stop.get('termination')
     budget_stop = termination == 'evaluation_budget' or any(
         'insufficient_remaining_population_budget' in str(item.get('reason')) for item in stop.get('stops', []))
-    stopping_note = ('This run stopped at its evaluation budget rather than a convergence criterion.' if budget_stop else
+    stopping_note = ('Optimization was still running when this report snapshot was captured.' if not completed else
+                     'This run stopped at its evaluation budget rather than a convergence criterion.' if budget_stop else
                      'This run met a CMA-ES convergence criterion.' if termination == 'convergence_criterion' else
                      'See the saved stopping details for the optimizer termination reason.')
     section = ['<section id="optimization-convergence"><h2>Optimization history and convergence</h2>',
