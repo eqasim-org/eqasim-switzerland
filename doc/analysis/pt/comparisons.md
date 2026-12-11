@@ -78,6 +78,14 @@ They write separate `dib_pt_comparison_tpg_<year>/` and
 Each stage also requests its corresponding `dib_comparison_microcensus_*` stage,
 so running either count comparison generates its microcensus routing diagnostics
 in the same directory. Both comparisons honor `analysis.pt.dib_simulation_path`.
+`analysis.run` includes both DIB count comparisons and their microcensus
+dependencies alongside the original operator comparisons. Regional exports with
+no comparable observations report the unavailable comparison instead of treating
+missing observations as zero passenger demand.
+Set `analysis.pt.include_lausanne: false` for Geneva regional analyses: this
+omits both the original TL comparison and its DIB stages. The default is `true`,
+so national analyses include TPG and TL. TPG and its DIB stages always remain
+enabled.
 Each `<operator>_global_hourly_comparison.png` has a 2×2 layout: total movements,
 boardings, alightings, and daily totals by transport mode. The hourly panels show
 reference/MATSim daily totals and `100 * MATSim / reference`; 100% is agreement.

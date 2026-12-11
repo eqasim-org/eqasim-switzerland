@@ -61,7 +61,9 @@ def execute_routing(context, authority):
     journeys['trip_id'] = journeys.trip_id.astype(str)
     journeys['distance_band'] = pd.cut(journeys.distance_km, DISTANCE_EDGES, labels=DISTANCE_LABELS, right=False)
     if set(journeys.source) != {'Microcensus', 'MATSim'}:
-        raise ValueError(f'{authority}: no comparable PT journeys in one of the two sources')
+        reason = f'{authority}: no comparable PT journeys in one of the two sources for this simulation extent.'
+        (output / 'report.html').write_text(f'<h1>PT routing comparison unavailable</h1><p>{html.escape(reason)}</p>')
+        return dict(done=True, skipped=True, reason=reason, path=str(output))
 
     # Estimate conditional means and shares with respondent-cluster uncertainty.
     samples = context.config('analysis.pt.dib_bootstrap_samples')

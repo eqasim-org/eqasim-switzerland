@@ -3,6 +3,7 @@ import glob
 import os
 import re
 import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -322,6 +323,11 @@ def run(gtfs_path, perimeter_shapefile, tl_processed_counts_path, matsim_output_
     data       = PtData(cfg)
     output_dir = output_dir or os.path.join(matsim_output_folder, "pt_comparison_tl_2024")
     os.makedirs(output_dir, exist_ok = True)
+
+    if data.counts_in(data.stops_in_perimeter).empty:
+        Path(output_dir, 'comparison_unavailable.txt').write_text(
+            'No simulated passenger observations in the TL perimeter for this simulation extent.')
+        return output_dir
 
     tl_mofr = build_tl_mofr(data, resolve_tl_stats_path(tl_processed_counts_path))
     data.tl_excluded_simulated_flow.to_csv(os.path.join(output_dir, "tl_excluded_simulated_flow.csv"), index = False)

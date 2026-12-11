@@ -39,6 +39,9 @@ def build_data(context, authority):
         sbb_path=str(root / context.config('analysis.pt.sbb_path')) if context.config('analysis.pt.include_sbb') else None,
     )
     data = tpg.PtData(cfg)
+    year = context.config('analysis.pt.tpg_year') if authority == 'TPG' else 2024
+    if data.counts_in(data.stops_in_perimeter).empty:
+        return data, pd.DataFrame(), comparison_directory(simulation, authority, year), year
     if authority == 'TPG':
         year = context.config('analysis.pt.tpg_year')
         _, _, frame, _, _ = tpg.stages._build_tpg_mofr(data, year)
@@ -206,6 +209,10 @@ def plot_dashboard(tables, modes, output, authority, year, rail_note, include_sb
 def execute_comparison(context, authority):
     data, frame, folder, year = build_data(context, authority)
     folder.mkdir(parents=True, exist_ok=True)
+    if frame.empty:
+        reason = f'{authority}: no matched passenger observations in this simulation extent.'
+        (folder / 'counts_unavailable.txt').write_text(reason)
+        return dict(done=True, skipped=True, reason=reason, path=str(folder))
     tables = hourly_tables(frame)
     sbb_year = context.config('analysis.pt.sbb_year' if authority == 'TPG' else 'analysis.pt.tl_sbb_year')
     stations = rail_station_totals(data, sbb_year, context.config('specific_day_scenario'))
