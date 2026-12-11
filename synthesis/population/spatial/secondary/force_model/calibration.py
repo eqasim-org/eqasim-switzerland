@@ -9,6 +9,7 @@ import yaml
 from scipy.spatial import cKDTree
 
 from . import errand_centres, facility_density, facility_preferences, school_proximity, subtypes
+from .parameters import get_defaults
 
 PREFIX = errand_centres.PREFIX
 MODE = PREFIX + "calibration_mode"
@@ -21,6 +22,7 @@ BANDS = np.array([1000., 2000., 4000., 8000.])
 
 
 def configure(context):
+    defaults = get_defaults(context)
     context.config("data_path")
     context.config(MIN_PEOPLE, default=20)
     if context.config("secondary_activities.chain_solver", default="default") != "force_model":
@@ -28,7 +30,7 @@ def configure(context):
     for name in ("data.microcensus.trips", "data.spatial.swiss_border", "synthesis.population.trips",
                  "synthesis.population.sampled"):
         context.stage(name)
-    if "other_escort_child" in subtypes.selected_purposes(context.config(subtypes.OPTION, default=False)):
+    if "other_escort_child" in subtypes.selected_purposes(context.config(subtypes.OPTION, default=defaults["split_other"])):
         context.stage("data.statent.statent")
     for index, profile in enumerate(profiles(context, configure=True)):
         context.stage(ASSIGN, config=profile, alias=f"candidate_{index}")
@@ -151,19 +153,20 @@ def get_centres(context, selected):
 
 
 def profiles(context, configure=False):
+    defaults = get_defaults(context, configure=configure)
     def setting(key, default):
         return context.config(key, default=default) if configure else context.config(key)
 
-    selected = subtypes.selected_purposes(setting(subtypes.OPTION, False))
+    selected = subtypes.selected_purposes(setting(subtypes.OPTION, defaults["split_other"]))
     scales = setting(SCALES, [0., .5, 1., 1.5])
-    attraction = setting(PREFIX + "attractors", "uniform")
+    attraction = setting(PREFIX + "attractors", defaults["attractors"])
     facility_pull = setting(facility_density.OPTION, 0.)
-    weighting = setting(PREFIX + "attractor_weight", "companies")
-    setting(PREFIX + "canton_ids", list(range(1, 27)))
-    betas = {purpose: setting(PREFIX + "density_beta." + purpose, 0.) for purpose in ("shop", "leisure", "other")}
-    centres = {purpose: errand_centres.validate_centres(setting(PREFIX + key, []), PREFIX + key)
+    weighting = context.config(PREFIX + "attractor_weight")
+    setting(PREFIX + "canton_ids", defaults["canton_ids"])
+    betas = {purpose: setting(PREFIX + "density_beta." + purpose, defaults["density_beta." + purpose]) for purpose in ("shop", "leisure", "other")}
+    centres = {purpose: errand_centres.validate_centres(setting(PREFIX + key, defaults[key]), PREFIX + key)
                for purpose, key in errand_centres.CENTRE_KEYS.items()}
-    school = school_proximity.multipliers(setting(school_proximity.OPTION, 1.))
+    school = school_proximity.multipliers(setting(school_proximity.OPTION, defaults["child_escort_school_multiplier"]))
     if not isinstance(scales, list) or not scales:
         raise ValueError(f"{SCALES} needs a non-empty list of candidate scales")
     results = []

@@ -8,6 +8,7 @@ from pyproj import Transformer
 from scipy.spatial import cKDTree
 
 from data.activity_purposes import MZ2015_OTHER_SUBTYPES as PURPOSES
+from .parameters import get_defaults
 
 OPTION = "secondary_activities.force_model.split_other"
 STAGE = "synthesis.population.spatial.secondary.force_model.subtypes"
@@ -23,7 +24,8 @@ SECTORS = {
 
 
 def configure(context):
-    if context.config(REFIT, default=False):
+    defaults = get_defaults(context)
+    if context.config(REFIT, default=defaults["refit_facility_preferences"]):
         context.stage(FIT_STAGE)
     context.stage("synthesis.population.destinations")
     context.stage("data.statent.statent")

@@ -12,6 +12,7 @@ import copy
 from collections.abc import Mapping
 from synthesis.population.spatial.secondary.fallback_repair import SwissFallbackRepair
 from synthesis.population.spatial.secondary.force_model import calibration, errand_centres, facility_density, school_proximity, subtypes
+from synthesis.population.spatial.secondary.force_model.parameters import get_defaults
 
 logger = logging.getLogger("synpp")
 
@@ -24,6 +25,7 @@ def configure(context):
     if chain_solver not in ("default", "force_model"):
         raise ValueError("secondary_activities.chain_solver must be 'default' or 'force_model'")
     context.config("threads", volatile=True)
+    defaults = get_defaults(context) if chain_solver == "force_model" else None
     mode = calibration.mode_name(context.config(calibration.MODE, default="manual"))
     if mode == "auto":
         context.stage(calibration.STAGE)
@@ -43,24 +45,21 @@ def configure(context):
         if (isinstance(strength, bool) or not isinstance(strength, (int, float))
                 or not np.isfinite(strength) or strength < 0):
             raise ValueError(f"{facility_density.OPTION} must be finite and nonnegative")
-    selected = subtypes.selected_purposes(context.config(subtypes.OPTION, default=False))
-    for purpose, key in errand_centres.CENTRE_KEYS.items():
-        option = errand_centres.PREFIX + key
-        centres = errand_centres.validate_centres(context.config(option, default=[]), option)
-        if mode != "off" and centres and chain_solver != "force_model":
-            raise ValueError(f"{option} requires the force_model chain solver")
-        if mode == "manual" and centres and selected and purpose == "other_services" and purpose not in selected:
-            raise ValueError("Errand centre calibration requires split_other to include code 5")
-    multiplier = school_proximity.multipliers(context.config(school_proximity.OPTION, default=1.))
-    if mode == "manual" and selected and multiplier != (1., 1.) and "other_escort_child" not in selected:
-        raise ValueError("School preference requires split_other to include code 9")
-    if mode != "off" and "other_escort_child" in selected and multiplier != (1., 1.):
-        context.stage(school_proximity.STAGE)
-    if selected:
-        if chain_solver != "force_model":
-            raise ValueError("Splitting other activities requires the force_model chain solver")
-        context.stage(subtypes.STAGE)
-        context.stage("data.microcensus.trips")
+        selected = subtypes.selected_purposes(context.config(subtypes.OPTION, default=defaults["split_other"]))
+        for purpose, key in errand_centres.CENTRE_KEYS.items():
+            option = errand_centres.PREFIX + key
+            centres = errand_centres.validate_centres(context.config(option, default=defaults[key]), option)
+            if mode == "manual" and centres and selected and purpose == "other_services" and purpose not in selected:
+                raise ValueError("Errand centre calibration requires split_other to include code 5")
+        multiplier = school_proximity.multipliers(context.config(
+            school_proximity.OPTION, default=defaults["child_escort_school_multiplier"]))
+        if mode == "manual" and selected and multiplier != (1., 1.) and "other_escort_child" not in selected:
+            raise ValueError("School preference requires split_other to include code 9")
+        if mode != "off" and "other_escort_child" in selected and multiplier != (1., 1.):
+            context.stage(school_proximity.STAGE)
+        if selected:
+            context.stage(subtypes.STAGE)
+            context.stage("data.microcensus.trips")
     context.config("consider_opening_hours", default=True)
     tolerance = context.config("opening_hours_tolerance_minutes", default=10.)
     if not np.isfinite(tolerance) or tolerance < 0:
@@ -119,7 +118,8 @@ def execute(context):
     cb_person_ids = set(df_trips.loc[is_cb_trip, "person_id"])
     df_trips     = df_trips[~df_trips["person_id"].isin(cb_person_ids)]
 
-    selected = subtypes.selected_purposes(context.config(subtypes.OPTION))
+    forced = context.config("secondary_activities.chain_solver") == "force_model"
+    selected = subtypes.selected_purposes(context.config(subtypes.OPTION)) if forced else ()
     if selected:
         df_trips = subtypes.assignment_purposes(df_trips, context.stage("data.microcensus.trips")[0], selected)
 
@@ -137,7 +137,7 @@ def execute(context):
 
     distance_distributions = copy.deepcopy(context.stage("synthesis.population.spatial.secondary.distance_distributions"))
     scores = context.stage(subtypes.STAGE)[list(selected)] if selected else None
-    multiplier = school_proximity.multipliers(context.config(school_proximity.OPTION))
+    multiplier = school_proximity.multipliers(context.config(school_proximity.OPTION)) if forced else (1., 1.)
     if mode != "off" and "other_escort_child" in selected and multiplier != (1., 1.):
         scores = school_proximity.adjusted_scores(scores, context.stage(school_proximity.STAGE), multiplier)
     destinations = prepare_destinations(context, scores)
@@ -518,4 +518,4 @@ def validate(context):
     return hashlib.sha256(b"".join((root / name).read_bytes() for name in
         ("opening_hours.py", "components.py", "problems.py", "rda.py",
          "force_model/solver.py", "force_model/errand_centres.py", "force_model/calibration.py",
-         "force_model/facility_density.py")) + str(context.config("threads")).encode()).hexdigest()
+         "force_model/facility_density.py", "force_model/parameters.py")) + str(context.config("threads")).encode()).hexdigest()

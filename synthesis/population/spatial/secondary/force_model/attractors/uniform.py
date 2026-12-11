@@ -3,13 +3,14 @@ import geopandas as gpd
 import pandas as pd
 import numpy as np
 import logging
+from ..parameters import DEFAULT_ATTRACTOR_WEIGHT
 
 WEIGHT_OPTION = "secondary_activities.force_model.attractor_weight"
 
 
 def configure(context):
     context.stage("synthesis.population.destinations")
-    weighting = context.config(WEIGHT_OPTION, default="companies")
+    weighting = context.config(WEIGHT_OPTION, default=DEFAULT_ATTRACTOR_WEIGHT)
     if weighting not in ("companies", "employees"):
         raise ValueError(f"{WEIGHT_OPTION} must be 'companies' or 'employees'")
 

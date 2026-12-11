@@ -9,13 +9,15 @@ import logging
 import numpy as np
 from numba import njit
 from . import calibration, subtypes
+from .parameters import get_defaults
 
 logger = logging.getLogger("synpp")
 
 
 def configure(context):
+    defaults = get_defaults(context)
     context.config("threads", volatile=True)
-    attractors = context.config("secondary_activities.force_model.attractors", default="uniform")
+    attractors = context.config("secondary_activities.force_model.attractors", default=defaults["attractors"])
     if calibration.mode_name(context.config(calibration.MODE, default="manual")) == "off":
         attractors = "uniform"
     context.config("secondary_activities.force_model.cell_size", default=250.)
@@ -23,7 +25,7 @@ def configure(context):
     if attractors not in ("uniform", "employment_density"):
         raise ValueError("secondary_activities.force_model.attractors must be 'uniform' or 'employment_density'")
     context.stage("synthesis.population.spatial.secondary.force_model.attractors." + attractors, alias="attractors")
-    if subtypes.selected_purposes(context.config(subtypes.OPTION, default=False)):
+    if subtypes.selected_purposes(context.config(subtypes.OPTION, default=defaults["split_other"])):
         context.stage(subtypes.STAGE)
     for key, positive in [("cell_size", True), ("grid_margin", False)]:
         value = context.config("secondary_activities.force_model." + key)

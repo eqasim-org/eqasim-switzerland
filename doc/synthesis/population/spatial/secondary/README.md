@@ -32,12 +32,18 @@ kernels change. Existing cached inputs are not rewritten.
 
 The implementation is adapted from
 [eqasim-france commit 7d219a0](https://github.com/eqasim-org/eqasim-france/tree/7d219a070917919625c795e5b9fd0071184f6b67/synthesis/population/spatial/secondary/force_model)
-under GPL-2.0. It uses the upstream settings:
+under GPL-2.0. The solver retains the upstream numerical settings and now uses
+the selected calibration parameters by default when the force solver is enabled:
 
 | Setting | Default |
 | --- | --- |
-| `secondary_activities.force_model.attractors` | `uniform` |
-| `secondary_activities.force_model.attractor_weight` | `companies` |
+| `secondary_activities.force_model.attractors` | `employment_density` |
+| `secondary_activities.force_model.attractor_weight` | `employees` |
+| `secondary_activities.force_model.calibration_mode` | `manual` (fixed parameters) |
+| `secondary_activities.force_model.split_other` | `[5, 9]` |
+| `secondary_activities.force_model.child_escort_school_multiplier` | `[27, 2]` |
+| `secondary_activities.force_model.canton_ids` | `[22]` (Vaud) |
+| `secondary_activities.force_model.density_beta.other` | `0.2` |
 | `secondary_activities.force_model.cell_size` | 250 m |
 | `secondary_activities.force_model.grid_margin` | 2,000 m |
 | Spring relaxation coefficient | 0.3 |
@@ -45,14 +51,42 @@ under GPL-2.0. It uses the upstream settings:
 | Maximum chain-relaxation iterations | 1,000 |
 | Movement convergence tolerance / history | 250 m / 50 iterations |
 
-Set `secondary_activities.force_model.attractor_weight: employees` to use each
-destination's `number_employees` as its force-field mass instead of one unit per
-company/destination. Missing employment counts use one unit (logged); explicit
+Employee weighting uses each destination's `number_employees` as its force-field
+mass. Set `secondary_activities.force_model.attractor_weight: companies` to give
+each company/destination one unit instead. Missing employment counts use one unit (logged); explicit
 zeros stay zero and negative/infinite values are rejected. Offered purposes,
 opening-hour eligibility and facility selection remain unchanged. The optional
 employment-density modifier multiplies these base weights while preserving their
 total per purpose and configured region. Automatic calibration carries the choice
 into every candidate and the exported selected settings.
+
+The dictionary `CALIBRATED_PARAMETERS` in
+[parameters.py](../../../../../synthesis/population/spatial/secondary/force_model/parameters.py)
+contains separate employee and company parameter sets. Both completed paired
+calibrations selected strength 1 on 11 December 2026, so their selected centre,
+density and school settings currently coincide. Explicit configuration values
+always override these defaults, including empty centre lists. Returned defaults
+are deep copies so configuring one candidate cannot alter another parameter set.
+
+| Default centre adjustment | Radius | Peak strength |
+| --- | ---: | ---: |
+| Bel-Air shopping | 4 km | 100 m/update |
+| Bel-Air leisure | 8 km | 100 m/update |
+| Zurich HB leisure | 8 km | 100 m/update |
+| Bel-Air errands/services | 8 km | 80 m/update |
+| Zurich HB errands/services | 8 km | 200 m/update |
+
+These reference pulls are combined with the base field and capped by the solver.
+Balexert is an optional scenario override, not part of the calibrated defaults.
+The default facility-density strength remains zero. Ordinary RDA does not request
+these calibrated force-model settings or their extra dependencies.
+
+Manual mode performs one assignment with these fixed values; it does not run the
+four-candidate force-model calibration. The selected subtype settings retain
+`refit_facility_preferences: true`, which fits the separate Microcensus facility
+preference model when its cache is unavailable or invalid. Set that option to
+`false` to use the existing coefficient CSV instead. To recalibrate the force
+adjustments deliberately, use `calibration_mode: auto`.
 
 The optional stage
 `synthesis.population.spatial.secondary.force_model.force_field` constructs
@@ -135,8 +169,8 @@ secondary_activities.force_model.canton_ids: [22]
 secondary_activities.force_model.density_beta.other: 0.2
 ```
 
-The exponents for `shop`, `leisure` and `other` default to zero. The region
-defaults to all Swiss cantons. Each selected facility receives a weight
+The exponents default to zero for `shop` and `leisure`, and to `0.2` for
+`other`. The default region is Vaud (`canton_ids: [22]`). Each selected facility receives a weight
 proportional to `(1 + jobs_per_km2) ** beta`, normalized to mean one across
 the selected region for each purpose. A 2 km Gaussian smooths employment from
 the configured STATENT stage on a 250 m LV95 grid. Density uses total surface
@@ -251,7 +285,8 @@ facility selection for MZ code 9. It multiplies the existing choice weight
 for eligible Swiss locations within 25 m of a STATENT school or daycare.
 One positive number applies to all chains. A list of two positive numbers
 applies to chains with one secondary stop and chains with two or more,
-respectively. The default is one. Both ordinary facility selection and
+respectively. The calibrated default is `[27, 2]`; use `1.0` to disable this
+preference. Both ordinary facility selection and
 Swiss fallback repair use the same weights. The survey benchmark measures
 proximity to these establishments and cannot identify the establishment the
 respondent entered.
@@ -267,7 +302,7 @@ secondary_activities.force_model.split_other: [5, 9]
 secondary_activities.force_model.calibration_mode: auto
 ```
 
-`split_other: false` pools all other activities. The list above separates errands/services and child escort. `calibration_mode: "off"` uses the uniform base field and skips the additional city and school adjustments. The selected subtypes can still have different facility preferences. `manual` (the default) applies the configured employment-density, city and school settings. `auto` compares settings against the configured Microcensus and supplies the winning assignment to downstream stages. With the split disabled, the school and errand-specific adjustments drop out; shopping and leisure can still be calibrated. To re-estimate facility preferences from the current wave in manual or split-only runs, use `secondary_activities.force_model.refit_facility_preferences: true`. Auto enables this for its candidates whenever subtypes are active.
+`split_other: false` pools all other activities. The list above separates errands/services and child escort. `calibration_mode: "off"` uses the uniform base field and skips the additional city and school adjustments. The selected subtypes can still have different facility preferences. `manual` (the default) applies the configured employment-density, city and school settings. `auto` compares settings against the configured Microcensus and supplies the winning assignment to downstream stages. With the split disabled, the school and errand-specific adjustments drop out; shopping and leisure can still be calibrated. The calibrated defaults retain `secondary_activities.force_model.refit_facility_preferences: true` for the separate facility-choice model; set it to `false` to use the stored coefficient CSV. Auto enables refitting for its candidates whenever subtypes are active.
 
 Use the calibration areas, reference strengths, canton selection, density exponents and school multipliers in the force scenario. The search scales these references; a zero reference stays zero. The default candidate scales are `[0, 0.5, 1, 1.5]`. Centre strengths and density exponents are multiplied by the scale. School weights are raised to that power, so zero gives the neutral weight of one. To vary settings independently, supply a list of candidate profiles, for example:
 

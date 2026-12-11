@@ -2,6 +2,7 @@
 import numpy as np
 import shapely
 from scipy.ndimage import gaussian_filter, map_coordinates
+from ..parameters import get_defaults
 
 PREFIX = "secondary_activities.force_model."
 PURPOSES = ("shop", "leisure", "other")
@@ -10,15 +11,16 @@ BANDWIDTH_M = 2000.
 
 
 def configure(context):
+    defaults = get_defaults(context)
     context.stage("synthesis.population.spatial.secondary.force_model.attractors.uniform")
     context.stage("data.statent.statent")
     context.stage("data.spatial.cantons")
-    ids = context.config(PREFIX + "canton_ids", default=list(range(1, 27)))
+    ids = context.config(PREFIX + "canton_ids", default=defaults["canton_ids"])
     if not isinstance(ids, (list, tuple)) or not ids or any(
             type(code) is not int or not 1 <= code <= 26 for code in ids):
         raise ValueError("force_model.canton_ids requires Swiss canton numbers 1 to 26")
     for purpose in PURPOSES:
-        beta = context.config(PREFIX + "density_beta." + purpose, default=0.)
+        beta = context.config(PREFIX + "density_beta." + purpose, default=defaults["density_beta." + purpose])
         if isinstance(beta, bool) or not isinstance(beta, (float, int)) or not np.isfinite(beta):
             raise ValueError(f"Density exponent for {purpose} must be finite")
 

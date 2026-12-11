@@ -10,11 +10,13 @@ from scipy.special import logsumexp, softmax
 from scipy.spatial import cKDTree
 
 from . import subtypes
+from .parameters import get_defaults
 
 
 def configure(context):
+    defaults = get_defaults(context)
     context.config("data_path")
-    context.config(subtypes.OPTION, default=False)
+    context.config(subtypes.OPTION, default=defaults["split_other"])
     context.stage("data.statent.statent")
     context.stage("data.gtfs.cleaned")
     context.stage("data.spatial.swiss_border")

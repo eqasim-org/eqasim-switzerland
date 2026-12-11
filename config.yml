@@ -33,7 +33,9 @@ config:
 
     # Optional attraction to dense shopping and leisure locations
     # locations_algorithm: rda
-    # secondary_activities.chain_solver: force_model
+    # secondary_activities.chain_solver: force_model # Uses calibrated employee-weighted defaults.
+    # secondary_activities.force_model.attractor_weight: employees # Or companies.
+    # secondary_activities.force_model.calibration_mode: manual # auto reruns the parameter search.
     # secondary_activities.force_model.facility_density_strength: 1.0 # 0.0 disables the density effect.
     # To target an individual site, copy the settings from calibration/secondary_locations/balexert_only.yml.
 
