@@ -3,7 +3,9 @@ import shutil
 import glob
 from pathlib import Path
 from xopen import xopen
+from matsim.config import active_modes
 from matsim.config.tools import change_params, get_regions_path, resolve_output_file, scenario_input_parameters, read_config
+from synthesis.prepared.tables import implementation_token
 
 def configure(context):
     context.stage("matsim.simulation.run")    
@@ -105,10 +107,19 @@ def execute(context):
     config_file = "%s/%sconfig.xml" % (target_path, context.config("output_prefix"))
     shutil.copyfile(output_config, config_file)
 
+    # Copy the active-mode inputs and keep both exported config locations portable.
+
+    routing_inputs = active_modes.read_inputs(Path(path_to_results) / "output_config.xml", source_path)
+    local_routing = active_modes.copy_scenario_files(routing_inputs, target_path)
+    if local_routing:
+        change_params(output_config, {key: os.path.relpath(Path(target_path) / name, new_path_to_results)
+                                      for key, name in local_routing.items()}, create=True)
+
     # modify the config to remove absolute paths (to have a self contained directory of the scenario)
     change_params(config_path = config_file, 
                   output_path = config_file,
                   params = [*scenario_input_parameters(target_path, context.config("output_prefix")).items(),
+                            *local_routing.items(),
                             ("eqasim:alphaCalibration.filePath","%scantonal_mode_shares.csv" % context.config("output_prefix")),
                             ("eqasim.modeParametersPath",dmc_params),
                             ("eqasim.costParametersPath","cost_parameters.yml"),
@@ -146,6 +157,10 @@ def execute(context):
             prepare_regional_model(target_regional_model_path, context.config("extent_prefix"))
 
     return {}
+
+
+def validate(context):
+    return implementation_token(__file__, active_modes.__file__)
 
 
 

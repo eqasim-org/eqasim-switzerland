@@ -1,8 +1,11 @@
 """Run the selected Java cutter; scenario assembly lives in scenario.py."""
+from hashlib import sha256
 import os.path
 from pathlib import Path
 import matsim.runtime.eqasim as eqasim
+from matsim.config import active_modes
 from matsim.config.tools import change_params, resolve_output_file
+from synthesis.prepared.tables import implementation_token
 from .file_paths import FilePaths, simulation_root
 
 
@@ -76,6 +79,8 @@ def execute(context):
         if not source.is_file():
             raise FileNotFoundError(f"Missing cutter supporting input {parameter}: {source}")
         simulation_inputs[parameter] = str(source)
+    routing_inputs = active_modes.read_inputs(config_path, Path(files.get("dmc_parameters.yml")).parent)
+    simulation_inputs.update(active_modes.file_parameters(routing_inputs))
 
     change_params(config_path = config_path,
                   output_path = cutter_config_path,
@@ -101,12 +106,12 @@ def execute(context):
         "--extent-path", context.config("extent_path"),
         "--threads", context.config("threads"),
         "--prefix", context.config("extent_prefix"),
+        "--eqasim-configurator", "org.eqasim.switzerland.ch_cmdp.SwitzerlandConfigurator",
     ]
     if version == "v1":
         main_class = "org.eqasim.core.scenario.cutter.RunScenarioCutter"
         arguments.extend([
             "--events-path", resolve_output_file(os.path.join(simulation_path, "output_events.xml")),
-            "--eqasim-configurator", "org.eqasim.switzerland.ch_cmdp.SwitzerlandConfigurator",
         ])
     else:
         main_class = "org.eqasim.core.scenario.cutter.RunScenarioCutterV2"
@@ -114,6 +119,13 @@ def execute(context):
             "--vdf-travel-times-path", os.path.join(p, "simulation_output", "vdf.bin"),
         ])
     eqasim.run(context, main_class, arguments)
+
+    # Keep both tables beside the cut scenario and replace the cutter's absolute inputs.
+
+    if routing_inputs:
+        local_routing = active_modes.copy_scenario_files(routing_inputs, output_path)
+        config = Path(output_path) / f"{context.config('extent_prefix')}config.xml"
+        change_params(config, local_routing, create=True)
     return output_path
 
 
@@ -126,3 +138,17 @@ def cutter_version(context):
     if version == "v2" and not context.config("use_vdf"):
         raise ValueError("VDF must be enabled for cutter version 2")
     return version
+
+
+def validate(context):
+    token = implementation_token(__file__, active_modes.__file__)
+    if not (context.config("extent_path") and context.config("extent_prefix") and context.config("cutter.scenario_path")):
+        return token
+    root = Path(context.config("cutter.scenario_path")).expanduser().resolve()
+    config = root / "simulation_output" / "output_config.xml"
+    paths = active_modes.scenario_files(active_modes.read_inputs(config, root))
+    files = []
+    for path in paths.values():
+        stat = path.stat()
+        files.append((str(path), stat.st_mtime_ns, stat.st_size))
+    return token, sha256(config.read_bytes()).hexdigest(), files

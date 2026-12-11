@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 import matsim.runtime.eqasim as eqasim
-from matsim.config import tools
+from matsim.config import active_modes, tools
 
 INPUT_PATHS = {
     "plans": ("inputPlansFile",),
@@ -20,6 +20,7 @@ INPUT_PATHS = {
     "eqasim:networkParameters": ("countsFile",),
     "eqasim:networkParameters.costCalibration": ("regionsFile",),
     "eqasim:networkParameters.freespeedCalibration": ("regionsFile", "observedTripsFile"),
+    **active_modes.INPUT_PATHS,
 }
 
 
@@ -97,6 +98,7 @@ def prepare_external_config(context):
 def validate(context):
     """Track supplied configs and referenced inputs without reading large XMLs."""
     digest = hashlib.sha256(Path(tools.__file__).read_bytes())
+    digest.update(Path(active_modes.__file__).read_bytes())
     if not context.config("simulation_inputs_path"):
         return digest.hexdigest()
     source = external_config_path(context)

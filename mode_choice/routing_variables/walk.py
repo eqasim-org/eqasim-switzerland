@@ -9,4 +9,11 @@ def configure(context):
 
 @monitored
 def execute(context):
+
+    # Route using the selected backend.
+
     return active.execute(context, "walk")
+
+
+def validate(context):
+    return active.validate(context, "walk")

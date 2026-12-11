@@ -2,7 +2,7 @@
 import polars as pl
 from mode_choice.defaults import SOURCE_TRIP_ID
 from scripts.monitoring import monitored
-from synthesis.prepared.trips import loop_mode
+from synthesis.prepared.trips import loop_mode, plan_trip_index
 
 def configure(context):
     context.stage("synthesis.prepared.trips")
@@ -13,7 +13,9 @@ def execute(context):
 
     # Only actual, selectable scenario tours enter DMC feature preparation.
 
-    trips = context.stage("synthesis.prepared.trips").filter(pl.col("mode_choice_eligible") & ~loop_mode())
+    trips = (context.stage("synthesis.prepared.trips")
+             .with_columns(plan_trip_index().alias("plan_trip_index"))
+             .filter(pl.col("mode_choice_eligible") & ~loop_mode()))
     return trips.with_columns(pl.col("person_id").cast(pl.Int64))
 
 

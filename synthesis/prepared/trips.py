@@ -65,6 +65,11 @@ def get_all_trips(population):
     )
 
 
+def plan_trip_index():
+    """Zero-based MATSim trip position on the complete plan in activity order."""
+    return pl.col("trip_index").rank("ordinal").over("person_id").cast(pl.Int64) - 1
+
+
 def loop_mode(column="mode"):
     """Identify source loop labels without interpreting them as ordinary trips."""
     return pl.col(column).cast(pl.String).str.to_lowercase().str.contains("loop", literal=True).fill_null(False)

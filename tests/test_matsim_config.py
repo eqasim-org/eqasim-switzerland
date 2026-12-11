@@ -149,11 +149,18 @@ def stage_inputs(tmp_path, base, pt_parameters):
     vehicles = inputs / 'transit_vehicles.xml.gz'
     with gzip.open(vehicles, 'wt') as stream:
         stream.write('<vehicleDefinitions xmlns="http://www.matsim.org/files/dtd"><vehicleType id="bus"><networkMode networkMode="bus"/><passengerCarEquivalents pce="2"/></vehicleType></vehicleDefinitions>')
+    active_routes = {}
+    for mode in ('walk', 'bike'):
+        path = inputs / f'{mode}.csv.gz'
+        with gzip.open(path, 'wt', encoding='utf-8') as stream:
+            stream.write('person_id,trip_id,origin_facility_id,destination_facility_id,distance_m,travel_time_s\n')
+        active_routes[mode] = str(path)
     return {
         'matsim.config.config': str(base),
         'matsim.scenario.network.final': {'network': files['network'], 'schedule': files['schedule'],
                                       'vehicles': str(vehicles), 'geometry':files['geometry.csv'], 'core_network': files['network'], 'core_geometry': files['geometry.csv'], 'terminals': pd.DataFrame()},
         'synthesis.prepared.crossborder': {'diagnostics': None},
+        'synthesis.prepared.modes_variables': active_routes,
         'synthesis.prepared.facilities': SimpleNamespace(facilities=pd.DataFrame()),
         'matsim.scenario.population': files['population'],
         'matsim.scenario.facilities': files['facilities'],
@@ -172,7 +179,7 @@ def stage_inputs(tmp_path, base, pt_parameters):
 
 
 def fake_java(calls):
-    def run(context, command, args):
+    def run(context, command, args, **kwargs):
         assert not command.endswith(('RunGenerateConfig', 'RunAdaptConfig'))
         calls.append(command)
         flags = dict(zip(args[::2], args[1::2]))
@@ -202,6 +209,13 @@ def test_prepare_preserves_local_calibration_and_files(tmp_path, monkeypatch, ba
     result = Path(prepared)
     assert base.read_bytes() == original
     assert 'matsim.config.config' in context.dependencies
+    for mode, module in (('walk', 'swissWalking'), ('bike', 'swissCycling')):
+        assert value(result, f'{module}.type') == 'precomputed'
+        relative = value(result, f'{module}.precomputed.file')
+        assert relative == f'{mode}.csv.gz'
+        assert (result.parent / relative).read_bytes() == Path(stages['synthesis.prepared.modes_variables'][mode]).read_bytes()
+    assert value(result, 'swissCycling.precomputed.routed') == 'true'
+    assert any(call.endswith('ConfigureActiveModes.java') for call in calls)
     assert value(result, 'eqasim.routingDistanceUtility') == '0.73'
     assert value(result, 'custom.marker') == 'keep this'
     zones_path=value(result, 'ptZones.ptZonesFilePath')
@@ -375,7 +389,7 @@ def test_prepare_writes_complete_simulation_config_and_run_only_launches(
         'activate_unsignalized_intersections_delays': True,
     }, stages)
     original_java = fake_java([])
-    def prepare_java(ctx, command, args):
+    def prepare_java(ctx, command, args, **kwargs):
         if command.endswith(('RunPopulationRouting', 'RunScenarioValidator')):
             config_path = context.directory / 'switzerland_config.xml'
             assert not tools.read_config(config_path).xpath(

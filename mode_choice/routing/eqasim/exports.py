@@ -4,8 +4,8 @@ from pathlib import Path
 
 import polars as pl
 
-from mode_choice.defaults import ACTIVE_ROUTING_DEFAULTS
 from mode_choice.routing import options
+from mode_choice.routing_variables import active
 
 EXPORT_SCHEMA = {
     "person_id": pl.String, "trip_index": pl.Int64, "mode": pl.String,
@@ -24,9 +24,7 @@ def configure(context):
     context.stage("mode_choice.routing_variables.car")
     context.stage("mode_choice.routing_variables.pt")
     for mode in ("walk", "bike"):
-        name = f"mode_choice_{mode}_routing_backend"
-        context.config(name, ACTIVE_ROUTING_DEFAULTS[name])
-        if context.config(name) == "java":
+        if active.configure_backend(context, mode) == "java":
             context.stage(f"mode_choice.routing_variables.{mode}")
 
 
@@ -52,7 +50,7 @@ def population_routes(context):
             continue
         if mode == "pt" and options.pt_backend(context) != "java":
             continue
-        if mode in ("walk", "bike") and context.config(f"mode_choice_{mode}_routing_backend") != "java":
+        if mode in ("walk", "bike") and active.routing_backend(context, mode) != "java":
             continue
         stage = f"mode_choice.routing_variables.{mode}"
         path = Path(context.path(stage)) / f"{mode}_routes.csv"

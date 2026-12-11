@@ -47,7 +47,7 @@ def prepare_data(context):
     trips = context.stage("mode_choice.data.trips")
     tours = context.stage("mode_choice.tours.build")
     trips = (trips
-             .select("trip_id", "person_id", "trip_index", "departure_time", "preceding_purpose", "following_purpose",
+             .select("trip_id", "person_id", "trip_index", "plan_trip_index", "departure_time", "preceding_purpose", "following_purpose",
                      "origin_x", "origin_y", "destination_x", "destination_y")
              .join(tours, on="trip_id", how="left", validate="1:1")
              .filter(pl.col("mode_choice_eligible")).drop("mode_choice_eligible"))

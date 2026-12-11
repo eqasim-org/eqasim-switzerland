@@ -3,11 +3,13 @@ import os.path
 from pathlib import Path
 
 import matsim.runtime.eqasim as eqasim
+from matsim.config import active_modes
 from matsim.config import config as shared_config
 
 import matsim.config.tools as config_tools
 from mode_choice.routing import options as routing_options
 from mode_choice.routing.eqasim import exports as routing_exports
+from synthesis.prepared.tables import implementation_token
 
 
 
@@ -22,6 +24,13 @@ def configure(context):
 
     context.stage("matsim.scenario.facilities")
     context.stage("matsim.scenario.network.final")
+    walk = active_modes.configure(context, "walk")
+    bike = active_modes.configure(context, "bike")
+    if "precomputed" in (walk, bike):
+        context.stage(active_modes.STAGE)
+    route_bike = config_tools.parse_boolean(context.config("route_bike", True), "route_bike")
+    if bike == "network" and not route_bike:
+        raise ValueError("bike_routing=network requires route_bike to build bicycle links and vehicles")
 
     context.stage("data.pt_pricing.pt_pricing")
     context.stage("calibration.pt_routing.pt_routing_parameters")
@@ -48,7 +57,6 @@ def configure(context):
     
     context.config("output_prefix", "switzerland_")
     context.config("useScheduleBasedTransport", default = False)
-    context.config("route_bike", True)
     context.config("enable_mode_choice", False)
     if context.config("enable_mode_choice"):
         routing_options.configure(context)
@@ -174,6 +182,10 @@ def execute(context):
     config_path = "%sconfig.xml" % context.config("output_prefix")
     local_config_path = os.path.join(context.path(), config_path)
     config_tools.copy_config(context.stage("matsim.config.config"), local_config_path)
+    active_modes.prepare(context, local_config_path)
+    # Synchronize MATSim's network and teleportation settings before the population router runs.
+    eqasim.run(context, str(Path(__file__).with_name("ConfigureActiveModes.java")),
+               [str(Path(local_config_path).resolve())], memory="1G")
 
     # Select the penalty implementation before routing; retain it in the exported config.
 
@@ -240,3 +252,8 @@ def execute(context):
     os.remove("%s/prepared_population.xml.gz" % context.path())
 
     return config_path
+
+
+def validate(context):
+    return implementation_token(__file__, active_modes.__file__, routing_exports.__file__,
+                                Path(__file__).with_name("ConfigureActiveModes.java"))

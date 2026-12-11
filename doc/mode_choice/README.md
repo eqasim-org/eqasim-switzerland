@@ -260,12 +260,16 @@ for compilation, asynchronous execution and warm-up considerations.
   assignment, BPR congestion and smoothed travel-time updates. See the
   [native routing guide](routing/native.md) for configuration and convergence.
 
-PT uses Java. Walk and bike are selected independently with
-`mode_choice_walk_routing_backend` and `mode_choice_bike_routing_backend`:
+PT uses Java. By default `walk_routing` and `bike_routing` are both `precomputed`,
+so mode choice reads the same walking and cycling tables as MATSim. When a
+mode uses another MATSim strategy, `mode_choice_walk_routing_backend` or
+`mode_choice_bike_routing_backend` selects its mode-choice backend:
 
 - `java`: reuse the server and the MATSim routing configuration.
 - `python` (default): compute distance as Euclidean distance × detour factor, then time
   as distance ÷ average speed, using vectorized Polars expressions.
+- `osrm`, `valhalla` and `graphhopper` route on the Swiss OpenStreetMap extract and return distance
+  and time. See [active OSM routing](routing/README.md#active-osm-routing) for setup.
 
 Python defaults match `origin/eqasim-mode-choice`: walking uses
 `walk_distance_factor: 1.3` and `walk_speed_m_per_s: 1.3`; cycling uses
@@ -275,6 +279,8 @@ overridden in the pipeline config. For example, Java car with Python walk/bike:
 ```yaml
 mode_choice_car_routing_backend: java
 mode_choice_calibrate_alphas: false  # Use Java routing without native network calibration.
+walk_routing: mobis
+bike_routing: network
 mode_choice_walk_routing_backend: python
 mode_choice_bike_routing_backend: python
 ```

@@ -77,7 +77,7 @@ CALIBRATION_COLUMNS = (
     "euclidean_distance_km", *(f"utility_{mode}" for mode in MODES),
 )
 CAR_ROUTING_BACKENDS = ("java", "pandana", "native")
-ACTIVE_ROUTING_BACKENDS = ("java", "python")
+ACTIVE_ROUTING_BACKENDS = ("java", "python", "osrm", "valhalla", "graphhopper")
 ACTIVE_ROUTING_DEFAULTS = {
     "mode_choice_walk_routing_backend": "python",
     "mode_choice_bike_routing_backend": "python",

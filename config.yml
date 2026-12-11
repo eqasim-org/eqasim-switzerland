@@ -65,6 +65,8 @@ config:
     generate_outbound_flows: false # Generate Swiss residents' outbound trips beyond the existing survey trips.
     include_external_population: true # Include the population exported by eqasim-france.
     external_population_folder: ... # Folder containing that eqasim-france population export.
+    walk_routing: precomputed # precomputed, mobis, or teleportation.
+    bike_routing: precomputed # precomputed, network, or teleportation.
     estimate_dmc: true # Estimate mode-choice parameters; false uses the bundled defaults.
     enable_mode_choice: false # Run population mode choice before preparing MATSim.
     mode_choice_calibrate_alphas: true # With mode choice: calibrate shares, route choice and personal car ASCs; false disables all calibration.
