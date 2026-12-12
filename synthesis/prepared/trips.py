@@ -5,6 +5,7 @@ import polars as pl
 from .schema import PRIMARY_HOME_PURPOSE
 from .identifiers import commercial_person_ids
 ROAD_MODES = ("car", "car_passenger", "truck")
+ACTIVE_MODE_LIMITS_M = {"walk": 5000., "bike": 7000.}
 TRIP_SCHEMA = {
     "trip_id": pl.String, "person_id": pl.String, "trip_index": pl.Int64,
     "origin_x": pl.Float64, "origin_y": pl.Float64,

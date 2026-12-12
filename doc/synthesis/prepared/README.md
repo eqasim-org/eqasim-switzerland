@@ -47,11 +47,14 @@ columns `person_id`, `trip_id`, `origin_facility_id`, `destination_facility_id`,
 `distance_m`, and `travel_time_s`. The `trip_id` is the zero-based trip position
 in each person's complete MATSim plan. Trips under 10 m of straight-line LV95 distance use
 that distance and zero seconds for both modes. Longer trips are
-routed up to the exclusive walking cutoff of 5 km and cycling cutoff of 7 km.
-At or above a mode's upper cutoff, both of that mode's output values are `10e6`.
+routed up to and including the walking cutoff of 5 km and cycling cutoff of 7 km.
+Above these straight-line cutoffs, the alternatives have finite slow travel
+times: walking distance is crow-fly distance × 1.3, divided by 0.2 m/s for time;
+cycling distance is crow-fly distance × 1.4, divided by 0.3 m/s for time.
 Fixed road and public transport trips in the generated cross-border and
-background-crossing populations also receive `10e6` for both modes. Imported
-external residents are eligible for routing.
+background-crossing populations receive the same slow estimates for both modes.
+These are physical distances and durations, rather than exclusion sentinels.
+Imported external residents are eligible for routing.
 For an eligible trip without a route, the stage multiplies the straight-line
 distance by the mode's configured detour factor and divides the estimated
 distance by the configured speed to obtain travel time. The defaults are 1.3
@@ -113,14 +116,17 @@ probes with weight zero. Fixed background traffic contributes to count calibrati
 but cannot enter mode-share calibration's eligible-tour batches. External resident
 choices do enter those batches and the eqasim share analysis.
 
-The public `synthesis.prepared.population` stage reads the base and applies only
-eligible chosen modes to a copied activity table. Optional populations remain
+The public `synthesis.prepared.population` stage reads the base and applies
+eligible chosen modes to a copied activity table. It then replaces walking above
+5 km and cycling above 7 km of straight-line distance with PT, whether mode
+choice is enabled or disabled. The same rule covers optional demand tables.
+The MATSim population writer consumes these corrected modes directly.
+Optional populations remain
 in that same bundle. It preserves the population writer's return contract;
 `mode_choice.choices` exposes all selected agent/trip keys and modes, including
 external residents. `mode_choice.run` preserves its domestic trip-table contract for existing
 consumers such as `synthesis.output`. No `trips_raw`/`activities_raw` stages are
-introduced. When mode choice is disabled the public population stage returns
-the base directly.
+introduced. Upstream population tables remain unchanged.
 
 ## Return contracts
 

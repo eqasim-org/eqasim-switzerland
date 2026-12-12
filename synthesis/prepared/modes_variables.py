@@ -8,15 +8,16 @@ from mode_choice.defaults import ROUTING_DEFAULTS, RUN_DEFAULTS
 from mode_choice.routing.osm import graphhopper, osrm, router, valhalla
 from mode_choice.routing.python import active
 from synthesis.prepared.tables import implementation_token
-from synthesis.prepared.trips import ROAD_MODES, plan_trip_index
+from synthesis.prepared.trips import ROAD_MODES, ACTIVE_MODE_LIMITS_M, plan_trip_index
 
 TRIP_COLUMNS = [
     "person_id", "trip_id", "trip_index", "origin_facility_id", "destination_facility_id",
     *router.COORDINATES,
 ]
-BEELINE_LIMITS_M = {"walk": 5000, "bike": 7000}
+BEELINE_LIMITS_M = ACTIVE_MODE_LIMITS_M
 MIN_ROUTE_DISTANCE_M = 10
-EXCLUDED_VALUE = 10e6
+SLOW_SPEEDS_M_S = {"walk": 0.2, "bike": 0.3}
+SLOW_DISTANCE_FACTORS = {"walk": 1.3, "bike": 1.4}
 
 
 def configure(context):
@@ -67,7 +68,7 @@ def execute(context):
             routing_trips, ("walk", "bike"), context.stage("active_graph"), Path(context.path()),
             memory=context.config("active_graphhopper_memory"), threads=threads,
             batch_size=context.config("mode_choice_routing_batch_size"),
-            beeline_limits_m=BEELINE_LIMITS_M, excluded_value=EXCLUDED_VALUE,
+            beeline_limits_m=BEELINE_LIMITS_M, excluded_value=None,
             min_route_distance_m=MIN_ROUTE_DISTANCE_M, routing_seconds=routing_seconds,
             endpoint_speeds_m_per_s={mode: context.config(f"{mode}_speed_m_per_s") for mode in BEELINE_LIMITS_M},
         )
@@ -76,23 +77,25 @@ def execute(context):
                   for mode in ("walk", "bike")}
         routes = router.route_active_modes(
             routing_trips, graphs, backend, threads=threads, beeline_limits_m=BEELINE_LIMITS_M,
-            excluded_value=EXCLUDED_VALUE, min_route_distance_m=MIN_ROUTE_DISTANCE_M,
+            excluded_value=None, min_route_distance_m=MIN_ROUTE_DISTANCE_M,
             routing_seconds=routing_seconds,
         )
 
-    # Restore excluded rows and estimate distances and times for router failures.
+    # Use slow finite alternatives beyond the cutoffs; estimate ordinary router failures.
 
     beeline_squared = router.squared_beeline_distance(*(pl.col(name) for name in router.COORDINATES))
     result = (trips.join(routes, on="trip_id", how="left", maintain_order="left", validate="1:1")
               if crossborder_skipped else pl.concat([trips, routes.drop("trip_id")], how="horizontal"))
     estimates = []
     for mode in BEELINE_LIMITS_M:
+        slow = (beeline_squared > BEELINE_LIMITS_M[mode] ** 2) | pl.lit(excluded)
+        slow_distance = beeline_squared.sqrt() * SLOW_DISTANCE_FACTORS[mode]
+        slow_values = {"distance_km": slow_distance / 1000,
+                       "travel_time_min": slow_distance / SLOW_SPEEDS_M_S[mode] / 60}
         distance, duration = active.estimate(context, mode, beeline_squared.sqrt() / 1000)
         for feature, estimate in (("distance_km", distance), ("travel_time_min", duration)):
             name = f"{mode}_{feature}"
-            value = pl.col(name).fill_null(estimate)
-            if crossborder_skipped:
-                value = pl.when(excluded).then(EXCLUDED_VALUE).otherwise(value)
+            value = pl.when(slow).then(slow_values[feature]).otherwise(pl.col(name).fill_null(estimate))
             estimates.append(value.alias(name))
     result = result.with_columns(estimates)
 
@@ -101,7 +104,8 @@ def execute(context):
     direct = routing_trips.select((beeline_squared < MIN_ROUTE_DISTANCE_M ** 2).sum()).item()
     summary = {}
     for mode, seconds in routing_seconds.items():
-        counts = summarize_routes(routes[f"{mode}_distance_km"], seconds, direct)
+        skipped = routing_trips.select((beeline_squared > BEELINE_LIMITS_M[mode] ** 2).sum()).item()
+        counts = summarize_routes(routes[f"{mode}_distance_km"], seconds, direct, skipped)
         counts["crossborder_skipped"] = crossborder_skipped
         summary[mode] = counts
         context.logger.info(
@@ -122,11 +126,10 @@ def execute(context):
         output = Path(context.path()) / f"{mode}.csv.gz"
         distance = pl.col(f"{mode}_distance_km")
         duration = pl.col(f"{mode}_travel_time_min")
-        excluded_mode = distance == EXCLUDED_VALUE
         table = result.select(
             "person_id", pl.col("plan_trip_index").alias("trip_id"), "origin_facility_id", "destination_facility_id",
-            pl.when(excluded_mode).then(EXCLUDED_VALUE).otherwise(distance * 1000).alias("distance_m"),
-            pl.when(excluded_mode).then(EXCLUDED_VALUE).otherwise(duration * 60).alias("travel_time_s"),
+            (distance * 1000).alias("distance_m"),
+            (duration * 60).alias("travel_time_s"),
         )
         with gzip.open(output, "wb", compresslevel=1) as stream:
             table.write_csv(stream, separator=",")
@@ -135,13 +138,13 @@ def execute(context):
 
 
 def validate(context):
-    return implementation_token(__file__, graphhopper.__file__, graphhopper.RUNNER, router.__file__, active.__file__)
+    from . import trips
+    return implementation_token(__file__, trips.__file__, graphhopper.__file__, graphhopper.RUNNER, router.__file__, active.__file__)
 
 
-def summarize_routes(distance, seconds, direct=0):
-    skipped = (distance == EXCLUDED_VALUE).sum()
+def summarize_routes(distance, seconds, direct=0, skipped=0):
     eligible = len(distance) - skipped - direct
-    no_route = distance.null_count()
+    no_route = distance.null_count() - skipped
     routed = eligible - no_route
     return {"eligible": eligible, "routed": routed, "no_route": no_route, "skipped": skipped, "direct": direct,
             "routed_pct": 100 * routed / eligible if eligible else 0.0,

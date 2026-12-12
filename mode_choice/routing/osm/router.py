@@ -43,7 +43,7 @@ def route_batches(trips, modes, query, *, beeline_limits_m=None, excluded_value=
         requested = squared_distance >= min_route_distance_m ** 2
         if beeline_limits_m is not None:
             limits = np.array([beeline_limits_m[mode] for mode in modes])
-            eligible = squared_distance[:, None] < limits ** 2
+            eligible = squared_distance[:, None] <= limits ** 2
             requested &= eligible.any(axis=1)
         rows = np.flatnonzero(requested)
         points = [point[rows] for point in points]
