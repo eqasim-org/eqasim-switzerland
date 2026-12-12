@@ -121,7 +121,13 @@ scheduling and completion order do not affect the result. Changing `threads`
 changes the partition and random streams; the assignment cache validation
 includes the worker count. Results differ from the former one-batch-per-worker
 partition. More workers also mean more worker-local destination indexes and
-force grids in memory.
+force grids in memory. The large detour-factor matrix is written atomically to
+`detour_factor_matrix.npy` in the RDA stage's own cache and reopened read-only in
+each worker. Its wrapper serializes the file path and lookup metadata instead
+of the array, including under Synpp's `forkserver` multiprocessing. Workers share
+file-backed memory pages; matrix values and lookup behavior are unchanged. Old
+in-memory producer caches remain readable and are never rewritten. Worker
+mappings live for the pool lifetime, and the file remains in the consumer cache.
 
 Only the continuous solver for chains with both primary anchors changes.
 Single-anchor tails and anchor-free chains retain the current solvers. Sampled

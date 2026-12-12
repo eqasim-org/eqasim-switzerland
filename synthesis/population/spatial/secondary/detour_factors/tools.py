@@ -1,6 +1,10 @@
 import geopandas as gpd
 import h3
 import logging
+import os
+from copy import copy
+from pathlib import Path
+import tempfile
 import numpy as np
 from pyproj import Transformer
 from scipy.spatial import cKDTree
@@ -413,6 +417,41 @@ class DetourFactorMatrix:
             dtype=np.int64,
             count=len(h3_tree.id_lookup),
         )
+
+    def as_readonly_memmap(self, path):
+        """Share matrix pages across spawned workers without editing this object.
+
+        Write in the consuming stage, not the upstream cache. Atomic replacement
+        prevents a partially written array from being opened by another process.
+        """
+        path = Path(path).resolve()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".npy", delete=False) as stream:
+                temporary = Path(stream.name)
+                np.save(stream, self.matrix, allow_pickle=False)
+            os.replace(temporary, path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        result = copy(self)
+        result._matrix_path = str(path)
+        result.matrix = np.load(path, mmap_mode="r", allow_pickle=False)
+        return result
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        if state.get("_matrix_path"):
+            # NumPy memmap's default pickle includes its data. Send only the path.
+            del state["matrix"]
+        return state
+
+    def __setstate__(self, state):
+        # Legacy cached objects still carry an ordinary in-memory matrix.
+        self.__dict__.update(state)
+        if state.get("_matrix_path"):
+            self.matrix = np.load(state["_matrix_path"], mmap_mode="r", allow_pickle=False)
 
     def get_cell_indices(self, x, y):
         """Snap coordinates to matrix cells and return their integer indices."""

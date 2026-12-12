@@ -176,6 +176,10 @@ def execute(context):
     detour_factor = None
     if context.config("consider_detour_factor_in_sl"):
         detour_factor = context.stage("synthesis.population.spatial.secondary.detour_factors.factors")
+        detour_factor = detour_factor.as_readonly_memmap(
+            context.path() + "/detour_factor_matrix.npy")
+        logger.info("Sharing %.2f GiB detour matrix read-only across %d workers: %s",
+                    detour_factor.matrix.nbytes / 1024**3, processes, detour_factor._matrix_path)
 
     # Run algorithm in parallel
 
@@ -518,4 +522,5 @@ def validate(context):
     return hashlib.sha256(b"".join((root / name).read_bytes() for name in
         ("opening_hours.py", "components.py", "problems.py", "rda.py",
          "force_model/solver.py", "force_model/errand_centres.py", "force_model/calibration.py",
-         "force_model/facility_density.py", "force_model/parameters.py")) + str(context.config("threads")).encode()).hexdigest()
+         "force_model/facility_density.py", "force_model/parameters.py",
+         "detour_factors/tools.py")) + str(context.config("threads")).encode()).hexdigest()
