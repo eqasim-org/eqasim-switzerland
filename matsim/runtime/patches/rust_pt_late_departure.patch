@@ -1,0 +1,32 @@
+diff --git a/switzerland/src/main/java/org/eqasim/switzerland/ch_cmdp/routing/rustRouting/NativePtRouter.java b/switzerland/src/main/java/org/eqasim/switzerland/ch_cmdp/routing/rustRouting/NativePtRouter.java
+index 302bf762..7533b096 100644
+--- a/switzerland/src/main/java/org/eqasim/switzerland/ch_cmdp/routing/rustRouting/NativePtRouter.java
++++ b/switzerland/src/main/java/org/eqasim/switzerland/ch_cmdp/routing/rustRouting/NativePtRouter.java
+@@ -67,6 +67,12 @@ final class NativePtRouter {
+ 
+     static native void close(long handle);
+ 
++    /** Finite late requests cannot have a journey in this scenario's timetable. */
++    static boolean isBeyondTimeRange(double seconds) {
++        return Double.isFinite(seconds) && seconds >= 0
++                && Math.round(seconds * 1000) >= 0xffff_ffffL;
++    }
++
+     static long millis(double seconds) {
+         double value = Math.round(seconds * 1000);
+         if (!Double.isFinite(seconds) || seconds < 0 || value >= 0xffff_ffffL)
+diff --git a/switzerland/src/main/java/org/eqasim/switzerland/ch_cmdp/routing/rustRouting/RustPtRoutingModule.java b/switzerland/src/main/java/org/eqasim/switzerland/ch_cmdp/routing/rustRouting/RustPtRoutingModule.java
+index 06192929..c25384a3 100644
+--- a/switzerland/src/main/java/org/eqasim/switzerland/ch_cmdp/routing/rustRouting/RustPtRoutingModule.java
++++ b/switzerland/src/main/java/org/eqasim/switzerland/ch_cmdp/routing/rustRouting/RustPtRoutingModule.java
+@@ -66,6 +66,10 @@ final class RustPtRoutingModule implements RoutingModule {
+      * errors.
+      */
+     List<? extends PlanElement> transitLegs(RoutingRequest request) {
++        // DMC can propagate a very large elapsed time from an infeasible tour
++        // alternative. Do not overflow the native clock or wrap to another day:
++        // there is no PT service at that time, so retain the normal walk fallback.
++        if (NativePtRouter.isBeyondTimeRange(request.getDepartureTime())) return null;
+         var ready = runtime.prepared();
+         var snapshot = ready.snapshot();
+         var routed = runtime.routeCoordinatesResult(ready.handle(), request);

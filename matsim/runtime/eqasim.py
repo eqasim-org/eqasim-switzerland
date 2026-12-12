@@ -1,6 +1,8 @@
 import os
 import shutil
 import subprocess as sp
+import hashlib
+from pathlib import Path
 
 import matsim.runtime.git as git
 import matsim.runtime.java as java
@@ -9,6 +11,7 @@ import matsim.runtime.maven as maven
 DEFAULT_EQASIM_VERSION = "2.0.0"
 DEFAULT_EQASIM_BRANCH = "cmdp_new_developments"
 DEFAULT_EQASIM_COMMIT = -1
+RUST_TIME_FIX = Path(__file__).parent / "patches" / "rust_pt_late_departure.patch"
 
 
 def configure(context):
@@ -48,6 +51,10 @@ def execute(context):
             git.run(context, ["checkout", commit],
                     cwd=os.path.join(context.path(), "eqasim-java"))
 
+        # Apply the late-departure guard to this stage's own Java checkout.
+
+        apply_rust_time_fix(context, Path(context.path()) / "eqasim-java")
+
         # Build eqasim.
 
         maven.run(context, ["-Pstandalone", "--projects", "switzerland", "--also-make", "package", "-DskipTests"], cwd = "%s/eqasim-java" % context.path())
@@ -69,6 +76,22 @@ def run(context, command, arguments, cwd = None, memory = None):
     java.run(context, command, arguments, jar_path, cwd=cwd, memory=memory)
 
 
+def apply_rust_time_fix(context, source):
+    """Keep the upstream revision selectable; never edit a supplied/cached JAR."""
+    native = source / "switzerland/src/main/java/org/eqasim/switzerland/ch_cmdp/routing/rustRouting/NativePtRouter.java"
+    if not native.is_file():
+        return  # Older pinned Java versions have no Rust backend.
+    command = [context.config("git_binary"), "-C", str(source), "apply"]
+    patch = str(RUST_TIME_FIX.resolve())
+    already_applied = sp.run([*command, "--reverse", "--check", patch], capture_output=True)
+    if already_applied.returncode == 0:
+        return
+    check = sp.run([*command, "--check", patch], capture_output=True, text=True)
+    if check.returncode:
+        raise RuntimeError("Cannot apply Rust PT late-departure fix to this Java revision: " + check.stderr)
+    sp.run([*command, patch], check=True)
+
+
 def validate(context):
     path = context.config("eqasim_path")
 
@@ -79,8 +102,8 @@ def validate(context):
                 context.config("git_binary"), "ls-remote", "--exit-code", "--heads",
                 context.config("eqasim_repository"), f"refs/heads/{branch}",
             ], text=True, timeout=30)
-            return result.split()[0]
-        return True
+            return result.split()[0], hashlib.sha256(RUST_TIME_FIX.read_bytes()).hexdigest()
+        return True, hashlib.sha256(RUST_TIME_FIX.read_bytes()).hexdigest()
 
     if not os.path.exists(path):
         raise RuntimeError("Cannot find eqasim at: %s" % path)
