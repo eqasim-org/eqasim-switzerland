@@ -8,12 +8,12 @@ network/schedule preparation can be substantial.
 
 ## Run and apply
 
-The pipeline's fixed routing defaults use the 2026-12-11 covariance-warmed calibration
-search point at evaluation 1593, rounded to the shared XML writer's three decimals.
-Positive hourly costs are rail 1, bus 2.020, tram/subway 1.435, other PT 0.300,
-walking 2.941 and waiting 1.867. Per-transfer costs are rail–rail 0.329,
-intermodal 0.240 and other 0.114; the common transfer base is zero.
-The selected search point had training objective 0.422571 and validation loss 0.831564.
+The pipeline's fixed routing defaults use the 2026-12-12 covariance-warmed calibration
+search point at evaluation 2268, rounded to the shared XML writer's three decimals.
+Positive hourly costs are rail 1, bus 2.017, tram/subway 1.439, other PT 0.300,
+walking 2.964 and waiting 1.855. Per-transfer costs are rail–rail 0.330,
+intermodal 0.240 and other 0.115; the common transfer base is zero.
+The selected search point had training objective 0.420030 and validation loss 0.821292.
 Selection uses the training objective; the finite search does not certify a global optimum.
 Calibration stages retain their explicit initial coefficients and prior anchor for
 reproducibility. Configurations enabling parameter calibration still use their selected
