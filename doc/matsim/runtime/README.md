@@ -5,15 +5,19 @@
 
 ```yaml
 eqasim_branch: cmdp_new_developments
-eqasim_commit: -1
+eqasim_commit: 31debf37d5a399676daef7c1a042691554edd6fc
 ```
 
-`-1` (an integer or string) selects the latest commit on the configured branch.
+The default pins the Java runtime and its bundled Linux/Windows Rust router,
+including rate-limited routing health and memory diagnostics. No Rust installation
+is required when using these bundled libraries.
+
+An explicit `-1` (an integer or string) selects the latest commit on the configured branch.
 Normal Synpp validation queries the remote branch commit and rebuilds the
 runtime when it changes. This requires access to the Git repository, including
 when checking a cached runtime. Debug mode can bypass cache validation.
 
-Set `eqasim_commit` to a commit hash or tag to pin a revision instead. The
+Set `eqasim_commit` to another commit hash or tag to select a different revision. The
 configured branch must exist; cloning retains its full history so older commits
 on that branch remain available for checkout.
 

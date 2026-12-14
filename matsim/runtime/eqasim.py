@@ -8,7 +8,9 @@ import matsim.runtime.maven as maven
 
 DEFAULT_EQASIM_VERSION = "2.0.0"
 DEFAULT_EQASIM_BRANCH = "cmdp_new_developments"
-DEFAULT_EQASIM_COMMIT = -1
+# Pin the bundled Rust router and its diagnostics for reproducible builds.
+# An explicit eqasim_commit: -1 still selects the latest branch revision.
+DEFAULT_EQASIM_COMMIT = "31debf37d5a399676daef7c1a042691554edd6fc"
 
 
 def configure(context):
