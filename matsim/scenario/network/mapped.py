@@ -1,7 +1,13 @@
+import hashlib
+import logging
 import os
 from functools import partial
+from pathlib import Path
 from matsim.config import tools as config_tools
 import matsim.runtime.pt2matsim as pt2matsim
+from matsim.scenario.network.utils.stop_split_attributes import normalize_signal_flags
+
+logger = logging.getLogger(__name__)
 
 
 def configure(context):
@@ -14,6 +20,7 @@ def configure(context):
     context.config("threads", volatile=True)
     context.config("route_bike", True)
     context.config("export_detailed_network", True)
+    context.config("add_traffic_lights", True)
     context.config("java_memory", "50G", volatile=True)
 
 def execute(context):
@@ -75,6 +82,13 @@ def execute(context):
         assert os.path.exists(os.path.join(context.path(), "detailed_network.csv"))
     assert (os.path.exists(context.stage("matsim.scenario.network.convert_pt_schedule")["vehicles"]))
 
+    # Keep signal flags on car or bus links that still end at the original junction.
+
+    if context.config("add_traffic_lights"):
+        for name in ("mapped_network.xml.gz", "road_network.xml.gz"):
+            removed = normalize_signal_flags(Path(context.path()) / name)
+            logger.info("Removed %d signal flags from upstream stop segments or links without car or bus access in %s.", removed, name)
+
     return {
         "network": os.path.join(context.path(), "mapped_network.xml.gz"),
         "schedule": os.path.join(context.path(), "mapped_schedule.xml.gz"),
@@ -85,6 +99,11 @@ def execute(context):
 
 
 ####################### functions ######################
+
+def validate(context):
+    helper = Path(__file__).with_name("utils") / "stop_split_attributes.py"
+    return hashlib.sha256(helper.read_bytes()).hexdigest()
+
 
 def write_mapping_config(context, network_path, schedule_path):
     """Set mapper parameters by name, independent of template defaults/formatting."""

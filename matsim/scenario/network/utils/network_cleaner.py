@@ -5,6 +5,7 @@ import numpy as np
 from shapely import intersects, linestrings
 from matsim.scenario.network.utils.capacity_corrector import CapacityCorrector
 from matsim.scenario.network.utils.link_geometry import GEOMETRY_COLUMN, merge_link_geometries
+from matsim.scenario.network.utils.traffic_light_matcher import SIGNAL_ATTRIBUTE
 
 from matsim.scenario.network.utils.connectivity import (
     clean_restriction_references, largest_connected_links, restricted_link_ids,
@@ -64,7 +65,11 @@ class networkCleaner():
         # Remove replicated links
         if remove_replicate_links:            
             len_df = len(df)
-            duplicates = df.duplicated(subset=['length', 'modes', 'from_node', 'to_node', 'capacity'])
+            duplicate_columns = ['length', 'modes', 'from_node', 'to_node', 'capacity']
+            keys = df[duplicate_columns].assign(
+                signal=df.attributes.map(lambda attrs: attrs.get(SIGNAL_ATTRIBUTE) is True)
+            )
+            duplicates = keys.duplicated()
             if self.audit:
                 self.audit.rows(df.loc[duplicates & ~df.link_id.isin(protected)], "duplicates")
             df = df.loc[~(duplicates & ~df.link_id.isin(protected))].reset_index(drop=True)
@@ -196,6 +201,7 @@ class networkCleaner():
         speeds = df.freespeed.to_numpy()
         capacities = df.capacity.to_numpy()
         tolled = df.attributes.map(lambda attrs: "toll" in attrs).to_numpy()
+        signal_nodes = set(df.loc[df.attributes.map(lambda attrs: attrs.get(SIGNAL_ATTRIBUTE) is True), "to_node"])
         # Compare modes as sets: ordering in a comma-separated string is immaterial.
         mode_sets = {value: frozenset(value.split(",")) for value in df.modes.unique()}
         modes = [mode_sets[value] for value in df.modes]
@@ -219,6 +225,8 @@ class networkCleaner():
             stats["degree_is_2"] += 1
             incident = ins + outs
             if any(ids[i] in protected for i in incident):
+                continue
+            if node in signal_nodes:
                 continue
             if node in protected_nodes:
                 # A PT stop is snapped near this node: keep it as a break point

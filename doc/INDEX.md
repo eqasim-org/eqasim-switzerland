@@ -93,6 +93,7 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [TL and TPG public-transport comparisons](analysis/pt/comparisons.md)
 - [GTFS transfer time map](analysis/pt/transfer_times.md)
 - [Bus route corrections using GTFS shapes](matsim/scenario/network/pt_route_corrections.md)
+- [OSM traffic signals in MATSim](matsim/scenario/network/traffic_lights.md)
 - [NPVM freight demand and source selection](synthesis/freight/npvm/README.md)
 - [Swiss-border network links and freight crossing export](matsim/scenario/network/border_crossings.md)
 - [Concurrent access to the shared elevation cache](matsim/scenario/network/elevation_cache.md)

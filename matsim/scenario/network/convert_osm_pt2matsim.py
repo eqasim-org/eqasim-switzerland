@@ -82,6 +82,9 @@ def execute(context):
     set_param("respectVehicleAccess", str(context.config("pt2matsim.respectVehicleAccess")).lower())
     set_param("allowPtRoutesOnPrivateRoads", str(context.config("pt2matsim.allowPtRoutesOnPrivateRoads")).lower())
     set_param("useOsmTurnArrows", str(context.config("pt2matsim.useOsmTurnArrows")).lower())
+    if context.config("add_traffic_lights"):
+        # The approach matcher needs the original way ID on each directed link.
+        set_param("keepTagsAsAttributes", "true")
 
     if export_detailed_network:
         set_param("outputDetailedLinkGeometryFile", detailed_network_file)

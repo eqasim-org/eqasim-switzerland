@@ -10,7 +10,6 @@ from pathlib import Path
 def configure(context):
     context.stage("matsim.scenario.network.convert_osm_pt2matsim")
     context.stage("matsim.scenario.network.convert_pt_schedule")
-    context.stage("data.osm.traffic_lights")
     context.stage("data.spatial.municipality_types") # used in speed correction
     context.stage("data.spatial.municipalities") # used in speed correction
     context.stage("data.spatial.city_centers") # endpoint-based penalty features
@@ -27,6 +26,8 @@ def configure(context):
     context.config("minimum_speed", 1.0) #in km/h
     context.config("input_downsampling")
     context.config("add_traffic_lights", True)
+    if context.config("add_traffic_lights"):
+        context.stage("data.osm.traffic_lights")
     context.config("assign_elevations", True)
     context.config("simplify_network_in_eqasim", True)
     context.config("only_important_roads_outside_border", True)
@@ -91,6 +92,6 @@ def validate(context):
     digest = hashlib.sha256()
     for name in ("network_handler.py", "network_attribute_assigner.py", "link_geometry.py", "border_crossings.py",
                  "network_cleaner.py", "cleaning_audit.py", "connectivity.py",
-                 "region_parameters.py", "routing_penalty.py", "speed_factors.py"):
+                 "region_parameters.py", "routing_penalty.py", "speed_factors.py", "traffic_light_matcher.py"):
         digest.update((Path(__file__).parent / "utils" / name).read_bytes())
     return digest.hexdigest()

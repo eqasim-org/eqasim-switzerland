@@ -14,7 +14,7 @@ from matsim.scenario.network.utils.network_cleaner import networkCleaner
 from matsim.scenario.network.utils.cleaning_audit import CleaningAudit
 from matsim.scenario.network.utils.pt_stop_reader import read_stop_coordinates
 from matsim.scenario.network.utils.speed_corrector import SpeedCorrector
-from matsim.scenario.network.utils.traffic_light_matcher import TrafficLightsMatcher
+from matsim.scenario.network.utils.traffic_light_matcher import TrafficLightsMatcher, write_match_audit
 from matsim.scenario.network.utils.link_geometry import (
     GEOMETRY_COLUMN, attach_link_geometries, write_link_geometries, get_network_geometry
 )
@@ -36,10 +36,10 @@ class NetworkHandler:
     def process_network(self, save_as_pickle:bool = False, network_pickle: str=None):
         self._assign_network_attributes()
         self._assign_elevations_if_requested()
-        self._add_traffic_lights_if_requested()
         if os.path.exists(self.detailed_network_path):
             logger.info("Loading detailed geometries before network cleaning...")
             attach_link_geometries(self.net, self.detailed_network_path)
+        signal_matches = self._match_traffic_lights_if_requested()
         self._add_tolls_if_requested()
         self._simplify_network_if_requested()
         # Merging changes link endpoints: refresh the endpoint-based centre feature.
@@ -52,6 +52,9 @@ class NetworkHandler:
         self._route_bike_if_requested()
         self._final_cleaning()
         self._tag_border_crossing_points()
+        if signal_matches is not None:
+            write_match_audit(Path(self.context.path()) / "traffic_light_matches.csv",
+                              signal_matches, self.net.links)
         return self._save_processed_network(save_as_pickle, network_pickle)
 
     def _assign_network_attributes(self):
@@ -70,13 +73,14 @@ class NetworkHandler:
             polygone=ch_polygon,
         ).run()
 
-    def _add_traffic_lights_if_requested(self):
+    def _match_traffic_lights_if_requested(self):
         if not self.context.config("add_traffic_lights"):
             return
 
+        if GEOMETRY_COLUMN not in self.net.links:
+            raise FileNotFoundError(f"Traffic signal matching requires converter geometry: {self.detailed_network_path}")
         logger.info("Adding Traffic Lights...")
-        traffic_lights_path = self.context.stage("data.osm.traffic_lights")        
-        self.net.links = TrafficLightsMatcher(self.net).run(traffic_lights_path, self.detailed_network_path)
+        return TrafficLightsMatcher(self.net).run(self.context.stage("data.osm.traffic_lights"))
 
     def _add_tolls_if_requested(self):
         if not self.context.config("include_tolls"):

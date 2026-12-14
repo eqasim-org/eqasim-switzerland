@@ -1,117 +1,85 @@
+"""Extract traffic-signal nodes and their original OSM way order."""
+import json
+import logging
+from pathlib import Path
+
+import geopandas as gpd
+from lxml import etree
 import osmium
 import pandas as pd
-import geopandas as gpd
-import logging
-from data.osm.clean import get_region
-from multiprocessing import get_context
+from xopen import xopen
 
 logger = logging.getLogger(__name__)
+SIGNAL_ROAD_MODES = frozenset({"car", "bus"})
 
 
 def configure(context):
-    context.stage("data.spatial.swiss_border")
-    context.stage("data.spatial.simulation_region")
-    
-    context.config("data_path")
-    context.config("osm_file", "switzerland-latest.osm.gz")
-    context.config("border_offset", 50000)
     context.config("add_traffic_lights", True)
-
-
-CAR_ROAD_TAGS = {'motorway', 'trunk', 'primary', 'secondary', 'tertiary','unclassified', 'residential', 'motorway_link', 
-                 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link', 'living_street'}
-
-
-class TrafficLightsHandler(osmium.SimpleHandler):
-    def __init__(self):
-        super().__init__()
-        self.signal_nodes = {}      # node_id -> (lon, lat, direction)
-        self.matched_signal_ids = set()
-
-    def node(self, n):
-        if n.tags.get("highway") == "traffic_signals":
-            self.signal_nodes[n.id] = (
-                n.location.lon,
-                n.location.lat,
-                n.tags.get("traffic_signals:direction"),
-            )
-
-    def way(self, w):
-        if w.tags.get("highway") in CAR_ROAD_TAGS:
-            for nd in w.nodes:
-                if nd.ref in self.signal_nodes:
-                    self.matched_signal_ids.add(nd.ref)
-
-
-def read_file(osm_file):
-    logger.info(f"  Finding traffic lights is in progress for {osm_file}...")
-    handler = TrafficLightsHandler()
-    handler.apply_file(osm_file)
-
-    rows = [
-        {"node_id": nid, "x": lon, "y": lat, "direction": direction}
-        for nid, (lon, lat, direction) in handler.signal_nodes.items()
-        if nid in handler.matched_signal_ids
-    ]
-
-    if len(rows) == 0:
-        logger.warning(f"    No traffic lights found in {osm_file}. This may indicate an issue with the OSM data or the extraction process.")
-        return pd.DataFrame(columns=["node_id", "x", "y", "direction"])
-
-    logger.info(f"    Found {len(rows)} traffic lights that belong to car roads in {osm_file}.")
-    return pd.DataFrame(rows, columns=["node_id", "x", "y", "direction"])
+    if context.config("add_traffic_lights"):
+        context.stage("data.osm.clean")
+        context.stage("matsim.scenario.network.convert_osm_pt2matsim")
 
 
 def execute(context):
-    # If not requested, do not proces traffic lights
+
+    # Read the same merged and corrected extract used by the network converter.
+
     if not context.config("add_traffic_lights"):
-        logger.info("Traffic lights not added, skipping.")
         return
-    
-    logger.info("Processing traffic lights...")
-    # If osm_file is not a list, convert it to a list (generalize for single file or multiple files)
-    osm_files = context.config("osm_file")
-    if not isinstance(osm_files,list):
-        osm_files = [osm_files]
-    
-    # Ensure all osm files are correctly formatted with the data path
-    osm_files = ['%s/osm/%s' % (context.config("data_path"), i) for i in osm_files]
-    
-    # Process each osm file to add traffic lights
-    processes = min(len(osm_files), 2)  # Limit to 2 processes to avoid overloading the system
-    
-    # define the output path
-    output_path = "%s/traffic_lights.shp" % context.path()
+    network_path, _ = context.stage("matsim.scenario.network.convert_osm_pt2matsim")
+    signals, ways = read_signals(context.stage("data.osm.clean"), road_way_ids(network_path))
 
-    mp_ctx = get_context("spawn")
-    with mp_ctx.Pool(processes=processes, maxtasksperchild=1) as pool:
-        # lower overhead than apply_async list
-        results = pool.imap_unordered(read_file, osm_files, chunksize=1)
-        df = [res for res in context.progress(results, total=len(osm_files),
-                                              label=f"Processing OSM files for traffic lights ({processes} parallel processes) ...")]
+    # Write one point per signal and keep the node order of its car or bus ways.
 
-    logger.info(f"  -> Total number of traffic lights is: {sum(len(dfi) for dfi in df)}")
+    output = Path(context.path())
+    signals.to_file(output / "traffic_lights.gpkg", layer="signals", index=False)
+    (output / "signal_ways.json").write_text(json.dumps(ways), encoding="utf-8")
+    logger.info("Extracted %d OSM signal nodes and %d associated car or bus ways.", len(signals), len(ways))
+    return {"signals": str(output / "traffic_lights.gpkg"), "ways": str(output / "signal_ways.json")}
 
-    # Merge all traffic lights into a single GeoDataFrame
-    if df:
-        df = pd.concat(df, ignore_index=True)
-        df["node_id"] = df["node_id"].astype(str)  # Ensure node_id is string for consistency
-        df = df.drop_duplicates(subset=["node_id", "x", "y"])
-        df = gpd.GeoDataFrame(df, geometry=gpd.points_from_xy(df.x, df.y), crs='EPSG:4326')
-        df = df.to_crs(epsg=2056)
-        logger.info(f"  -> Number of unique traffic lights after merging is: {len(df)}.")
 
-        if len(osm_files)>1:
-            # only keep the traffic lights located in the interest area
-            region = get_region(context)["geometry"].iloc[0]
-            minx, miny, maxx, maxy = region.bounds
-            df = df.cx[minx:maxx, miny:maxy]
-            df = df[df.geometry.within(region)].reset_index(drop=True)
-            logger.info(f"  -> Number of traffic lights within the region of interest is: {len(df)}.")
+def road_way_ids(network_path):
+    """Use pt2matsim's car and bus access as the source of eligible OSM ways."""
+    ways = set()
+    with xopen(network_path, "rb") as stream:
+        for _, element in etree.iterparse(stream, tag=("node", "link"), resolve_entities=False,
+                                          no_network=True, huge_tree=True):
+            if element.tag == "link" and SIGNAL_ROAD_MODES.intersection(element.get("modes", "").split(",")):
+                way_id = element.findtext("attributes/attribute[@name='osm:way:id']")
+                if way_id:
+                    ways.add(way_id)
+            element.getparent().remove(element)
+    return ways
 
-        # Save the traffic lights to a file
-        df.to_file(output_path)
-        
-        logger.info(f"    Traffic lights saved to {output_path}.")
 
-    return output_path
+def read_signals(osm_path, road_ways):
+    rows, ways, eligible_nodes = {}, {}, set()
+
+    # Scan nodes first, including when an XML input groups objects differently.
+
+    for node in osmium.FileProcessor(str(osm_path), entities=osmium.osm.NODE):
+        if node.tags.get("highway") == "traffic_signals" and node.location.valid():
+            rows[node.id] = {
+                "node_id": str(node.id),
+                "direction": node.tags.get("traffic_signals:direction") or node.tags.get("direction"),
+                "x": node.location.lon,
+                "y": node.location.lat,
+            }
+
+    if rows:
+        for way in osmium.FileProcessor(str(osm_path), entities=osmium.osm.WAY):
+            way_id = str(way.id)
+            if way_id not in road_ways:
+                continue
+            refs = [node.ref for node in way.nodes]
+            signal_ids = rows.keys() & refs
+            if not signal_ids:
+                continue
+            ways[way_id] = refs
+            eligible_nodes.update(signal_ids)
+
+    points = pd.DataFrame((row for node_id, row in rows.items() if node_id in eligible_nodes),
+                          columns=["node_id", "direction", "x", "y"])
+    signals = gpd.GeoDataFrame(points[["node_id", "direction"]],
+                               geometry=gpd.points_from_xy(points.x, points.y), crs=4326)
+    return signals.to_crs(2056), ways
