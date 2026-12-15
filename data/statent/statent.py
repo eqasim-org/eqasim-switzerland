@@ -50,8 +50,9 @@ def read_statent(data_path):
                   "number_employees_fte", "statent_year"]
 
     df["noga"] = df["noga"].astype(str)
-    # Preserve the updated base branch's canonical destination IDs. The source
-    # enterprise ID groups sites; the source local ID identifies each establishment.
+    # Canonical destination IDs: the plain source local ID, which identifies each
+    # establishment (the source enterprise ID groups sites). eqasim-france writes the
+    # same IDs (data/locations_CH/statent/statent.py), so its facilities merge by ID.
     df["enterprise_id"] = "CH_STATENT_" + df["statent_local_id"].astype(str)
 
     df.loc[df["noga"].str.startswith("851"), "education_type"] = "kindergarten"
