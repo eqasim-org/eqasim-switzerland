@@ -249,5 +249,5 @@ def execute(context):
 
 
 def validate(context):
-    return implementation_token(__file__, active_modes.__file__, routing_exports.__file__,
+    return implementation_token(__file__, config_tools.__file__, active_modes.__file__, routing_exports.__file__,
                                 Path(__file__).with_name("ConfigureActiveModes.java"))

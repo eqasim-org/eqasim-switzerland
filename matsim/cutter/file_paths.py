@@ -1,7 +1,7 @@
 """Paths to files copied into a cut scenario; no config parsing or copying."""
 from pathlib import Path
 
-from matsim.config.tools import TABLE_FILES
+from matsim.config.tools import PT_PRICING_FILES, PT_PRICING_DIRECTORY, pt_pricing_paths
 
 
 def simulation_root(context):
@@ -24,7 +24,7 @@ class FilePaths:
                 "geometry": ("*detailed_network.csv", "*network_geometry.csv"),
                 "counts": ("network_calibration_files/target_counts.csv",),
                 "travel_times": ("network_calibration_files/target_travel_times.csv",),
-            }.get(name, (name,))
+            }.get(name, (f"{PT_PRICING_DIRECTORY}/{name}", name) if name in PT_PRICING_FILES.values() else (name,))
             for pattern in patterns:
                 matches = sorted(p for p in self.root.glob(pattern) if p.is_file())
                 if len(matches) == 1:
@@ -37,21 +37,18 @@ class FilePaths:
 
         if name in ("dmc_parameters.yml", "cost_parameters.yml"):
             return str(Path(self.context.path("matsim.simulation.prepare")) / name)
+        if name in PT_PRICING_FILES.values():
+            parameter = next(key for key, filename in PT_PRICING_FILES.items() if filename == name)
+            return str(pt_pricing_paths(self.context.stage("data.pt_pricing.pt_pricing"))[parameter])
         stages = {
             "global_shares": ("data.microcensus.shares", 0),
             "cantonal_shares": ("data.microcensus.shares", 1),
-            "SBB_all_distances.csv": ("data.pt_pricing.pt_pricing", 0),
-            "gtfs_zones.csv": ("data.pt_pricing.pt_pricing", 1),
-            "pricingDescription.xml": ("data.pt_pricing.pt_pricing", 2),
-            **{filename: ("data.pt_pricing.pt_pricing", (3, name)) for name, filename in TABLE_FILES.items()},
             "geometry": ("matsim.scenario.network.final", "geometry"),
             "counts": ("analysis.counts.target", None),
             "travel_times": ("analysis.travel_times.APIs.target", None),
         }
         stage, key = stages[name]
         result = self.context.stage(stage)
-        if isinstance(key, tuple):   # a path in a dict of the result (the tables for eqasim-java of data.pt_pricing.pt_pricing)
-            return result[key[0]][key[1]]
         return result if key is None else result[key]
 
     def regions(self, kind):

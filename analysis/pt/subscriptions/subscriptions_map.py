@@ -103,9 +103,8 @@ def execute(context):
     # Load the stops of the timetable, with their fare zones and the labels of the lines priced by origin and destination.
 
     stops = read_stops("%s/output/stops.txt" % context.path("data.gtfs.cleaned"))
-    # gtfs_zones.csv and od_stops.csv are in the cache folder of data.pt_pricing.pt_pricing (the paths it returns are
-    # absolute, those of the machine that ran it)
-    pricing_path = context.path("data.pt_pricing.pt_pricing")
+    # The pricing stage returns its complete tPricing bundle directory.
+    pricing_path = context.stage("data.pt_pricing.pt_pricing")
     zones_path = os.path.join(pricing_path, "gtfs_zones.csv")
     od_stops_path = os.path.join(pricing_path, "od_stops.csv")
 

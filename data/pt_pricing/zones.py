@@ -20,6 +20,7 @@ listed in several zones (Pougny: 240 and 250) is split by the nearest of its sto
 
 The polygons are in the Swiss projection (LV95, EPSG:2056). Ported from gtfs_router/zones.py of the Swiss PT explorer.
 """
+from matsim.config.tools import pt_pricing_paths
 import html
 import logging
 import re
@@ -74,7 +75,7 @@ def execute(context):
 
     # Load the stops with one zone in a network, and the stops at the border of zones (several zones in the same network).
 
-    zones_path = context.stage("data.pt_pricing.pt_pricing")[1]
+    zones_path = pt_pricing_paths(context.stage("data.pt_pricing.pt_pricing"))["ptZonesFilePath"]
     zones_by_stop = read_stop_zones(zones_path)
     stops = read_stops(f"{context.path('data.gtfs.cleaned')}/output/stops.txt")
 

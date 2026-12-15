@@ -161,7 +161,7 @@ def routing_tools(context):
     tracks = build_tracks(net, data_file("pt_zones_lines_file"), zones, zones_path, schedule_path, network_path, cache_dir = context.path(),
                           french_lines_path = french_lines)
     foreign = [data_file("pt_zones_foreign_communes_file"), data_file("pt_zones_foreign_zones_file")]
-    pricing = Pricing(context.path("data.pt_pricing.pt_pricing"), tracks = tracks)
+    pricing = Pricing(context.stage("data.pt_pricing.pt_pricing"), tracks = tracks)
     rows = foreign_stop_zones(net, tracks.zones, *foreign)
     added = pricing.add_stop_zones(zip(rows["stop_id"], rows["network"], rows["zone"]))
     logger.info(f"Zones of the stops abroad: {added} stops of {len(rows)} in the listed communes given the zone of their commune")

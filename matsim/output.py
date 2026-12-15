@@ -4,7 +4,11 @@ import glob
 from pathlib import Path
 from xopen import xopen
 from matsim.config import active_modes
-from matsim.config.tools import change_params, get_regions_path, resolve_output_file, scenario_input_parameters, read_config
+from matsim.config.tools import (
+    PT_PRICING_MODULE, copy_scenario_pt_pricing, add_pt_pricing_module,
+    change_params, get_regions_path, resolve_output_file, scenario_input_parameters,
+    read_config,
+)
 from synthesis.prepared.tables import implementation_token
 
 def configure(context):
@@ -60,9 +64,6 @@ def execute(context):
         "%scantonal_mode_shares.csv" % context.config("output_prefix"),
         "dmc_parameters.yml",
         "cost_parameters.yml",
-        "SBB_all_distances.csv",
-        "gtfs_zones.csv",
-        "pricingDescription.xml"
     ]
     
     if context.config("export_detailed_network"):
@@ -84,6 +85,7 @@ def execute(context):
     
     # Copy results while preserving the simulation stage's cached files.
     path_to_results =  "%s/simulation_output" % context.path("matsim.simulation.run")
+    copy_scenario_pt_pricing(Path(path_to_results) / "output_config.xml", target_path, source_path)
     new_path_to_results = "%s/%s" % (target_path, context.config("simulation_directory"))
     shutil.copytree(path_to_results, new_path_to_results)
 
@@ -129,10 +131,10 @@ def execute(context):
                              if os.path.isfile(os.path.join(target_path, "network_calibration_files/target_travel_times.csv")) else ""),
                             ("eqasim:networkParameters.costCalibration.regionsFile",get_regions_path(target_path, kind="penalty")),
                             ("eqasim:networkParameters.freespeedCalibration.regionsFile",get_regions_path(target_path, kind="freespeed")),
-                            ("ptZones.ptZonesFilePath", "gtfs_zones.csv"),
-                            ("ptZones.sbbDistancesPath", "SBB_all_distances.csv"),
-                            ("ptZones.pricingDescriptionPath", "pricingDescription.xml")
                             ] )
+
+    add_pt_pricing_module(config_file, local=True)
+    add_pt_pricing_module(output_config, Path(".."))
 
     # copy contract information
     contracts_path = context.stage("contracts.contracts")
@@ -160,7 +162,8 @@ def execute(context):
 
 
 def validate(context):
-    return implementation_token(__file__, active_modes.__file__)
+    from matsim.config import tools
+    return implementation_token(__file__, tools.__file__, active_modes.__file__)
 
 
 
@@ -244,3 +247,10 @@ def prepare_regional_model(directory, prefix):
         "eqasim:networkParameters.activate": True,
         "eqasim:networkParameters.calibrate": "",
     }, create=True)
+
+    # Keep the completed regional export portable, including its result config.
+
+    if read_config(config_path).find(f"module[@name='{PT_PRICING_MODULE}']") is not None:
+        copy_scenario_pt_pricing(config_path, directory)
+        add_pt_pricing_module(config_path, local=True)
+        add_pt_pricing_module(results / "output_config.xml", Path(".."))

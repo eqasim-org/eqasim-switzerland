@@ -4,8 +4,9 @@ import re
 import glob
 from numbers import Integral, Real
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse, unquote
 import shutil
+import tempfile
 import os.path
 import pandas as pd
 import gzip
@@ -20,10 +21,11 @@ FALSE_VALUES = frozenset({"0", "false", "f", "no", "n", "off", ""})
 # The config module of the PT pricing (SwissPtPricingConfigGroup in eqasim-java), and its former name: read_config
 # renames a ptZones module of an older config, which Java still reads with a warning
 PT_PRICING_MODULE = "ptPricing"
+PT_PRICING_DIRECTORY = "tPricing"
 LEGACY_PT_PRICING_MODULE = "ptZones"
 # The PT pricing inputs of a scenario (data.pt_pricing.pt_pricing), by their parameter of the ptPricing module: the
 # fare zones of the stops, the SBB distances, the fare description and the Léman Pass tables (see
-# utils.gtfs_router.lemanpass.write_java_tables), all next to the config
+# utils.gtfs_router.lemanpass.write_java_tables), all inside the scenario tPricing folder
 # The parameter of each Léman Pass table (the names of the tables are those of LEMANPASS_FILES)
 LEMANPASS_PARAMETERS = {
     "products": "lemanPassProductsPath",
@@ -222,8 +224,8 @@ def add_SBBPT_module(config_path):
 
 
 def add_pt_pricing_module(config_path, directory=None, *, local=False):
-    """Point the ptPricing module to the PT pricing inputs (PT_PRICING_FILES) in directory, or next to the config."""
-    directory = Path(directory) if directory is not None and not local else Path()
+    """Point the ptPricing module to the PT pricing inputs (PT_PRICING_FILES) in directory, or inside tPricing next to the config."""
+    directory = (Path(directory) if directory is not None and not local else Path()) / PT_PRICING_DIRECTORY
     change_params(config_path, {f"{PT_PRICING_MODULE}.{parameter}": str(directory / filename)
                                 for parameter, filename in PT_PRICING_FILES.items()}, create=True)
 
@@ -235,17 +237,99 @@ def write_empty_pricing_tables(directory):
         pd.DataFrame(columns=PRICING_TABLE_COLUMNS[name]).to_csv(os.path.join(directory, filename), index=False)
 
 
-def copy_pt_pricing_files(pt_pricing, directory):
-    """Copy the PT pricing inputs (the result of data.pt_pricing.pt_pricing) into directory, under the names of
-    PT_PRICING_FILES."""
-    sbb_path, zones_path, pricing_path, table_paths = pt_pricing
-    sources = {"ptZonesFilePath": zones_path, "sbbDistancesPath": sbb_path, "pricingDescriptionPath": pricing_path,
-               **{TABLE_PARAMETERS[name]: path for name, path in table_paths.items()}}
-    write_empty_pricing_tables(directory)   # replaced below; kept for a result written before these tables
+def pt_pricing_paths(pricing):
+    """Resolve the folder contract, accepting older cached stage tuples on read."""
+    if isinstance(pricing, (str, os.PathLike)):
+        folder = Path(pricing)
+        if (folder / PT_PRICING_DIRECTORY).is_dir():
+            folder = folder / PT_PRICING_DIRECTORY
+        return {parameter: folder / filename for parameter, filename in PT_PRICING_FILES.items()}
+    sbb, zones, description, tables = pricing
+    return {"sbbDistancesPath": Path(sbb), "ptZonesFilePath": Path(zones),
+            "pricingDescriptionPath": Path(description),
+            **{TABLE_PARAMETERS[name]: Path(path) for name, path in tables.items()}}
+
+
+def copy_pt_pricing_files(pricing, directory):
+    """Copy a complete bundle to scenario/tPricing, without editing upstream inputs."""
+    destination = Path(directory) / PT_PRICING_DIRECTORY
+    sources = pt_pricing_paths(pricing)
+    if not isinstance(pricing, (str, os.PathLike)):
+        # Fill absent keys in older cached tuples without touching supplied files.
+        from utils.gtfs_router.lemanpass import write_java_tables
+        destination.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory() as temporary:
+            write_empty_pricing_tables(temporary)
+            write_java_tables(None, temporary)
+            for name, parameter in TABLE_PARAMETERS.items():
+                if parameter not in sources:
+                    target = destination / TABLE_FILES[name]
+                    shutil.copyfile(Path(temporary) / TABLE_FILES[name], target)
+                    sources[parameter] = target
+    missing = [str(sources.get(parameter, filename)) for parameter, filename in PT_PRICING_FILES.items()
+               if parameter not in sources or not sources[parameter].is_file()]
+    if missing:
+        raise FileNotFoundError(f"Incomplete PT pricing bundle: {missing}")
+    source = next(iter(sources.values())).parent
+    if isinstance(pricing, (str, os.PathLike)) and source.name == PT_PRICING_DIRECTORY:
+        if source.resolve() != destination.resolve():
+            shutil.copytree(source, destination, dirs_exist_ok=True)
+    else:
+        destination.mkdir(parents=True, exist_ok=True)
+        for parameter, filename in PT_PRICING_FILES.items():
+            if sources[parameter].resolve() != (destination / filename).resolve():
+                shutil.copyfile(sources[parameter], destination / filename)
+    return destination
+
+
+def scenario_pt_pricing_sources(config_path, base=None):
+    """Resolve every configured file without modifying the scenario or its cache."""
+    config_path = Path(config_path).resolve()
+    base = Path(base) if base is not None else config_path.parent
+    module = read_config(config_path).find(f"module[@name='{PT_PRICING_MODULE}']")
+    values = {} if module is None else {p.get('name'): p.get('value') for p in module.findall('param')}
+    sources = {}
     for parameter, filename in PT_PRICING_FILES.items():
-        if parameter not in sources and parameter in PRICING_TABLE_PARAMETERS.values():
-            continue
-        shutil.copy(sources[parameter], os.path.join(directory, filename))
+        value = values.get(parameter)
+        candidates = []
+        if value and value != 'null':
+            parsed = urlparse(value)
+            path = Path(unquote(parsed.path)) if parsed.scheme == 'file' else Path(value)
+            candidates.append(path if path.is_absolute() else config_path.parent / path)
+            if not path.is_absolute():
+                candidates.append(base / path)
+        candidates += [base / PT_PRICING_DIRECTORY / filename, base / filename]
+        source = next((p for p in candidates if p.is_file()), None)
+        if source is None and (value not in (None, '', 'null') or filename not in TABLE_FILES.values()):
+            raise FileNotFoundError(f"Missing PT pricing input {parameter}: {candidates}")
+        sources[parameter] = source
+    return sources
+
+
+def copy_scenario_pt_pricing(config_path, directory, base=None):
+    """Collect every configured pricing input, including legacy flat scenarios.
+
+    Explicit missing inputs fail; only tables absent from older configs receive
+    header-only defaults. All paths in new configs point to the copied bundle.
+    """
+    sources = scenario_pt_pricing_sources(config_path, base)
+    folders = {source.parent.resolve() for source in sources.values() if source is not None}
+    if len(folders) == 1 and next(iter(folders)).name == PT_PRICING_DIRECTORY and all(source is not None and source.name == PT_PRICING_FILES[parameter]
+                                  for parameter, source in sources.items()):
+        return copy_pt_pricing_files(next(iter(folders)), directory)
+    destination = Path(directory) / PT_PRICING_DIRECTORY
+    destination.mkdir(parents=True, exist_ok=True)
+    # Legacy configs predate the optional fare tables. Generate only missing defaults.
+    from utils.gtfs_router.lemanpass import write_java_tables
+    with tempfile.TemporaryDirectory() as temporary:
+        write_empty_pricing_tables(temporary)
+        write_java_tables(None, temporary)
+        for parameter, filename in PT_PRICING_FILES.items():
+            source = sources[parameter] or Path(temporary) / filename
+            target = destination / filename
+            if source.resolve() != target.resolve():
+                shutil.copyfile(source, target)
+    return destination
 
 
 def adjust_pt_routing_parameters(config_path, parameters):

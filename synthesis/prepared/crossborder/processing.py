@@ -89,9 +89,7 @@ def route(context, source, directory, final, population, facilities):
     households, vehicles = bridge.write_auxiliary(context, source, directory)
     for src, name in zip(context.stage("dmc.parameter_files"), ("dmc_parameters.yml", "cost_parameters.yml")):
         shutil.copyfile(src, directory / name)
-    for src, name in zip(context.stage("data.pt_pricing.pt_pricing"),
-                         ("SBB_all_distances.csv", "gtfs_zones.csv", "pricingDescription.xml")):
-        shutil.copyfile(src, directory / name)
+    tools.copy_pt_pricing_files(context.stage("data.pt_pricing.pt_pricing"), directory)
     config = directory / "routing_config.xml"
     tools.copy_config(context.stage("matsim.config.config"), config)
     shared_config.adapt_for_routing(context, config, local=True)

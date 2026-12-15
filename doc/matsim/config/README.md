@@ -90,8 +90,8 @@ paths matching those copied files, so exported configs remain portable with
 gzip, Zstandard or mixed inputs. Simulation completion checks use the same
 resolver.
 
-The cutter also resolves the mode/cost parameter YAML and three PT-pricing
-inputs to absolute source paths **before** Java starts. Its injector reads these
+The cutter also resolves the mode/cost parameter YAML and all eight PT-pricing
+inputs to absolute local paths **before** Java starts. Its injector reads these
 files during cutting, even though calibration is disabled. Files copied later
 by `matsim.cutter.scenario` cannot satisfy this earlier initialization. The
 source config stays unchanged; only the consuming cutter's local config is
@@ -116,7 +116,7 @@ building the scenario network; existing simulation results are not rewritten.
 
 Preparation uses `adapt_for_routing(..., local=True)` before population routing,
 then `adapt_for_simulation(..., local=True)` once routing and validation finish.
-The `local` option uses filenames beside the config for pricing and DMC inputs,
+The `local` option uses `tPricing/<filename>` for pricing and filenames beside the config for DMC inputs,
 and the configured prefix for cantonal mode shares. Simulation settings copy
 count targets, travel-time targets and special-region files into
 `network_calibration_files/` once and reference them with relative paths.
@@ -186,3 +186,22 @@ configuration has one shared generator. Testing PT parameter calibration also
 requires an explicit `eqasim_commit`: the existing main and calibration runtime
 stages declare different defaults for that option. The graph checks pin this
 option consistently; this refactor does not change the runtime JAR versions.
+
+### PT pricing bundle
+
+`data.pt_pricing.pt_pricing` returns the path of its `tPricing/` directory.
+Preparation, PT routing, cross-border routing, cutting and export copy that
+complete bundle. It contains `SBB_all_distances.csv`, `gtfs_zones.csv`,
+`pricingDescription.xml`, `lemanpass_products.csv`, `lemanpass_stations.csv`,
+`od_stops.csv`, `od_fares.csv` and `pt_routes.csv`.
+
+Every generated `ptPricing` file parameter references this folder. Exported
+scenario configs use `tPricing/<filename>`; configs inside `simulation_output/`
+use `../tPricing/<filename>`. Cutting creates its own bundle before Java starts
+and copies it into the assembled regional scenario. Upstream caches are read-only.
+
+Older flat scenarios and cached tuple results remain readable. Missing optional
+tables receive header-only defaults only when the older config does not specify
+them. A configured missing file or an incomplete new bundle raises an error,
+rather than silently disabling fares. Subscription-zone processing and the
+subscription map now use the stage's returned pricing directory.

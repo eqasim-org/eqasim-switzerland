@@ -4,7 +4,6 @@ import os.path
 from pathlib import Path
 import matsim.runtime.eqasim as eqasim
 from matsim.config import active_modes, tools as config_tools
-from utils.gtfs_router.lemanpass import write_java_tables as write_lemanpass_tables
 from matsim.config.tools import change_params, resolve_output_file
 from synthesis.prepared.tables import implementation_token
 from .file_paths import FilePaths, simulation_root
@@ -13,9 +12,6 @@ from .file_paths import FilePaths, simulation_root
 SUPPORTING_INPUTS = {
     "eqasim.modeParametersPath": "dmc_parameters.yml",
     "eqasim.costParametersPath": "cost_parameters.yml",
-    **{f"{config_tools.PT_PRICING_MODULE}.{parameter}": filename
-       for parameter, filename in config_tools.PT_PRICING_FILES.items()
-       if filename not in config_tools.TABLE_FILES.values()},
 }
 
 
@@ -75,26 +71,15 @@ def execute(context):
     # The Java cutter builds the mode-choice/pricing injector before scenario assembly.
 
     files = FilePaths(context)
-    # Old exported scenarios may lack the new optional fare tables. Write empty
-    # fallbacks locally; never modify the supplied parent scenario or its cache.
-    pricing_fallback = Path(context.path()) / "pricing_inputs"
-    pricing_fallback.mkdir(exist_ok=True)
-    write_lemanpass_tables(None, pricing_fallback)
-    config_tools.write_empty_pricing_tables(pricing_fallback)
-    optional_pricing = set(config_tools.TABLE_FILES.values())
-    optional_inputs = {f"{config_tools.PT_PRICING_MODULE}.{parameter}": filename
-                       for parameter, filename in config_tools.PT_PRICING_FILES.items()
-                       if filename in optional_pricing}
-    for parameter, name in {**SUPPORTING_INPUTS, **optional_inputs}.items():
-        try:
-            source = Path(files.get(name)).resolve()
-        except (FileNotFoundError, KeyError):
-            if name not in optional_pricing:
-                raise
-            source = pricing_fallback / name
+    for parameter, name in SUPPORTING_INPUTS.items():
+        source = Path(files.get(name)).resolve()
         if not source.is_file():
             raise FileNotFoundError(f"Missing cutter supporting input {parameter}: {source}")
         simulation_inputs[parameter] = str(source)
+    pricing = config_tools.copy_scenario_pt_pricing(
+        config_path, context.path(), Path(files.get("dmc_parameters.yml")).parent)
+    simulation_inputs.update({f"{config_tools.PT_PRICING_MODULE}.{parameter}": str(pricing.resolve() / filename)
+                              for parameter, filename in config_tools.PT_PRICING_FILES.items()})
     routing_inputs = active_modes.read_inputs(config_path, Path(files.get("dmc_parameters.yml")).parent)
     simulation_inputs.update(active_modes.file_parameters(routing_inputs))
 
@@ -142,6 +127,10 @@ def execute(context):
         local_routing = active_modes.copy_scenario_files(routing_inputs, output_path)
         config = Path(output_path) / f"{context.config('extent_prefix')}config.xml"
         change_params(config, local_routing, create=True)
+    config = Path(output_path) / f"{context.config('extent_prefix')}config.xml"
+    if config.is_file():
+        config_tools.copy_pt_pricing_files(pricing, output_path)
+        config_tools.add_pt_pricing_module(config, local=True)
     return output_path
 
 
@@ -157,12 +146,15 @@ def cutter_version(context):
 
 
 def validate(context):
-    token = implementation_token(__file__, active_modes.__file__)
+    token = implementation_token(__file__, config_tools.__file__, active_modes.__file__,
+                                 Path(__file__).with_name("file_paths.py"))
     if not (context.config("extent_path") and context.config("extent_prefix") and context.config("cutter.scenario_path")):
         return token
     root = Path(context.config("cutter.scenario_path")).expanduser().resolve()
     config = root / "simulation_output" / "output_config.xml"
     paths = active_modes.scenario_files(active_modes.read_inputs(config, root))
+    paths.update({f"pricing:{key}": path for key, path in
+                  config_tools.scenario_pt_pricing_sources(config, root).items() if path is not None})
     files = []
     for path in paths.values():
         stat = path.stat()

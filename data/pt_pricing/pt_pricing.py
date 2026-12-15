@@ -36,10 +36,10 @@ described in utils.gtfs_router.lemanpass.write_java_tables: lemanpass_products.c
 places and its prices) and lemanpass_stations.csv (the stops of each station). The zone of each station is that of its stops in gtfs_zones.csv,
 the stops abroad included. Without the fare table, the tables have only their header (no Léman Pass).
 
-The stage returns (SBB_all_distances.csv, gtfs_zones.csv, pricingDescription.xml, {name: path of a table for
-eqasim-java}): the Léman Pass tables (the names of utils.gtfs_router.lemanpass.JAVA_FILES), od_stops, od_fares and
-routes (matsim.config.tools.PRICING_TABLE_FILES).
+The stage returns the path of its tPricing folder, containing all eight inputs for Java and Python.
 """
+from matsim.config.tools import PT_PRICING_DIRECTORY
+from pathlib import Path
 import csv
 import logging
 import os
@@ -95,6 +95,11 @@ def configure(context):
 
 def execute(context):
 
+    # Keep the complete Java/Python pricing bundle in one portable folder.
+
+    pricing_directory = Path(context.path()) / PT_PRICING_DIRECTORY
+    pricing_directory.mkdir(parents=True, exist_ok=True)
+
     # Copy or generate the pricing inputs.
 
     data_path         = context.config("data_path")
@@ -104,7 +109,7 @@ def execute(context):
     if not pt_pricing_option:
         for name in ("SBB_all_distances.csv", "gtfs_zones.csv", "pricingDescription.xml"):
             source = input_file(inputs_path, name)
-            shutil.copy(source, os.path.join(context.path(), name))
+            shutil.copy(source, os.path.join(str(pricing_directory), name))
             logger.info(f"Pricing input copied: {source}")
 
     else:
@@ -112,14 +117,14 @@ def execute(context):
         authorities   = context.stage("data.pt_pricing.t651.process_all_authorities")
 
         # TODO create the stages that create the pricing description xml file
-        shutil.copy(f"{inputs_path}/pricingDescription.xml", context.path())
+        shutil.copy(f"{inputs_path}/pricingDescription.xml", str(pricing_directory))
 
-        sbb_distances.to_csv(f"{context.path()}/SBB_all_distances.csv", index=False)
-        authorities.to_csv(f"{context.path()}/gtfs_zones.csv", index=False)
+        sbb_distances.to_csv(f"{str(pricing_directory)}/SBB_all_distances.csv", index=False)
+        authorities.to_csv(f"{str(pricing_directory)}/gtfs_zones.csv", index=False)
 
-    sbb_path     = f"{context.path()}/SBB_all_distances.csv"
-    zones_path   = f"{context.path()}/gtfs_zones.csv"
-    pricing_path = f"{context.path()}/pricingDescription.xml"
+    sbb_path     = f"{str(pricing_directory)}/SBB_all_distances.csv"
+    zones_path   = f"{str(pricing_directory)}/gtfs_zones.csv"
+    pricing_path = f"{str(pricing_directory)}/pricingDescription.xml"
 
     # Check that the stop ids of the feed are found in gtfs_zones.csv, and add the feed stops it does not find (by their
     # id or their station, as Python and Java look them up) with the zones of their station. Existing rows are kept.
@@ -181,14 +186,14 @@ def execute(context):
     # fare classes in pricingDescription.xml, and the classes of the pairs of stops of the feed in od_fares.csv and od_stops.csv.
 
     if os.path.exists(os.path.join(inputs_path, haute_savoie.GRID_FILE)) and os.path.exists(communes_path):
-        od_stops, od_pairs = haute_savoie.write_inputs(context.path(), inputs_path, feed_path, communes_path)
+        od_stops, od_pairs = haute_savoie.write_inputs(str(pricing_directory), inputs_path, feed_path, communes_path)
         logger.info(f"Lines priced by origin and destination: {od_stops} stops and {od_pairs} pairs of labels")
     else:
         logger.warning(f"Lines priced by origin and destination: none without {os.path.join(inputs_path, haute_savoie.GRID_FILE)} "
                        f"and {communes_path}")
     for name, columns in ((OD_STOPS_FILE, ["route_id", "line", "stop_id", "label"]), (OD_FARES_FILE, ["line", "from_label", "to_label", "fare_class"])):
-        if not os.path.exists(os.path.join(context.path(), name)):
-            pd.DataFrame(columns = columns).to_csv(os.path.join(context.path(), name), index = False)   # none: header only
+        if not os.path.exists(os.path.join(str(pricing_directory), name)):
+            pd.DataFrame(columns = columns).to_csv(os.path.join(str(pricing_directory), name), index = False)   # none: header only
     distance_fares = DistanceFares.read(pricing_path)
     logger.info("Fares by distance: " + (", ".join(f.name for f in distance_fares.fares) if distance_fares else "none"))
 
@@ -208,18 +213,16 @@ def execute(context):
 
     # Write the Léman Pass fares as flat tables for eqasim-java.
 
-    lemanpass_paths = write_lemanpass(lemanpass_folder(context), stops, context.path())
+    write_lemanpass(lemanpass_folder(context), stops, str(pricing_directory))
 
     # Write the routes of the feed for eqasim-java: the fares by operator and by distance match their name, mode and agency.
 
-    routes_path = os.path.join(context.path(), ROUTES_FILE)
+    routes_path = os.path.join(str(pricing_directory), ROUTES_FILE)
     logger.info(f"Routes of the feed for eqasim-java: {write_route_table(feed_path, routes_path)}")
 
     # Return the paths of the pricing inputs.
 
-    tables = {**lemanpass_paths, "od_stops": os.path.join(context.path(), OD_STOPS_FILE),
-              "od_fares": os.path.join(context.path(), OD_FARES_FILE), "routes": routes_path}
-    return sbb_path, zones_path, pricing_path, tables
+    return str(pricing_directory)
 
 
 def validate(context):

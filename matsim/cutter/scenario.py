@@ -1,5 +1,6 @@
 """Assemble a runnable regional scenario from the cutter's raw output."""
 import os
+from pathlib import Path
 import shutil
 import glob
 import logging
@@ -7,7 +8,6 @@ from matsim.config.tools import change_params, get_regions_path, resolve_output_
 from .cutter_tools import cut_csv_to_region, cut_csv_to_network, cut_and_save_network_geometry
 import matsim.config.tools as config_tools
 from .file_paths import FilePaths, simulation_root
-from utils.gtfs_router.lemanpass import JAVA_FILES as LEMANPASS_FILES, write_java_tables as write_lemanpass_tables
 
 logger = logging.getLogger("synpp")
 
@@ -84,17 +84,10 @@ def execute(context):
         shutil.copy(global_shares_output_path, f"{output_path}/global_target_mode_shares.csv" )
     shutil.copy(cantonal_shares_output_path, f"{output_path}/cantonal_target_mode_shares.csv" )
 
-    # 3. pricing parameters (empty Léman Pass and other tables first, replaced by those of the source when it has them)
-    write_lemanpass_tables(None, output_path)
-    config_tools.write_empty_pricing_tables(output_path)
-    optional = set(LEMANPASS_FILES.values()) | set(config_tools.PRICING_TABLE_FILES.values())
-    for filename in config_tools.PT_PRICING_FILES.values():
-        try:
-            shutil.copy(files.get(filename), f"{output_path}/{filename}")
-        except (FileNotFoundError, KeyError):
-            if filename not in optional:
-                raise
-            logger.warning(f"No {filename} in the source scenario: an empty table is used")
+    # Copy the complete pricing bundle already resolved for the Java cutter.
+
+    config_tools.copy_scenario_pt_pricing(
+        Path(cut_output) / f"{context.config('extent_prefix')}config.xml", output_path)
 
     # 4. calibration files (special regions and target files)
     calibrate_network, calibrate_disutilities, calibrate_freespeed, calibrate_agent_acs, calibrate_subpopulations = config_tools.get_network_cal_config_as_bool(context)
@@ -168,6 +161,12 @@ def execute(context):
                         ("eqasim:networkParameters.agentAscsCalibration.highCountWeight","1.1"),
                         ("eqasim:networkParameters.agentAscsCalibration.mediumCountWeight","1.05"),
                         ("eqasim:networkParameters.agentAscsCalibration.lowCountWeight","1.0"),
-                        *((f"{config_tools.PT_PRICING_MODULE}.{parameter}", filename) for parameter, filename in config_tools.PT_PRICING_FILES.items()),
+                        *((f"{config_tools.PT_PRICING_MODULE}.{parameter}", f"{config_tools.PT_PRICING_DIRECTORY}/{filename}") for parameter, filename in config_tools.PT_PRICING_FILES.items()),
                         ] )
     return output_path
+
+
+def validate(context):
+    """Track shared packaging helpers as well as scenario assembly."""
+    from synthesis.prepared.tables import implementation_token
+    return implementation_token(__file__, config_tools.__file__, Path(__file__).with_name("file_paths.py"))

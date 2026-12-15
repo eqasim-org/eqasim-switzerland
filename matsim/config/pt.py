@@ -85,3 +85,9 @@ def execute(context):
 
 
 
+
+
+def validate(context):
+    """Invalidate cached router scenarios when pricing/config helpers change."""
+    from synthesis.prepared.tables import implementation_token
+    return implementation_token(__file__, config_tools.__file__, shared_config.__file__)
