@@ -306,6 +306,10 @@ with the DIB count comparison in the selected simulation directory:
 - `routing_diagnostics.png`: nine panels showing transfers, average boardings
   per PT trip, mode-use shares, transfers/bus/rail/tram-metro boardings and total
   journey time by distance, and the underlying distance mix.
+- `trip_distance_distribution.png`: normalized distance-bin shares for the same
+  selected journeys, using person weights for microcensus. All distance-based
+  diagnostics use bins 0–2, 2–5, 5–10, 10–20 and 20+ km; the final bin retains
+  every journey of 20 km or more.
 - `destination_area_and_samples.png`: the polygon, counted stops and unweighted
   trip/respondent support by distance. These are sample sizes, not population totals.
 - `report.html`: figures, aggregate metrics with lower/upper 95% microcensus

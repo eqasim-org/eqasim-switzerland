@@ -14,8 +14,8 @@ import shapely
 
 from analysis.pt import dib_comparison, dib_routing_inputs as inputs
 
-DISTANCE_EDGES = [0, 2, 5, 10, 20, 50, np.inf]
-DISTANCE_LABELS = ['0–2', '2–5', '5–10', '10–20', '20–50', '50+']
+DISTANCE_EDGES = [0, 2, 5, 10, 20, np.inf]
+DISTANCE_LABELS = ['0–2', '2–5', '5–10', '10–20', '20+']
 MODE_LABELS = ['Bus', 'Tram / metro', 'Rail', 'Other PT']
 SOURCE_COLORS = {'Microcensus': dib_comparison.REFERENCE_COLOR, 'MATSim': dib_comparison.SIMULATED_COLOR}
 MEAN_METRICS = ['transfers', 'bus', 'tram_metro', 'rail', 'other_pt', 'travel_time_min', 'distance_km']
@@ -86,6 +86,7 @@ def execute_routing(context, authority):
                     comparison='Independent observed/simulated journeys, not paired routes for identical OD pairs')
     (output / 'routing_methods.json').write_text(json.dumps(metadata, indent=2))
     plot_dashboard(statistics, support, output / 'routing_diagnostics.png', authority, minimum)
+    plot_distance_distribution(support, output / 'trip_distance_distribution.png', authority)
     plot_area_and_support(stops, polygon, support, output / 'destination_area_and_samples.png', authority)
     write_report(output, statistics, support, standardized, metadata, authority)
     return dict(done=True, path=str(output))
@@ -300,6 +301,37 @@ def draw_distance_composition(ax, support):
     ax.set_title('I   Trip-distance composition', loc='left', fontsize=12, fontweight='bold', pad=15)
 
 
+def plot_distance_distribution(support, path, authority):
+    """Compare normalized distance frequencies for the exact selected cohorts."""
+    with plt.rc_context({'font.family': 'DejaVu Sans', 'font.size': 11,
+                         'axes.spines.top': False, 'axes.spines.right': False}):
+        fig, ax = plt.subplots(figsize=(11, 6))
+        positions = np.arange(len(DISTANCE_LABELS))
+        for offset, source in [(-.19, 'Microcensus'), (.19, 'MATSim')]:
+            table = support.loc[support.source.eq(source)].set_index('distance_band')
+            weights = table.reindex(DISTANCE_LABELS).weight_sum.fillna(0)
+            shares = weights / weights.sum()
+            label = 'Microcensus · person weighted' if source == 'Microcensus' else source
+            bars = ax.bar(positions + offset, shares, .36, color=SOURCE_COLORS[source], label=label)
+            ax.bar_label(bars, labels=[f'{value:.1%}' for value in shares], padding=4, fontsize=10)
+        ax.set_xticks(positions, DISTANCE_LABELS)
+        ax.set_xlabel('Euclidean OD distance (km)')
+        ax.set_ylabel('Share of selected PT trips')
+        ax.yaxis.set_major_formatter(PercentFormatter(1))
+        ax.set_ylim(0, ax.get_ylim()[1] * 1.18)
+        ax.grid(axis='y', color='#e2e8f0')
+        ax.set_axisbelow(True)
+        ax.legend(frameon=False)
+        ax.set_title(f'{authority} destination area · Trip-distance distribution',
+                     loc='left', fontsize=16, fontweight='bold', pad=20)
+        fig.text(.09, .025, 'Same selected destination area in both sources; Swiss residents aged 6+, main-mode PT.\n'
+                 'Shares are normalized within each source. The final bin includes all trips of 20 km or more.',
+                 fontsize=9, color='#475569')
+        fig.tight_layout(rect=(0, .09, 1, 1))
+        fig.savefig(path, dpi=180, facecolor='white')
+        plt.close(fig)
+
+
 def plot_area_and_support(stops, polygon, support, path, authority):
     fig, axes = plt.subplots(1, 2, figsize=(14, 6), gridspec_kw={'width_ratios': [1, 1.2]})
     gpd.GeoSeries([polygon], crs=2056).plot(ax=axes[0], color='#eff6ff', edgecolor='#2563eb', linewidth=1.5)
@@ -368,7 +400,12 @@ The same count-stop envelope selects destinations in both sources; origins are u
 <section><h2>Journey structure and distance</h2><img src="routing_diagnostics.png" alt="Nine-panel PT routing diagnostic">
 <p>All survey estimates use processed person weights. {interval}. Intervals are conditional on the empirical sample,
 not a reproduction of the full survey sampling design; zero observed use cannot establish a zero population share.
-MATSim is a simulated sample: no sampling interval is claimed for it. Full-population scaling cancels in per-trip means and shares.</p></section>
+MATSim is a simulated sample: no sampling interval is claimed for it. Full-population scaling cancels in per-trip means and shares.
+All distance-based diagnostics use a single final bin for trips of 20 km or more.</p></section>
+<section><h2>Selected trip-distance distribution</h2>
+<img src="trip_distance_distribution.png" alt="MATSim and person-weighted microcensus trip-distance shares">
+<p>Both distributions use the same destination-area selection as the routing diagnostics. Shares are normalized separately
+within each source, using microcensus person weights rather than raw survey trip counts.</p></section>
 <section><h2>Aggregate per-trip metrics</h2>{global_table.to_html(float_format=lambda x: f'{x:.3f}', na_rep='—', border=0)}
 <p>Microcensus confidence bounds are the 2.5th and 97.5th percentiles of the person-weighted respondent bootstrap.
 An em dash indicates an undefined interval when fewer than two respondents contribute.</p>

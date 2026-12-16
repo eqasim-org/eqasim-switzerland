@@ -104,7 +104,7 @@ def test_pt_updates_are_idempotent(base, pt_parameters):
     assert len(tree.findall("module[@name='ptPricing']")) == 1
     assert len(tree.findall("module[@name='swissRailRaptor']/parameterset")) == 81
     assert value(base, 'eqasim:raptor.travelTimeRail_u_h') == '-1.0'
-    assert value(base, 'ptPricing.ptZonesFilePath') == str(base.parent / 'gtfs_zones.csv')
+    assert value(base, 'ptPricing.ptZonesFilePath') == str(base.parent / 'tPricing/gtfs_zones.csv')
 
 
 @pytest.mark.parametrize('schedule', [False, True])
@@ -155,6 +155,10 @@ def stage_inputs(tmp_path, base, pt_parameters):
         with gzip.open(path, 'wt', encoding='utf-8') as stream:
             stream.write('person_id,trip_id,origin_facility_id,destination_facility_id,distance_m,travel_time_s\n')
         active_routes[mode] = str(path)
+    pricing = inputs/'tPricing'
+    pricing.mkdir()
+    for filename in tools.PT_PRICING_FILES.values():
+        (pricing/filename).write_text('fixture')
     return {
         'matsim.config.config': str(base),
         'matsim.scenario.network.final': {'network': files['network'], 'schedule': files['schedule'],
@@ -168,8 +172,7 @@ def stage_inputs(tmp_path, base, pt_parameters):
         'matsim.scenario.households': files['households'],
         'dmc.parameter_files': (files['mode.yml'], files['cost.yml']),
         'data.microcensus.shares': (files['global.csv'], files['cantonal.csv']),
-        'data.pt_pricing.pt_pricing': (files['sbb.csv'], files['zones.csv'], files['pricing.xml'],
-                                       {k: files['zones.csv'] for k in ('products', 'stations')}),
+        'data.pt_pricing.pt_pricing': str(pricing),
         'calibration.pt_routing.pt_routing_parameters': pt_parameters,
         'calibration.car_routing_vot.optimal_value': .73,
         'analysis.counts.target': files['counts.csv'],
@@ -221,7 +224,7 @@ def test_prepare_preserves_local_calibration_and_files(tmp_path, monkeypatch, ba
     assert value(result, 'custom.marker') == 'keep this'
     zones_path=value(result, 'ptPricing.ptZonesFilePath')
     assert not Path(zones_path).is_absolute()
-    assert (result.parent/zones_path).read_bytes()==Path(stages['data.pt_pricing.pt_pricing'][1]).read_bytes()
+    assert (result.parent/zones_path).read_bytes()==(Path(stages['data.pt_pricing.pt_pricing'])/'gtfs_zones.csv').read_bytes()
     assert 'matsim.scenario.network.final' in context.dependencies
     assert 'matsim.scenario.network.mapped' not in context.dependencies
     if active:
@@ -254,7 +257,7 @@ def test_pt_configs_copy_base_and_disable_population(tmp_path, monkeypatch, base
     for parameter in ('facilities.inputFacilitiesFile', 'households.inputFile', 'plans.inputPlansFile', 'vehicles.vehiclesFile'):
         assert value(result, parameter) == 'null'
     assert not tools.read_config(result).xpath("//parameterset[param[@name='subpopulation'][@value='freight']]")
-    assert value(result, 'ptPricing.ptZonesFilePath') == str(context.directory / 'gtfs_zones.csv')
+    assert value(result, 'ptPricing.ptZonesFilePath') == str(context.directory / 'tPricing/gtfs_zones.csv')
     assert value(result, 'eqasim:raptor.travelTimeRail_u_h') == '-1.0'
     assert 'calibration.pt_routing.pt_routing_parameters' in context.dependencies
     assert value(result, 'eqasim.routingDistanceUtility') == '0.73'
@@ -428,6 +431,8 @@ def test_prepare_writes_complete_simulation_config_and_run_only_launches(
     if not vdf:
         assert value(path, 'scoring.writeExperiencedPlans') == 'true'
     expected_arguments = ['--generateNetworkEvents', 'true'] if vdf else ['--preventwaitingtoentertraffic', 'y']
+    if not vdf:
+        expected_arguments += ['--useRustRouter', 'true']
     expected_arguments += ['--config:global.numberOfThreads','24']
     run_context = Context(tmp_path / 'launch', values={'threads':24,'use_vdf':vdf,
         'preventwaitingtoentertraffic':True}, stages={'matsim.simulation.prepare': simulation})
@@ -443,7 +448,7 @@ def test_prepare_writes_complete_simulation_config_and_run_only_launches(
     run.execute(run_context)
     main_class='org.eqasim.switzerland.ch_cmdp.RunVDFSimulation' if vdf else 'org.eqasim.switzerland.ch_cmdp.RunSimulation'
     assert calls == [(main_class, ['--config-path', path, *expected_arguments])]
-    assert set(run_context.values)=={'simulation_inputs_path','java_memory','threads','use_vdf','use_dsim','preventwaitingtoentertraffic'}
+    assert set(run_context.values)=={'simulation_inputs_path','java_memory','threads','use_vdf','use_dsim','use_rust_router','preventwaitingtoentertraffic'}
     assert Path(path).read_bytes() == snapshot
 
 

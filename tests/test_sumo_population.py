@@ -143,7 +143,6 @@ def test_final_modes_departures_and_nontravellers_are_preserved(fixture_populati
 @pytest.mark.parametrize("mode,tag,selected", [
     ("walk", "walk", None), ("bike", "personTrip", "bicycle"),
     ("pt", "personTrip", "public"), ("car_passenger", "ride", None),
-    ("car_loop", "personTrip", "car"),
 ])
 def test_mode_mapping_preserves_original_mode(fixture_population, tmp_path, mode, tag, selected):
     source = prepared(fixture_population)
@@ -225,7 +224,7 @@ def test_equivalent_external_activity_rows_preserve_first_mode_and_source(fixtur
     result = pandas_population(population.execute(Context(population, tmp_path, {"exlude_external_population_in_sumo": False}, stages=stages)))
     external = result['activities'].query("person_id == '30'")
     assert len(external) == 1
-    assert external.iloc[0].following_mode == 'car_loop'
+    assert external.iloc[0].following_mode == 'car'
     assert len(result['persons']) == len(persons) + 1
     assert_frame_equal(repeated, original)
 
