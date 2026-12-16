@@ -13,7 +13,7 @@
 <div class="row"><div><label>From hour</label><input id="from" type="number" min="0" max="24" value="0"></div><div><label>Until hour</label><input id="until" type="number" min="0" max="24" value="24"></div></div>
 <div class="row"><div><label>Min distance (km)</label><input id="dmin" type="number" min="0" value="0"></div><div><label>Max distance (km)</label><input id="dmax" type="number" min="0" placeholder="Any"></div></div>
 <p><button id="apply">Apply filters</button> <button id="reset">Clear route</button></p><div id="legend"></div><div class="ends"><span id="low">Faster / underestimated</span><span id="high">Slower / overestimated</span></div>
-<p class="small" id="explanation">Error = MATSim − reference. Click a cell to inspect trips and their directed MATSim routes.</p></div>
+<p class="small" id="explanation">Red = MATSim is slower (longer travel times than the reference). Blue = MATSim is faster (shorter travel times). Error = MATSim − reference. Click a cell to inspect its trips.</p></div>
 <div class="card"><h3>Selected comparisons</h3><div id="summary"></div><p id="coverage" class="small"></p></div>
 <div class="card"><h3>Error by location and departure hour</h3><p class="small">Twenty most-sampled cells. Colour shows mean signed error in minutes (±10 min scale); hover for sample size. Follows all trip filters.</p><div id="heatmap"></div></div>
 <div id="details"></div><div id="triplist"></div>
@@ -83,12 +83,13 @@ function apply(){busy.style.display='block';busy.textContent='Updating summaries
  const errors=selected.map(error),n=errors.length,over=errors.filter(x=>x>0).length,under=errors.filter(x=>x<0).length;
  $('summary').innerHTML=`<table>${[['Pairs',n.toLocaleString()],['Median signed error',fmt(median([...errors]))+' min'],['Median absolute error',fmt(median(errors.map(Math.abs)))+' min'],['Overestimated',fmt(n?100*over/n:NaN)+'%'],['Underestimated',fmt(n?100*under/n:NaN)+'%']].map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>`;
  const absolute=$('view').value!=='network'&&$('metric').value==='absolute',unit=$('view').value==='network'||['percent','balance'].includes($('metric').value)?'%':' min',max=+$('limit').value||10;
+ $('explanation').textContent=$('view').value==='network'?'Red = more traversing trips are slower in MATSim than in the reference; blue = more are faster. Colour = 100 × (overestimated − underestimated trips) / all selected traversing trips. This describes whole-route errors, not measured delay on this link.':absolute?'Absolute-error view: darker red means a larger discrepancy in either direction. It does not indicate whether MATSim is slower or faster.':$('metric').value==='balance'?'Red = more trips are slower in MATSim than in the reference; blue = more trips are faster. Colour shows the balance of trip counts, not the size of the time difference.':'Red = MATSim is slower (longer travel times than the reference). Blue = MATSim is faster (shorter travel times). Error = MATSim − reference. Click a cell to inspect its trips.';
  $('legend').style.background=absolute?'linear-gradient(90deg,#f7f7f7,#b2182b)':'linear-gradient(90deg,#2166ac,#f7f7f7,#b2182b)';
  $('low').textContent=absolute?'0'+unit:'−'+max+unit+' / underestimated';$('high').textContent='+'+max+unit+(absolute?' / absolute error':' / overestimated');
  heatmap();draw();
  }catch(e){$('summary').textContent='Could not update: '+e.message;console.error(e)}finally{busy.style.display='none'}},30)}
 $('apply').onclick=apply;$('reset').onclick=clearRoute;
-$('view').onchange=()=>{const net=$('view').value==='network';$('metric').disabled=net;$('limit').value=net?100:10;$('explanation').textContent=net?'Link colour = 100 × (overestimated − underestimated trips) / all selected traversing trips. Positive/red means more overestimation. This associates whole-trip errors with links; it does not locate their cause.':'Error = MATSim − reference. Click a cell to inspect trips and their directed MATSim routes.';apply()};
+$('view').onchange=()=>{const net=$('view').value==='network';$('metric').disabled=net;$('limit').value=net?100:10;apply()};
 $('metric').onchange=()=>{$('limit').value=['percent','balance'].includes($('metric').value)?100:10;apply()};
 (async()=>{try{
  const bytes=Uint8Array.from(atob('__PAYLOAD__'),c=>c.charCodeAt(0));D=JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
