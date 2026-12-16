@@ -163,7 +163,7 @@ def generate(context):
     notes = [
         "Only observation locations covered by the configured regional polygon are retained.",
         f"Plots, the interactive map and agreement metrics require BOTH observed and simulated daily flows to be strictly greater than {minimum:g} vehicles/day ({minimum / 24:g} vehicles/hour averaged over 24 hours). Excluded observations remain in comparison.csv with comparison_exclusion reasons. Matching coverage includes all regional observations.",
-        "Directional measurements use one directed edge; two-way measurements require an opposite pair. Declared one-way approaches with zero opposite counts use a single edge. Each edge includes ALL lanes: no per-lane division.",
+        "ASTRA sensor locations and reviewed branch definitions take priority over approximate station coordinates. All measured branches must match; lane sensors sharing one edge contribute its flow once. Reviewed footprints may include mainline and entry/exit branches. Other two-way observations require an opposite pair. Each edge includes ALL lanes: no per-lane division.",
         "Vaud direction 0 totals are not added to directions 1/2. Lausanne directional records are not also compared as combined totals.",
         "SUMO flow = entered + departed per edge, over 00:00–24:00 by default. This is an edge-entry approximation, not an exact detector at the station position.",
         "No additional sample expansion is applied: scenario upsampling has already occurred.",

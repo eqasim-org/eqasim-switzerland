@@ -19,6 +19,7 @@ from analysis.counts.matching.road_matching import (
     select_opposite_pair,
 )
 from sumo.functions.scenario.tools import elements
+from analysis.sumo.counts import sensors
 
 logger = logging.getLogger("synpp")
 CITY_ANGLES = {"est": 0.0, "west": 180.0, "ouest": 180.0, "nord": 90.0, "sud": 270.0}
@@ -90,6 +91,15 @@ def read_observations(context):
             year=year,
             period="weekday" if weekday else "all_days",
         )
+        footprints = sensors.definitions(base)
+        data['astra_route'] = data['route']
+        data['astra_groups'] = data.station_id.map(
+            lambda key: json.dumps(footprints[key]) if key in footprints else '')
+        for index in data.index:
+            definition = footprints.get(data.at[index, 'station_id'])
+            if definition and definition['groups']:
+                data.at[index, 'geometry'] = shapely.MultiPoint([
+                    (g['x'], g['y']) for g in definition['groups']]).centroid
         frames.append(data)
     if "vaud" in context.config("sumo_counts_sources"):
         root = (
@@ -220,6 +230,8 @@ def read_observations(context):
         "year",
         "period",
         "geometry",
+        "astra_route",
+        "astra_groups",
     ]
     for frame in frames:
         for field in fields:
@@ -297,6 +309,9 @@ def read_roads(path, crs=None):
                 link_id=edge.get("id"),
                 osm_id=original,
                 num_lanes=len(lanes),
+                road_type=edge.get('type', ''),
+                from_node=edge.get('from'),
+                to_node=edge.get('to'),
                 geometry=LineString(zip(x, y)),
             )
         )
@@ -318,6 +333,10 @@ def prepare(context):
     data = read_observations(context)
     inside = inside_region(data, source['region'], context.config('sumo_region_layer'))
     regional = data.loc[inside].copy()
+    polygon = gpd.read_file(source['region'], layer=context.config('sumo_region_layer')).to_crs(2056).geometry.union_all()
+    regional['astra_groups_inside_region'] = regional.astra_groups.map(
+        lambda value: all(shapely.covers(polygon, shapely.Point(g['x'], g['y']))
+                          for g in json.loads(value)['groups']) if isinstance(value, str) and value else True)
     regional["valid_observation"] = (
         regional.observed.notna()
         & np.isfinite(regional.observed)
@@ -347,6 +366,12 @@ def match_observations(observations, roads, radius, tolerance):
     for station in observations.itertuples():
         status = "unmatched"
         chosen = roads.iloc[:0].copy()
+        if (getattr(station, 'source', None) == 'ch' and isinstance(getattr(station, 'astra_groups', None), str)
+                and station.astra_groups):
+            matched, status = sensors.match(station, roads, radius, tolerance) if station.valid_observation else ([], 'invalid_observation')
+            rows.extend(matched)
+            audit.append(dict(id=station.id, match_status=status, matched_edges=len(matched)))
+            continue
         if not station.valid_observation:
             status = "invalid_observation"
         else:
@@ -401,9 +426,8 @@ def match_observations(observations, roads, radius, tolerance):
         audit.append(
             dict(id=station.id, match_status=status, matched_edges=len(chosen))
         )
-    return pd.DataFrame(
-        rows, columns=["id", "link_id", "distance", "num_lanes", "road_angle"]
-    ), pd.DataFrame(audit)
+    columns = ["id", "link_id", "distance", "num_lanes", "road_angle"]
+    return (pd.DataFrame(rows) if rows else pd.DataFrame(columns=columns)), pd.DataFrame(audit)
 
 
 def match(context):

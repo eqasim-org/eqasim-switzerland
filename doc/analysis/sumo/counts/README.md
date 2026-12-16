@@ -55,6 +55,25 @@ and angle utilities are reused from `analysis.counts.matching`. OSM hints are
 preferences within the search radius. Every chosen SUMO edge represents all its
 lanes: flows are neither divided nor multiplied by lane count.
 
+ASTRA matching first uses the shared reviewed measurement groups in
+`analysis.counts.cantons.ch_overrides`. Other stations use all lane sensors in
+`<counts_path>/Switzerland/astra_sensors/sensors_20261118.csv` when available.
+The station marker is the sensor/group centroid. Every sensor/group anchor must
+lie inside the region.
+Reviewed anchors use their directed angle and prefer their OSM reference among
+nearby valid edges; bounded position/direction matching supports SUMO networks
+with different OSM segmentation. A-road stations retain motorway/trunk mainline
+and ramp candidates. Ramps are included when present in the measurement footprint.
+Several lane sensors on one directed edge contribute that edge's all-lane flow
+once. The matcher rejects incomplete footprints, opposite directions mapped to
+the same edge, and serial links in the same direction. Reviewed groups cannot
+collapse onto one edge. Unresolved stations remain explicitly unmatched instead
+of falling back to the workbook position. The geometry registry is reused without
+importing MATSim's simulation-dependent station exclusion decisions.
+Stations without sensor data retain the ordinary spatial matching method.
+`matched_edges.csv` includes sensor IDs, group names, reference coordinates,
+direction numbers and matching methods for auditing.
+
 The exact `sumo_region_geometry` polygon is checked during preparation and again
 when generating the report, including its holes. Boundary points are included.
 The interactive map, scatter plots, GEH curves and agreement statistics share

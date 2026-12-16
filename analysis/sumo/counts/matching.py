@@ -21,4 +21,7 @@ def execute(context):
 def validate(context):
     import hashlib
 
-    return hashlib.sha256(Path(tools.__file__).read_bytes()).hexdigest()
+    from analysis.sumo.counts import sensors
+    from analysis.counts.cantons import ch_overrides
+    return [hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
+            for module in (tools, sensors, ch_overrides)]

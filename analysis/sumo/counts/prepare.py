@@ -32,7 +32,12 @@ def validate(context):
     import hashlib
     from pathlib import Path
 
+    from analysis.sumo.counts import sensors
+    from analysis.counts.cantons import ch_overrides
     return [
         hashlib.sha256(Path(tools.__file__).read_bytes()).hexdigest(),
+        *[hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
+          for module in (sensors, ch_overrides)],
+        tools.file_tokens([sensors.inventory_path(context.config('counts_path'))]),
         tools.file_tokens(tools.count_files(context)),
     ]
