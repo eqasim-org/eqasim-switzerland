@@ -111,7 +111,8 @@ def execute(context):
 
     # Copy the active-mode inputs and keep both exported config locations portable.
 
-    routing_inputs = active_modes.read_inputs(Path(path_to_results) / "output_config.xml", source_path)
+    routing_inputs = active_modes.read_inputs(Path(path_to_results) / "output_config.xml",
+                                             Path(path_to_results).parent, source_path)
     local_routing = active_modes.copy_scenario_files(routing_inputs, target_path)
     if local_routing:
         change_params(output_config, {key: os.path.relpath(Path(target_path) / name, new_path_to_results)
@@ -249,6 +250,12 @@ def prepare_regional_model(directory, prefix):
     }, create=True)
 
     # Keep the completed regional export portable, including its result config.
+
+    routing = active_modes.copy_scenario_files(active_modes.read_inputs(config_path), directory)
+    if routing:
+        change_params(config_path, routing, create=True)
+        change_params(results / "output_config.xml", {key: str(Path("..") / path)
+                                                        for key, path in routing.items()}, create=True)
 
     if read_config(config_path).find(f"module[@name='{PT_PRICING_MODULE}']") is not None:
         copy_scenario_pt_pricing(config_path, directory)

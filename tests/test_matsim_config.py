@@ -150,8 +150,11 @@ def stage_inputs(tmp_path, base, pt_parameters):
     with gzip.open(vehicles, 'wt') as stream:
         stream.write('<vehicleDefinitions xmlns="http://www.matsim.org/files/dtd"><vehicleType id="bus"><networkMode networkMode="bus"/><passengerCarEquivalents pce="2"/></vehicleType></vehicleDefinitions>')
     active_routes = {}
+    routing = inputs / 'static_modes_routing'
+    routing.mkdir()
+    (routing / 'README.txt').write_text('bundle metadata')
     for mode in ('walk', 'bike'):
-        path = inputs / f'{mode}.csv.gz'
+        path = routing / f'{mode}.csv.gz'
         with gzip.open(path, 'wt', encoding='utf-8') as stream:
             stream.write('person_id,trip_id,origin_facility_id,destination_facility_id,distance_m,travel_time_s\n')
         active_routes[mode] = str(path)
@@ -216,8 +219,9 @@ def test_prepare_preserves_local_calibration_and_files(tmp_path, monkeypatch, ba
     for mode, module in (('walk', 'swissWalking'), ('bike', 'swissCycling')):
         assert value(result, f'{module}.type') == 'precomputed'
         relative = value(result, f'{module}.precomputed.file')
-        assert relative == f'{mode}.csv.gz'
+        assert relative == f'static_modes_routing/{mode}.csv.gz'
         assert (result.parent / relative).read_bytes() == Path(stages['synthesis.prepared.modes_variables'][mode]).read_bytes()
+    assert (result.parent / 'static_modes_routing/README.txt').read_text() == 'bundle metadata'
     assert value(result, 'swissCycling.precomputed.routed') == 'true'
     assert any(call.endswith('ConfigureActiveModes.java') for call in calls)
     assert value(result, 'eqasim.routingDistanceUtility') == '0.73'

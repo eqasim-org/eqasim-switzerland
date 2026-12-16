@@ -4,6 +4,7 @@ from pathlib import Path
 
 import polars as pl
 
+from matsim.config import active_modes
 from mode_choice.defaults import ROUTING_DEFAULTS, RUN_DEFAULTS
 from mode_choice.routing.osm import graphhopper, osrm, router, valhalla
 from mode_choice.routing.python import active
@@ -127,9 +128,11 @@ def execute(context):
 
     result = result.with_columns(plan_trip_index().alias("plan_trip_index"))
     save_mode_variables(result, context.path())
+    routing_directory = Path(context.path()) / active_modes.DIRECTORY
+    routing_directory.mkdir(exist_ok=True)
     outputs = {}
     for mode in BEELINE_LIMITS_M:
-        output = Path(context.path()) / f"{mode}.csv.gz"
+        output = routing_directory / f"{mode}.csv.gz"
         distance = pl.col(f"{mode}_distance_km")
         duration = pl.col(f"{mode}_travel_time_min")
         table = result.select(
@@ -147,16 +150,12 @@ def validate(context):
     from . import trips
     path = Path(context.path()) / PARQUET_FILENAME
     stamp = [path.stat().st_size, path.stat().st_mtime_ns] if path.is_file() else None
-    return [implementation_token(__file__, trips.__file__, graphhopper.__file__, graphhopper.RUNNER,
+    return [implementation_token(__file__, trips.__file__, active_modes.__file__, graphhopper.__file__, graphhopper.RUNNER,
                                  router.__file__, active.__file__), stamp]
 
 
 def save_mode_variables(trips, directory):
-    """Persist both modes in native choice units, keyed by physical plan position.
-
-    Keep the two CSV paths returned by this stage unchanged for MATSim callers.
-    Python consumers use this columnar companion in the same producer cache.
-    """
+    """Persist both modes for Python consumers, keyed by physical plan position."""
     path = Path(directory) / PARQUET_FILENAME
     trips.select(
         pl.col("person_id").cast(pl.String), pl.col("plan_trip_index").cast(pl.Int64),

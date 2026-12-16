@@ -20,7 +20,6 @@ INPUT_PATHS = {
     "eqasim:networkParameters": ("countsFile",),
     "eqasim:networkParameters.costCalibration": ("regionsFile",),
     "eqasim:networkParameters.freespeedCalibration": ("regionsFile", "observedTripsFile"),
-    **active_modes.INPUT_PATHS,
 }
 
 
@@ -86,13 +85,15 @@ def external_config_path(context):
 
 
 def prepare_external_config(context):
-    """Keep supplied inputs/settings intact and localize only the run config."""
+    """Localize the run config and its static routing bundle."""
     source = external_config_path(context)
     target = Path(context.path()) / source.name
     if source == target.resolve():
         raise ValueError("External scenario config must be outside the simulation cache directory")
     tools.copy_config(source, target, input_paths=INPUT_PATHS)
+    routing = active_modes.copy_scenario_files(active_modes.read_inputs(source, allow_remote=True), target.parent)
     tools.change_params(target, {
+        **routing,
         "controller.outputDirectory": str(Path(context.path()).resolve() / "simulation_output"),
         "controller.lastIteration": context.config("last_iteration"),
     }, create=True)
@@ -108,6 +109,9 @@ def validate(context):
     source = external_config_path(context)
     digest.update(str(source).encode())
     digest.update(source.read_bytes())
+    for path in active_modes.scenario_input_paths(active_modes.read_inputs(source, allow_remote=True)):
+        stat = path.stat()
+        digest.update(f"{path}:{stat.st_mtime_ns}:{stat.st_size}".encode())
     tree = tools.read_config(source)
     for module_path, names in INPUT_PATHS.items():
         parts = module_path.split(".")

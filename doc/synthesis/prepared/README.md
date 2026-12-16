@@ -40,8 +40,10 @@ Freight/LCV keep their existing prefixed request identifiers.
 ### Walking and cycling travel variables
 
 Run `synthesis.prepared.modes_variables` for walking and cycling variables on
-prepared trips. The stage writes `walk.csv.gz` and `bike.csv.gz` in its Synpp
-cache directory and returns their paths under the keys `walk` and `bike`.
+prepared trips. The stage writes `static_modes_routing/walk.csv.gz` and
+`static_modes_routing/bike.csv.gz` in its Synpp cache and returns their paths
+under the keys `walk` and `bike`. Python mode choice reads
+`active_mode_variables.parquet` from the same stage cache.
 Each file is a comma-separated UTF-8 CSV with one row per input trip and the
 columns `person_id`, `trip_id`, `origin_facility_id`, `destination_facility_id`,
 `distance_m`, and `travel_time_s`. The `trip_id` is the zero-based trip position
@@ -65,9 +67,9 @@ exclusions.
 `walk_routing` accepts `precomputed` (default), `mobis`, and `teleportation`.
 `bike_routing` accepts `precomputed` (default), `network`, and `teleportation`.
 The base MATSim config keeps the calibrated MOBIS parameters. Simulation
-preparation applies the selected strategies and copies both routing tables
-when either mode is precomputed. The cut and exported scenarios carry the
-tables with relative paths in their configs. With precomputed cycling,
+preparation copies the entire `static_modes_routing` folder when either mode
+is precomputed. The cut and exported scenarios carry the same folder and
+refer to it with paths relative to their configs. With precomputed cycling,
 `route_bike` controls `swissCycling.precomputed.routed`. It defaults to `true`,
 so bicycle links are prepared and bike trips receive network itineraries. The
 bike leg retains the CSV distance and travel time for mode choice. Any walking

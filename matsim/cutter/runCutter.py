@@ -152,11 +152,10 @@ def validate(context):
         return token
     root = Path(context.config("cutter.scenario_path")).expanduser().resolve()
     config = root / "simulation_output" / "output_config.xml"
-    paths = active_modes.scenario_files(active_modes.read_inputs(config, root))
-    paths.update({f"pricing:{key}": path for key, path in
-                  config_tools.scenario_pt_pricing_sources(config, root).items() if path is not None})
+    paths = active_modes.scenario_input_paths(active_modes.read_inputs(config, root))
+    paths.extend(path for path in config_tools.scenario_pt_pricing_sources(config, root).values() if path is not None)
     files = []
-    for path in paths.values():
+    for path in paths:
         stat = path.stat()
         files.append((str(path), stat.st_mtime_ns, stat.st_size))
     return token, sha256(config.read_bytes()).hexdigest(), files
