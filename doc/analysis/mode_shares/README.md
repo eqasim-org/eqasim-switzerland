@@ -103,7 +103,7 @@ analysis.mode_shares.bootstrap_samples: 1000
 
 With the switch omitted or false, the run does not register or load the interval
 stage, draw confidence bars, or export its interval CSVs. The independent cantonal
-PT-upper-bound calibration option below can still request bootstrap calculations. Existing
+PT/car upper-bound calibration options below can still request bootstrap calculations. Existing
 interval artifacts from earlier enabled runs are not deleted.
 
 Resampling uses `random_seed`. A draw samples respondents with replacement,
@@ -226,7 +226,7 @@ names (case-insensitive):
 
 ```yaml
 use_pt_shares_upper_bound_for_cantons: "geneva;vaud" # Default.
-# use_pt_shares_upper_bound_for_cantons: "" # Disable target adjustments and their bootstrap.
+# use_pt_shares_upper_bound_for_cantons: "" # Disable the PT target adjustment.
 ```
 
 For these cantons, the stage replaces the PT target with the upper endpoint of
@@ -249,3 +249,21 @@ point estimate. It is independent of `mode_shares.use_confidence_intervals`, whi
 controls plotting. Both features use `analysis.mode_shares.confidence_level` and
 `analysis.mode_shares.bootstrap_samples`. The upper endpoint defaults to the
 97.5th percentile, not a one-sided 95% bound.
+
+
+### Car-share upper bound for canton targets
+
+`data.microcensus.shares` also supports
+`use_car_shares_upper_bound_for_cantons: "thurgau"` (the default). Like the PT
+option, it accepts semicolon-separated canton names; an empty string disables
+that adjustment. It uses the existing respondent-cluster percentile bootstrap
+with `analysis.mode_shares.confidence_level` (default 0.95),
+`analysis.mode_shares.bootstrap_samples` (default 1000), and `random_seed`.
+The target car share is replaced by its upper confidence bound; PT and bike stay
+fixed, while walk and car passenger divide the remaining share in their original
+proportions, ensuring an exact sum of one. Insufficient donor share raises an error.
+PT adjustments run first if both options are enabled. Neither changes empirical
+survey observations. The stage writes `car_upper_bound_adjustments.csv` alongside
+its target CSVs. Both options must be empty to disable their bootstrap entirely.
+Existing completed simulations and their exported calibration files are not
+rewritten; the new targets apply on the next pipeline generation.
