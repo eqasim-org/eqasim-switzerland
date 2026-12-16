@@ -207,3 +207,31 @@ The producer writes `excluded_direction_stations.csv` with reasons.
 
 Filtering occurs in the canton producers, so comparisons and calibration targets
 receive the same corrected dataset. Raw shared source deliveries remain intact.
+
+
+## Reviewed Ticino and Thurgau junction matches
+
+The canton modules define `STATION_OSM_OVERRIDES`, shared by `counts.target` and
+the corresponding `counts.runs` stages. Each entry anchors a measured movement
+to an OSM way, LV95 position and local travel angle. Current or historical OSM
+provenance resolves regenerated network IDs; unresolved groups leave the entire
+station unmatched rather than falling back to a different nearby road. Reference
+counts remain unchanged, and the comparison sums each selected movement once.
+
+- Ticino 1523 (Massagno): Via San Gottardo instead of Via Praccio.
+- Ticino 2610 (Mendrisio): the A2 ramps to/from the north, rather than the mainline.
+  These movements need not be parallel; the official 2025 report identifies them
+  on page 242.
+- Ticino 2517 (Manno): the main-road cross-section, excluding the turning connector.
+- Thurgau 72201 (Kreuzlingen): the Paulistrasse approach to Blauhausplatz, rather
+  than Seminarstrasse. Its two carriageways diverge near the roundabout and fail
+  the generic matcher's strict opposite-angle threshold.
+
+The 2026-12-16 audit independently reconstructed both directional weekday means
+for all 100 retained Thurgau stations, using complete nonzero days and the same
+weekend/holiday exclusions. Their sums reproduce the used observed totals to
+numerical precision. There is no general factor-of-two correction to apply.
+98 retained stations have one lane per direction, and two have three lanes
+across the two directions; simulation links already contain their total flow.
+Existing completed simulations retain their original calibration target files;
+these corrections apply when targets are regenerated for future runs.

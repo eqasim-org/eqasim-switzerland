@@ -11,6 +11,8 @@ from .run_utils import filter_data, save_as_target
 from .runs.geneva_transcality import aggregate_counts_by_link
 from .construction_sites import configure_filter, filter_counts
 from .cantons.ch_overrides import STATION_OSM_OVERRIDES
+from .cantons.ticino import STATION_OSM_OVERRIDES as TICINO_STATION_OVERRIDES
+from .cantons.thurgau import STATION_OSM_OVERRIDES as THURGAU_STATION_OVERRIDES
 from .cantons.saint_gallen import MATCH_RADIUS_M as SAINT_GALLEN_MATCH_RADIUS_M
 
 logger = logging.getLogger("synpp")
@@ -209,12 +211,14 @@ def _load_counts_and_match(context, network, city, *, ch_minimum_months=6):
         file_path = context.stage("analysis.counts.cantons.ticino")
         counts = Counts(file_path=file_path, id_column="id",
                         columns_to_keep={"flow": "flow", "flow_w": "flow_w"}, context=context)
-        match_kwargs = dict(mode="bidirectional", search_radius=30)
+        match_kwargs = dict(mode="bidirectional", search_radius=30,
+                            station_overrides=TICINO_STATION_OVERRIDES)
     elif city == "thurgau":
         file_path = context.stage("analysis.counts.cantons.thurgau")
         counts = Counts(file_path=file_path, id_column="id",
                         columns_to_keep={"flow": "flow", "flow_w": "flow_w"}, context=context)
-        match_kwargs = dict(mode="bidirectional", search_radius=30)
+        match_kwargs = dict(mode="bidirectional", search_radius=30,
+                            station_overrides=THURGAU_STATION_OVERRIDES)
     elif city == "fribourg":
         file_path = context.stage("analysis.counts.cantons.fribourg")
         counts = Counts(file_path=file_path, id_column="id",
@@ -264,7 +268,7 @@ def validate(context):
     root = Path(__file__).parent
     digest = hashlib.sha256()
     for name in ("cantons/ch_overrides.py", "run_utils.py", "matching/matcher.py",
-                 "matching/station_overrides.py", "matching/road_matching.py",
+                 "matching/station_overrides.py", "matching/road_matching.py", "cantons/ticino.py", "cantons/thurgau.py",
                  "matching/counts.py", "runs/geneva_transcality.py", "cantons/lausanne_transcality.py"):
         digest.update((root / name).read_bytes())
     return digest.hexdigest()

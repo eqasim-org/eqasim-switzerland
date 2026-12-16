@@ -9,6 +9,31 @@ import numpy as np
 logger = logging.getLogger("synpp")
 
 
+# Audited physical cross-sections (LV95), resolved by OSM provenance and direction.
+# 1523: Via San Gottardo, not Via Praccio; 2610: ramps to/from north, not A2.
+# 2517: main-road cross-section, excluding the parallel turning connector.
+STATION_OSM_OVERRIDES = {
+    "ticino:1523": [
+        dict(group="san_gottardo_northwest", osm_id="1161041699", direction=1,
+             x=2716650.017, y=1096853.846, angle=157.022),
+        dict(group="san_gottardo_southeast", osm_id="1161041699", direction=2,
+             x=2716650.017, y=1096853.846, angle=-22.978),
+    ],
+    "ticino:2610": [
+        dict(group="from_north_exit", osm_id="43691916", direction=2,
+             x=2719380.344, y=1081467.091, angle=-145.779),
+        dict(group="to_north_entry", osm_id="8066640", direction=1,
+             x=2719481.623, y=1081438.635, angle=65.667),
+    ],
+    "ticino:2517": [
+        dict(group="north_approach_in", osm_id="7992862", direction=1,
+             x=2714705.212, y=1098679.637, angle=-119.929),
+        dict(group="north_approach_out", osm_id="975670132", direction=2,
+             x=2714713.464, y=1098675.137, angle=59.871),
+    ],
+}
+
+
 def configure(context):
     context.config("data_path")
     context.config("counts_path", default=str(Path(context.config("data_path")) / "traffic_counts"))

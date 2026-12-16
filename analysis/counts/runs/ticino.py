@@ -2,6 +2,7 @@
 import hashlib
 from pathlib import Path
 
+from ..cantons.ticino import STATION_OSM_OVERRIDES
 from ..matching.counts import Counts
 from ..matching.matcher import TrafficDataMatcher
 from ..matching.plots import Plotter
@@ -37,7 +38,8 @@ def execute(context):
     # Match both directions and record the matching audit.
 
     matched = TrafficDataMatcher().match(network=network, counts=counts,
-                                        mode="bidirectional", search_radius=30)
+                                        mode="bidirectional", search_radius=30,
+                                        station_overrides=STATION_OSM_OVERRIDES)
     audit = counts.counts[["id", "geometry"]].copy()
     audit["matched"] = audit.id.isin(matched.id)
     audit.drop(columns="geometry").to_csv(Path(context.path()) / "matching_audit.csv", index=False)
@@ -81,6 +83,7 @@ def validate(context):
     root = Path(__file__).parents[1]
     digest = hashlib.sha256()
     for name in ("matching/counts.py", "matching/matcher.py", "matching/plots.py",
-                 "matching/results.py", "matching/detailed_statistics.py"):
+                 "matching/results.py", "matching/detailed_statistics.py",
+                 "matching/station_overrides.py", "matching/road_matching.py", "cantons/ticino.py"):
         digest.update((root / name).read_bytes())
     return digest.hexdigest()

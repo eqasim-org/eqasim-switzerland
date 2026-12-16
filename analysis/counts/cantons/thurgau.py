@@ -8,6 +8,19 @@ import pandas as pd
 logger = logging.getLogger("synpp")
 
 
+# Paulistrasse approach: the two carriageways diverge near the roundabout.
+# A strict opposite-angle search selected Seminarstrasse instead. Anchor both
+# measured directions by OSM/geometry so regenerated link IDs remain irrelevant.
+STATION_OSM_OVERRIDES = {
+    "thurgau:72201": [
+        dict(group="paulistrasse_in", osm_id="926133387", direction=1,
+             x=2731111.795, y=1278437.994, angle=88.557),
+        dict(group="paulistrasse_out", osm_id="770982795", direction=2,
+             x=2731109.599, y=1278438.506, angle=-109.264),
+    ],
+}
+
+
 def configure(context):
     context.config("data_path")
     context.config("counts_path", default=str(Path(context.config("data_path")) / "traffic_counts"))
