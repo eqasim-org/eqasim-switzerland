@@ -31,8 +31,12 @@ def execute(context):
     cache = Path(context.path()).resolve()
     source = context.stage("sumo.macro_scenario.demand")
     network = context.stage("sumo.macro_scenario.calibrated_network")
-    loading = cache / "loading.trips.xml.gz"
-    count = filter_loading_trips(source["queries"], loading)
+    if source.get("loading_count") is not None and source["loading_count"] == source.get("count"):
+        # All requests load the network. Mapping reads the upstream XML without editing it.
+        loading, count = source["queries"], source["count"]
+    else:
+        loading = cache / "loading.trips.xml.gz"
+        count = filter_loading_trips(source["queries"], loading)
     if not count:
         raise ValueError(
             "No selected car/truck/LCV or other road vehicle demand to load"

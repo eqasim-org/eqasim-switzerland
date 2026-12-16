@@ -16,7 +16,7 @@ import shapely
 from mode_choice.calibration.routing_calibration.settings import PARAMETERS
 from mode_choice.calibration.speed_calibration.settings import GROUPS
 from mode_choice.routing.native.features import ROAD_CLASSES, city_exposure
-from sumo.functions.scenario.network.tools import read_location
+from sumo.functions.scenario.network.tools import lane_allows, read_location
 from sumo.functions.scenario.population.tools import xml_stream
 
 logger = logging.getLogger('synpp')
@@ -53,7 +53,8 @@ def capacity_rules(path):
     return rules
 
 
-def calibrate_network(source, target, parameters, capacities, centers_path, bpr, network_crs=None):
+def calibrate_network(source, target, parameters, capacities, centers_path, bpr, network_crs=None,
+                      *, vehicle_classes=frozenset({'passenger', 'truck', 'delivery'})):
     centers = gpd.read_file(centers_path, layer='city_centers').to_crs(2056)
     location = read_location(source)
     projection = location.get('projParameter')
@@ -80,13 +81,13 @@ def calibrate_network(source, target, parameters, capacities, centers_path, bpr,
                         batch.append(element)
                         if len(batch) >= 4096:
                             _write_batch(batch, writer, parameters, capacities, centers,
-                                         transformer, offset, bpr, totals, fallbacks, preserved)
+                                         transformer, offset, bpr, totals, fallbacks, preserved, vehicle_classes)
                             batch.clear()
                             if totals['edges'] - reported >= 10000:
                                 logger.info('SUMO calibrated network: %d road edges written', totals['edges'])
                                 reported = totals['edges']
                 _write_batch(batch, writer, parameters, capacities, centers,
-                             transformer, offset, bpr, totals, fallbacks, preserved)
+                             transformer, offset, bpr, totals, fallbacks, preserved, vehicle_classes)
     except BaseException:
         target.unlink(missing_ok=True)
         raise
@@ -101,7 +102,7 @@ def calibrate_network(source, target, parameters, capacities, centers_path, bpr,
                 bpr=bpr, capacity_source='MATSim OSM conversion laneCapacity rules; no sampling-dependent uplift')
 
 
-def _write_batch(batch, writer, parameters, capacities, centers, transformer, offset, bpr, totals, fallbacks, preserved):
+def _write_batch(batch, writer, parameters, capacities, centers, transformer, offset, bpr, totals, fallbacks, preserved, vehicle_classes):
     edges = []
     for element in batch:
         if element.tag != 'edge' or element.get('function', 'normal') != 'normal' or not _road_lanes(element):
@@ -148,8 +149,10 @@ def _write_batch(batch, writer, parameters, capacities, centers, transformer, of
             for kind in tokens:
                 if kind not in capacities:
                     fallbacks[kind] += 1
-            # Count only lanes that can carry motor traffic, excluding separate sidewalks/bike lanes.
-            road_lanes = len(lanes)
+            # MAROUTER uses one shared capacity per edge. Count each usable lane once.
+            road_lanes = sum(any(lane_allows(lane, cls) for cls in vehicle_classes) for lane in lanes)
+            if not road_lanes:
+                continue
             penalty = coefficients['distance'] * length / 10 + base_time * (
                 coefficients['motorway_roads'] * (hierarchy == 0)
                 + coefficients['intermediate_roads'] * (hierarchy == 1) + coefficients['city_centers'] * score)

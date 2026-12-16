@@ -12,6 +12,7 @@ from mode_choice.routing.native.settings import DEFAULTS
 from scripts.monitoring import monitored
 from sumo import default
 from sumo.functions.macro_scenario import calibration
+from sumo.functions.scenario import modes
 from sumo.functions.source import source_digest
 
 
@@ -25,6 +26,7 @@ def configure(context):
         raise ValueError('use_mode_choice_calibrated_routing_parameters must be boolean')
     if not enabled:
         return
+    modes.configure(context)
     required = {
         'enable_mode_choice': default.enable_mode_choice,
         'mode_choice_calibrate_alphas': CALIBRATION_DEFAULTS['mode_choice_calibrate_alphas'],
@@ -71,15 +73,18 @@ def execute(context):
     # Stream a local copy; existing IDs, connections, signals and source provenance survive.
 
     target = root / 'calibrated.net.xml.gz'
+    classes = modes.vehicle_classes(modes.selected(context.config("sumo_modes")))
     report = calibration.calibrate_network(source, target, parameters, capacities,
-        context.stage('data.spatial.city_centers'), bpr, context.config('sumo_network_crs'))
+        context.stage('data.spatial.city_centers'), bpr, context.config('sumo_network_crs'),
+        vehicle_classes=classes)
     (root / 'calibration_report.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
     return str(target)
 
 
 def validate(context):
     result = {'helpers': [source_digest(name) for name in (
-        'sumo.functions.macro_scenario.calibration', 'mode_choice.routing.native.features')]}
+        'sumo.functions.macro_scenario.calibration', 'mode_choice.routing.native.features',
+        'sumo.functions.scenario.modes', 'sumo.functions.scenario.network.tools')]}
     if context.config('use_mode_choice_calibrated_routing_parameters'):
         result['inputs'] = [hashlib.sha256((Path(context.path(stage)) / filename).read_bytes()).hexdigest()
                             for stage, filename in (
