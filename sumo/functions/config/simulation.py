@@ -6,13 +6,14 @@ from pathlib import Path
 
 from lxml import etree
 
+from sumo import default
 from sumo.functions.config import tools
 
 
 def configure(context, inputs=True):
     if inputs:
         tools.configure_network(context)
-        context.config("sumo_route_files", None)
+        context.config("sumo_route_files", default.sumo_route_files)
         if context.config("sumo_route_files") is None:
             context.stage("sumo.macro_scenario.plans")
             context.stage("sumo.macro_scenario.vehicles")
@@ -22,15 +23,15 @@ def configure(context, inputs=True):
             from sumo.functions.native import processing
 
             processing.configure_stage(context, "export")
-    context.config("sumo_additional_files", [])
+    context.config("sumo_additional_files", default.sumo_additional_files.copy())
     context.config("random_seed")
     context.config("threads", volatile=True)
-    context.config("sumo_begin", 0)
-    context.config("sumo_end", None)
-    context.config("sumo_edge_output_period", 900)
-    context.config("sumo_rerouting_probability", 1.0)
-    context.config("sumo_rerouting_period", 60)
-    context.config("sumo_time_to_teleport", 600)
+    context.config("sumo_begin", default.sumo_begin)
+    context.config("sumo_end", default.sumo_end)
+    context.config("sumo_edge_output_period", default.sumo_edge_output_period)
+    context.config("sumo_rerouting_probability", default.sumo_rerouting_probability)
+    context.config("sumo_rerouting_period", default.sumo_rerouting_period)
+    context.config("sumo_time_to_teleport", default.sumo_time_to_teleport)
 
 
 def sections(context, network=None, routes=None, additional=None):

@@ -2,13 +2,15 @@
 
 from analysis.sumo.counts import tools
 
+from sumo import default
+
 
 def configure(context):
     context.config("output_path")
     context.config("output_id")
-    context.config("sumo_counts_simulation_path", None)
+    context.config("sumo_counts_simulation_path", default.sumo_counts_simulation_path)
     context.config("sumo_region_geometry")
-    context.config("sumo_region_layer", None)
+    context.config("sumo_region_layer", default.sumo_region_layer)
 
 
 def execute(context):

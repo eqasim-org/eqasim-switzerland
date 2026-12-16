@@ -9,6 +9,7 @@ from pathlib import Path
 logger = logging.getLogger("synpp")
 
 from scripts.monitoring import monitored
+from sumo import default
 from sumo.functions.runtime.sumo import _binary_path, _environment
 from sumo.functions.runtime.sumo import run as run
 from sumo.functions.runtime.sumo import run_python as run_python
@@ -16,7 +17,7 @@ from sumo.functions.source import source_digest
 
 
 def configure(context):
-    context.config("sumo_version", "1.28.0")
+    context.config("sumo_version", default.sumo_version)
 
 
 @monitored

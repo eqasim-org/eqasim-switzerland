@@ -4,25 +4,18 @@ import math
 import subprocess
 from pathlib import Path
 
+from sumo import default
 from sumo.functions.runtime.sumo import _environment
 
 DEFAULTS = {
-    'sumo_estimate_signals': False,
-    'sumo_signal_coordinate': True,
-    'sumo_signal_periods': [0, 25200, 36000, 57600, 68400],
-    'sumo_signal_min_green': 10,
-    'sumo_signal_min_cycle': 40,
-    'sumo_signal_max_cycle': 120,
-    'sumo_signal_saturation_headway': 2.0,
-    'sumo_signal_startup_lost_time': 2.0,
-    'sumo_signal_corridor_min_priority': 10,
-    'sumo_signal_coordination_speed_factor': 0.8,
+    name: value for name, value in vars(default).items()
+    if name == "sumo_estimate_signals" or name.startswith("sumo_signal_")
 }
 
 
 def configure(context):
-    for key, default in DEFAULTS.items():
-        context.config(key, default)
+    for key, value in DEFAULTS.items():
+        context.config(key, value.copy() if isinstance(value, list) else value)
 
 
 def settings(context):

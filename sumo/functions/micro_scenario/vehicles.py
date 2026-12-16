@@ -7,19 +7,10 @@ from pathlib import Path
 
 from lxml import etree
 
+from sumo import default
 
-DEFAULT_PARAMETERS = {
-    "carFollowModel": "Krauss",
-    "laneChangeModel": "LC2013",
-    "tau": 1.0,
-    "sigma": 0.5,
-    "minGap": 2.5,
-    "lcStrategic": 1.0,
-    "lcCooperative": 1.0,
-    "lcSpeedGain": 1.0,
-    "lcKeepRight": 1.0,
-    "lcAssertive": 1.0,
-}
+
+DEFAULT_PARAMETERS = default.sumo_micro_vehicle_parameters.copy()
 
 
 def prepare_routes(source, target, parameters, action_step):

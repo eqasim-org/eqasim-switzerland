@@ -2,12 +2,13 @@
 
 from pathlib import Path
 
+from sumo import default
 from sumo.functions.config import simulation, tools
 
 
 def configure_profile(context):
-    context.config("sumo_meso_segment_length", 98)
-    context.config("sumo_meso_options", None)
+    context.config("sumo_meso_segment_length", default.sumo_meso_segment_length)
+    context.config("sumo_meso_options", default.sumo_meso_options)
 
 
 def write(context, network=None, routes=None, additional=None):

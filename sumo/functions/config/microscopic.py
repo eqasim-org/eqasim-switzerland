@@ -2,13 +2,14 @@
 
 from pathlib import Path
 
+from sumo import default
 from sumo.functions.config import simulation, tools
 
 
 def configure_profile(context):
-    context.config("sumo_micro_step_length", 0.5)
-    context.config("sumo_micro_action_step_length", 1.0)
-    context.config("sumo_micro_options", None)
+    context.config("sumo_micro_step_length", default.sumo_micro_step_length)
+    context.config("sumo_micro_action_step_length", default.sumo_micro_action_step_length)
+    context.config("sumo_micro_options", default.sumo_micro_options)
 
 
 def write(context, network=None, routes=None, additional=None):

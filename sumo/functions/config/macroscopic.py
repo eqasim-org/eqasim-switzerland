@@ -4,22 +4,23 @@ import logging
 import math
 from pathlib import Path
 
+from sumo import default
 from sumo.functions.config import tools
 
 
 def configure_profile(context):
     context.config("threads", volatile=True)
     context.config("random_seed")
-    context.config("sumo_begin", 0)
-    context.config("sumo_end", None)
-    context.config("sumo_assignment_method", "incremental")
-    context.config("sumo_assignment_routing_algorithm", "CCH")
-    context.config("sumo_assignment_iterations", 30)
-    context.config("sumo_assignment_interval", 3600)
-    context.config("sumo_assignment_scale", 1.0)
-    context.config("sumo_assignment_previous_weights", None)
-    context.config("sumo_assignment_weight_adaption", 0.0)
-    context.config("sumo_assignment_options", None)
+    context.config("sumo_begin", default.sumo_begin)
+    context.config("sumo_end", default.sumo_end)
+    context.config("sumo_assignment_method", default.sumo_assignment_method)
+    context.config("sumo_assignment_routing_algorithm", default.sumo_assignment_routing_algorithm)
+    context.config("sumo_assignment_iterations", default.sumo_assignment_iterations)
+    context.config("sumo_assignment_interval", default.sumo_assignment_interval)
+    context.config("sumo_assignment_scale", default.sumo_assignment_scale)
+    context.config("sumo_assignment_previous_weights", default.sumo_assignment_previous_weights)
+    context.config("sumo_assignment_weight_adaption", default.sumo_assignment_weight_adaption)
+    context.config("sumo_assignment_options", default.sumo_assignment_options)
 
 
 def write(context, demand, method=None):

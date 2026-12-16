@@ -4,6 +4,7 @@ from pathlib import Path
 
 from lxml import etree
 
+from sumo import default
 from sumo.functions.config.tools import positive
 from scripts.monitoring import monitored
 from sumo.functions.scenario import modes
@@ -16,10 +17,10 @@ def configure(context):
     modes.require_mode_choice(context)
     modes.configure(context)
     context.stage("sumo.macro_scenario.scaled")
-    context.config("sumo_native_xml", True)
+    context.config("sumo_native_xml", default.sumo_native_xml)
     if context.config("sumo_native_xml"):
         context.config("threads", volatile=True)
-        context.config("sumo_xml_threads", 4)
+        context.config("sumo_xml_threads", default.sumo_xml_threads)
         context.stage("sumo.native.runtime")
 
 

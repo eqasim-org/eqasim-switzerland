@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 
 from scripts.monitoring import monitored
+from sumo import default
 from sumo.functions.scenario import modes, prepared
 from sumo.functions.scenario.population.vehicle_tools import (
     CACHE_FILENAME,
@@ -17,8 +18,8 @@ def configure(context):
     context.stage("synthesis.prepared.population")
     context.stage("synthesis.prepared.trips")
     context.stage("mode_choice.choices")
-    context.config("exlude_external_population_in_sumo", True)
-    context.config("sumo_population_crs", "EPSG:2056")
+    context.config("exlude_external_population_in_sumo", default.exlude_external_population_in_sumo)
+    context.config("sumo_population_crs", default.sumo_population_crs)
 
 
 @monitored

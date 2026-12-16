@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from sumo import default
 from sumo.functions.macro_scenario.routes import _native_routes
 from scripts.monitoring import monitored
 from sumo.functions.native import processing
@@ -12,10 +13,10 @@ from sumo.functions.source import source_digest
 def configure(context):
     context.stage("sumo.macro_scenario.assignment")
     context.config("random_seed")
-    context.config("sumo_begin", 0)
-    context.config("sumo_assignment_interval", 3600)
-    context.config("sumo_loading_method", "incremental")
-    context.config("sumo_native_routes", True)
+    context.config("sumo_begin", default.sumo_begin)
+    context.config("sumo_assignment_interval", default.sumo_assignment_interval)
+    context.config("sumo_loading_method", default.sumo_loading_method)
+    context.config("sumo_native_routes", default.sumo_native_routes)
     if (
         context.config("sumo_native_routes")
         and context.config("sumo_loading_method") != "dua"

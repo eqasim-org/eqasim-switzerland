@@ -5,13 +5,15 @@ from pathlib import Path
 
 from analysis.sumo import metrics
 
+from sumo import default
+
 
 def configure(context):
     context.stage("analysis.sumo.counts.inputs")
     context.stage("analysis.sumo.counts")
     context.config("output_path")
     context.config("output_id")
-    context.config("sumo_counts_simulation_path", None)
+    context.config("sumo_counts_simulation_path", default.sumo_counts_simulation_path)
 
 
 def execute(context):

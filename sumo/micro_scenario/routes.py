@@ -13,6 +13,7 @@ from pathlib import Path
 import polars as pl
 from lxml import etree
 
+from sumo import default
 from sumo.functions.native import processing
 from sumo.functions.scenario.network.tools import read_network
 from sumo.functions.scenario.tools import iter_routes
@@ -34,7 +35,7 @@ def configure(context):
     context.stage("sumo.macro_scenario")
     context.stage("sumo.micro_scenario.network")
     context.config("threads", volatile=True)
-    context.config("sumo_native_routes", True)
+    context.config("sumo_native_routes", default.sumo_native_routes)
     if context.config("sumo_native_routes"):
         context.stage("sumo.native.routes")
         processing.configure_stage(context, "cut")

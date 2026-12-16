@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from sumo import default
 from sumo.functions.config import tools
 from sumo.functions.scenario import scaling
 from sumo.functions.tables import read_table, write_table
@@ -23,9 +24,9 @@ def configure(context):
     context.stage("sumo.macro_scenario.clipped")
     context.config("input_downsampling")
     context.config("threads", volatile=True)
-    context.config("sumo_spatial_upsampling_window", 500)
-    context.config("sumo_upsampling_time_bin", 1800)
-    context.config("sumo_assignment_trip_files", None)
+    context.config("sumo_spatial_upsampling_window", default.sumo_spatial_upsampling_window)
+    context.config("sumo_upsampling_time_bin", default.sumo_upsampling_time_bin)
+    context.config("sumo_assignment_trip_files", default.sumo_assignment_trip_files)
     factor, spatial, _ = scaling.settings(
         context.config("input_downsampling"),
         context.config("sumo_spatial_upsampling_window"),

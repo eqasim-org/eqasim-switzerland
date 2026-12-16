@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from scripts.monitoring import monitored
+from sumo import default
 from sumo.functions.scenario.network.mapping import map_trips
 from sumo.functions.scenario.tools import filter_loading_trips
 
@@ -16,10 +17,10 @@ def configure(context):
     context.stage("sumo.macro_scenario.demand")
     context.stage("sumo.macro_scenario.connected_network")
     context.stage("sumo.macro_scenario.calibrated_network")
-    context.config("clip_trips_to_border_in_sumo", True)
+    context.config("clip_trips_to_border_in_sumo", default.clip_trips_to_border_in_sumo)
     if context.config("clip_trips_to_border_in_sumo"):
         context.stage("sumo.macro_scenario.border")
-    context.config("sumo_mapmatch_distance", None)
+    context.config("sumo_mapmatch_distance", default.sumo_mapmatch_distance)
 
 
 @monitored

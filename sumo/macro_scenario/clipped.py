@@ -8,6 +8,7 @@ from pathlib import Path
 import polars as pl
 from lxml import etree
 
+from sumo import default
 from sumo.functions.config import tools as config_tools
 from sumo.functions.macro_scenario import assignment_area
 from sumo.functions.cutter.parallel import clip_batches, merge_reports, worker_count
@@ -26,14 +27,14 @@ def configure(context):
     modes.configure(context)
     context.stage("sumo.macro_scenario.assignment_area")
     assignment_area.configure(context)
-    context.config("clip_trips_to_border_in_sumo", True)
+    context.config("clip_trips_to_border_in_sumo", default.clip_trips_to_border_in_sumo)
     if context.config("clip_trips_to_border_in_sumo") and not context.config("sumo_assignment_regional"):
         context.config("threads", volatile=True)
-        context.config("sumo_demand_workers", None)
+        context.config("sumo_demand_workers", default.sumo_demand_workers)
         context.stage("sumo.routing.paths")
         context.stage("sumo.macro_scenario.border")
         config_tools.configure_network(context)
-        context.config("sumo_mapmatch_distance", None)
+        context.config("sumo_mapmatch_distance", default.sumo_mapmatch_distance)
 
 
 @monitored

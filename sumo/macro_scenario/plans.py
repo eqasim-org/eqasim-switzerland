@@ -4,6 +4,7 @@ import logging
 from itertools import groupby
 from pathlib import Path
 
+from sumo import default
 from sumo.functions.scenario import modes
 from sumo.functions.scenario.population.tools import (
     lonlat_transformer,
@@ -30,10 +31,10 @@ from sumo.functions.source import source_digest
 def configure(context):
     modes.configure(context)
     context.stage("sumo.macro_scenario.population")
-    context.config("sumo_population_crs", "EPSG:2056")
-    context.config("sumo_population_end_time", 30 * 3600)
-    context.config("sumo_car_passenger_mode", "ride")
-    context.config("population_compresslevel", 1)
+    context.config("sumo_population_crs", default.sumo_population_crs)
+    context.config("sumo_population_end_time", default.sumo_population_end_time)
+    context.config("sumo_car_passenger_mode", default.sumo_car_passenger_mode)
+    context.config("population_compresslevel", default.population_compresslevel)
 
 
 @monitored

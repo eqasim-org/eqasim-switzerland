@@ -3,6 +3,7 @@
 import shutil
 from pathlib import Path
 
+from sumo import default
 from sumo.functions.config import tools
 from scripts.monitoring import monitored
 from sumo.functions.runtime import sumo
@@ -12,7 +13,7 @@ def configure(context):
     from sumo.functions.scenario.modes import require_mode_choice
 
     require_mode_choice(context)
-    context.config("sumo_simulation_model", "microscopic")
+    context.config("sumo_simulation_model", default.sumo_simulation_model)
     model = context.config("sumo_simulation_model")
     if model not in {"microscopic", "mesoscopic"}:
         raise ValueError("sumo_simulation_model must be 'microscopic' or 'mesoscopic'")

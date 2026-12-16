@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from scripts.monitoring import monitored
+from sumo import default
 from sumo.functions.scenario.population.tools import lonlat_transformer
 from sumo.functions.scenario.population.writer import PopulationWriter
 from sumo.functions.tables import read_table
@@ -12,8 +13,8 @@ from sumo.functions.tables import read_table
 
 def configure(context):
     context.stage("sumo.macro_scenario.population")
-    context.config("sumo_population_crs", "EPSG:2056")
-    context.config("population_compresslevel", 1)
+    context.config("sumo_population_crs", default.sumo_population_crs)
+    context.config("population_compresslevel", default.population_compresslevel)
 
 
 @monitored

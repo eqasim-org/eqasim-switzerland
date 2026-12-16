@@ -4,6 +4,7 @@ import json
 import logging
 from pathlib import Path
 
+from sumo import default
 from sumo.functions.scenario import selection
 from sumo.functions.tables import read_table, write_table
 
@@ -14,7 +15,7 @@ from scripts.monitoring import monitored
 
 def configure(context):
     context.stage("sumo.macro_scenario.trips")
-    context.config("clip_trips_to_border_in_sumo", True)
+    context.config("clip_trips_to_border_in_sumo", default.clip_trips_to_border_in_sumo)
     if context.config("clip_trips_to_border_in_sumo"):
         context.stage("sumo.macro_scenario.border")
 

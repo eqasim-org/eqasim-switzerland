@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pyarrow as pa
 
+from sumo import default
 from sumo.functions.config.tools import positive
 
 logger = logging.getLogger("synpp")
@@ -76,10 +77,10 @@ def build(output, command="all"):
 
 def configure_options(context):
     context.config("threads", volatile=True)
-    context.config("sumo_route_batch_size", 10000)
-    context.config("sumo_route_batch_bytes", 16 * 1024 * 1024)
-    context.config("sumo_route_processing_threads", None)
-    context.config("sumo_xml_threads", 4)
+    context.config("sumo_route_batch_size", default.sumo_route_batch_size)
+    context.config("sumo_route_batch_bytes", default.sumo_route_batch_bytes)
+    context.config("sumo_route_processing_threads", default.sumo_route_processing_threads)
+    context.config("sumo_xml_threads", default.sumo_xml_threads)
 
 
 def configure_stage(context, command):

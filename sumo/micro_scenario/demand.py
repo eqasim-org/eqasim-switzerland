@@ -7,6 +7,7 @@ from pathlib import Path
 import polars as pl
 from lxml import etree
 
+from sumo import default
 from sumo.functions.micro_scenario.demand import _native_export
 from scripts.monitoring import monitored
 from sumo.functions.native import processing
@@ -22,8 +23,8 @@ from sumo.functions.source import source_digest
 def configure(context):
     context.stage("sumo.micro_scenario.routes")
     context.config("random_seed")
-    context.config("sumo_initial_route_retention", 0.8)
-    context.config("sumo_native_routes", True)
+    context.config("sumo_initial_route_retention", default.sumo_initial_route_retention)
+    context.config("sumo_native_routes", default.sumo_native_routes)
     if context.config("sumo_native_routes"):
         processing.configure_stage(context, "export")
 

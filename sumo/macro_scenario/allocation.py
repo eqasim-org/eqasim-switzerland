@@ -5,6 +5,7 @@ import json
 import tempfile
 from pathlib import Path
 
+from sumo import default
 from sumo.functions.config.tools import positive
 from scripts.monitoring import monitored
 from sumo.functions.native import processing
@@ -13,10 +14,10 @@ from sumo.functions.scenario import assignment_spool, route_io
 
 def configure(context):
     context.stage("sumo.macro_scenario.indexed")
-    context.config("sumo_allocation_cache_mb", 1024)
+    context.config("sumo_allocation_cache_mb", default.sumo_allocation_cache_mb)
     context.config("random_seed")
-    context.config("sumo_begin", 0)
-    context.config("sumo_assignment_interval", 3600)
+    context.config("sumo_begin", default.sumo_begin)
+    context.config("sumo_assignment_interval", default.sumo_assignment_interval)
     processing.configure_options(context)
 
 

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from shapely import to_wkb
 
+from sumo import default
 from sumo.functions.config import tools as config_tools
 from sumo.functions.cutter.tools import geometry_token, load_region
 from scripts.monitoring import monitored
@@ -12,10 +13,10 @@ from sumo.functions.scenario.network.tools import read_network
 
 def configure(context):
     config_tools.configure_network(context)
-    context.config("sumo_region_geometry", None)
-    context.config("sumo_region_layer", None)
-    context.config("sumo_region_crs", None)
-    context.config("sumo_network_crs", None)
+    context.config("sumo_region_geometry", default.sumo_region_geometry)
+    context.config("sumo_region_layer", default.sumo_region_layer)
+    context.config("sumo_region_crs", default.sumo_region_crs)
+    context.config("sumo_network_crs", default.sumo_network_crs)
     if context.config("sumo_region_geometry") is None:
         raise ValueError(
             "Set sumo_region_geometry to a polygon file before running the cutter"

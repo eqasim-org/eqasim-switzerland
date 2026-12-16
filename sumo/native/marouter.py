@@ -12,6 +12,7 @@ import tarfile
 from pathlib import Path
 
 from scripts.monitoring import monitored
+from sumo import default
 from sumo.functions.native.marouter import (
     PATCHES,
     _build_members,
@@ -27,7 +28,7 @@ from sumo.functions.source import source_digest
 
 
 def configure(context):
-    context.config("sumo_version", "1.28.0")
+    context.config("sumo_version", default.sumo_version)
     context.config("threads", volatile=True)
 
 

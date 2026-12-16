@@ -5,6 +5,8 @@ from pathlib import Path
 from analysis.sumo.counts import map as counts_map, report, tools
 from analysis.counts.matching import plots
 
+from sumo import default
+
 
 def configure(context):
     context.stage("analysis.sumo.counts.inputs")
@@ -13,8 +15,8 @@ def configure(context):
     context.stage("analysis.sumo.counts.flows")
     context.config("output_path")
     context.config("output_id")
-    context.config("sumo_region_layer", None)
-    context.config("sumo_counts_min_daily_flow", 240.0)
+    context.config("sumo_region_layer", default.sumo_region_layer)
+    context.config("sumo_counts_min_daily_flow", default.sumo_counts_min_daily_flow)
 
 
 def execute(context):

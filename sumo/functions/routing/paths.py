@@ -10,6 +10,8 @@ from mode_choice.routing.eqasim.exports import road_routes_path
 import polars as pl
 from pyproj import Transformer
 
+from sumo import default
+
 
 logger = logging.getLogger("synpp")
 
@@ -171,7 +173,7 @@ def completed_routes(path, requests):
 
 def configure_paths(context, source):
     options.configure(context)
-    context.config("enable_mode_choice", False)
+    context.config("enable_mode_choice", default.enable_mode_choice)
     if not context.config("enable_mode_choice"):
         raise ValueError("SUMO requires enable_mode_choice: true")
     if context.config("mode_choice_car_routing_backend") not in ('java', 'native'):

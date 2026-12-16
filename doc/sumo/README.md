@@ -50,6 +50,49 @@ Optional [signal-timing estimation and major-corridor coordination](signals.md)
 can be applied to the regional routes before either simulation model. It is off
 by default.
 
+## Configuration defaults
+
+The [`sumo.default` class](../../sumo/functions/defaults.py) lists the YAML keys,
+their defaults, accepted values and units. The sections follow the workflow from
+network inputs and demand through assignment, count fitting, signals, regional
+simulation and resource limits. The stages read these same values.
+
+To inspect a default without running Synpp, use Python from the repository root.
+
+```python
+import sumo
+
+print(sumo.default.sumo_assignment_buffer)  # 10000 metres
+print(sumo.default.sumo_assignment_iterations)  # 30
+```
+
+Override individual keys under `config` in the run YAML. For example, this selects
+a 5 km assignment buffer and a mesoscopic regional simulation.
+
+```yaml
+config:
+  sumo_assignment_buffer: 5000
+  sumo_simulation_model: mesoscopic
+```
+
+The class lists fallback values. To read the effective value in a stage, use
+`context.config("sumo_assignment_buffer")` after declaring it in `configure`.
+Required pipeline inputs such as `threads`, `random_seed` and `input_downsampling`
+still come from the run configuration. Regional runs require a polygon in
+`sumo_region_geometry`. Mode-choice calibration and BPR settings retain their
+upstream defaults.
+
+When adding an option, document it immediately above its value in the class.
+Register it only where the stage needs it, preserving any conditional dependencies.
+
+```python
+from sumo import default
+
+def configure(context):
+    context.config("sumo_assignment_buffer", default.sumo_assignment_buffer)
+    context.config("sumo_modes", default.sumo_modes.copy())
+```
+
 ## Stages and shared functions
 
 Every Python module outside `sumo.functions` is a Synpp stage. The main stages

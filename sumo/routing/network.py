@@ -12,6 +12,7 @@ from matsim.scenario.network.utils.link_geometry import (
     attach_link_geometries,
 )
 from scripts.monitoring import monitored
+from sumo import default
 from sumo.functions.routing.network import (
     attach_road_endpoints as attach_road_endpoints,
 )
@@ -21,7 +22,7 @@ from sumo.functions.source import source_digest
 def configure(context):
     context.stage("matsim.scenario.network.final")
     context.stage("sumo.macro_scenario.border")
-    context.config("sumo_matsim_crs", "EPSG:2056")
+    context.config("sumo_matsim_crs", default.sumo_matsim_crs)
 
 
 @monitored

@@ -2,6 +2,8 @@
 
 from synthesis.prepared.trips import loop_mode
 
+from sumo import default
+
 
 SUPPORTED = {
     "car",
@@ -29,7 +31,7 @@ CLASSES = {
 
 
 def configure(context):
-    context.config("sumo_modes", ["car", "truck"])
+    context.config("sumo_modes", default.sumo_modes.copy())
     selected(context.config("sumo_modes"))
 
 
@@ -101,7 +103,7 @@ def plan_segments(activities, modes):
 
 
 def require_mode_choice(context):
-    context.config("enable_mode_choice", False)
+    context.config("enable_mode_choice", default.enable_mode_choice)
     if not context.config("enable_mode_choice"):
         raise ValueError(
             "SUMO requires enable_mode_choice: true so selected modes and reusable road routes are available"

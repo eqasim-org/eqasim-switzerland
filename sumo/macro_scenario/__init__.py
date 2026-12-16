@@ -6,6 +6,7 @@ import logging
 import shutil
 from pathlib import Path
 
+from sumo import default
 from sumo.functions.config import tools
 from sumo.functions.scenario.metrics import write_trip_metrics
 
@@ -16,8 +17,8 @@ from scripts.monitoring import monitored
 
 def configure(context):
     context.stage("sumo.macro_scenario.routes")
-    context.config("sumo_loading_method", "incremental")
-    context.config("sumo_loading_require_convergence", False)
+    context.config("sumo_loading_method", default.sumo_loading_method)
+    context.config("sumo_loading_require_convergence", default.sumo_loading_require_convergence)
 
 
 @monitored

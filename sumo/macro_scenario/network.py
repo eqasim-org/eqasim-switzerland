@@ -5,32 +5,10 @@ import tempfile
 from pathlib import Path
 
 from data.osm.conversion_functions import convert_pbf_to_osm
+from sumo import default
 from sumo.functions.config.tools import existing_file
 from sumo.functions.runtime import sumo
 from sumo.functions.scenario.network.tools import detect_network_format
-
-logger = logging.getLogger("synpp")
-
-DEFAULT_NETCONVERT_OPTIONS = [
-    "--geometry.remove",
-    "--ramps.guess",
-    "--junctions.join",
-    "--tls.guess-signals",
-    "--tls.discard-simple",
-    "--tls.join",
-    "--tls.default-type",
-    "actuated",
-    "--keep-edges.by-vclass",
-    "passenger,taxi,delivery,bus,truck,motorcycle,moped",
-    "--keep-edges.components",
-    "1",
-    "--remove-edges.isolated",
-    "--osm.turn-lanes",
-    "--osm.lane-access",
-    "--proj",
-    "EPSG:2056",
-    "--ignore-errors",
-]
 
 from sumo.functions.macro_scenario.network import _configured_filename, _input_path
 from sumo.functions.macro_scenario.network import _osm_path as _osm_path
@@ -38,12 +16,16 @@ from scripts.monitoring import monitored
 from sumo.functions.source import source_digest
 
 
+logger = logging.getLogger("synpp")
+DEFAULT_NETCONVERT_OPTIONS = default.sumo_netconvert_options.copy()
+
+
 def configure(context):
-    context.config("sumo_network_file", None)
+    context.config("sumo_network_file", default.sumo_network_file)
     if context.config("sumo_network_file") is None:
-        context.config("sumo_osm_file", None)
+        context.config("sumo_osm_file", default.sumo_osm_file)
         if context.config("sumo_osm_file") is None:
-            context.config("latest_osm_for_correction", None)
+            context.config("latest_osm_for_correction", default.latest_osm_for_correction)
     filename = _configured_filename(context)
     if not isinstance(filename, (str, Path)) or not str(filename).strip():
         raise ValueError(
@@ -55,7 +37,7 @@ def configure(context):
         return
     context.stage("sumo.runtime.sumo")
     context.config("random_seed")
-    context.config("sumo_netconvert_options", DEFAULT_NETCONVERT_OPTIONS)
+    context.config("sumo_netconvert_options", default.sumo_netconvert_options.copy())
 
 
 @monitored

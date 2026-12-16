@@ -4,12 +4,14 @@ from pathlib import Path
 
 from analysis.sumo.counts import tools
 
+from sumo import default
+
 
 def configure(context):
     context.stage("analysis.sumo.counts.inputs")
     context.stage("analysis.sumo.counts.matching")
-    context.config("sumo_counts_begin", 0.0)
-    context.config("sumo_counts_end", 86400.0)
+    context.config("sumo_counts_begin", default.sumo_counts_begin)
+    context.config("sumo_counts_end", default.sumo_counts_end)
 
 
 def execute(context):

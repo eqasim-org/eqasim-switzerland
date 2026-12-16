@@ -1,5 +1,6 @@
 """Retain whole loaded network links that intersect the simulation region."""
 
+from sumo import default
 from sumo.functions.config.tools import positive
 from sumo.functions.cutter.tools import build_network, read_region
 from scripts.monitoring import monitored
@@ -12,9 +13,9 @@ def configure(context):
     context.stage("sumo.micro_scenario.region")
     context.stage("sumo.runtime.sumo")
     context.config("threads", volatile=True)
-    context.config("sumo_cutter_components", "largest")
-    context.config("sumo_cutter_min_edge_length", 0.01)
-    context.config("sumo_simulation_model", "microscopic")
+    context.config("sumo_cutter_components", default.sumo_cutter_components)
+    context.config("sumo_cutter_min_edge_length", default.sumo_cutter_min_edge_length)
+    context.config("sumo_simulation_model", default.sumo_simulation_model)
 
 
 @monitored

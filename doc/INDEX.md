@@ -49,6 +49,7 @@ The root [AGENTS.md](../AGENTS.md) contains guidance for coding agents.
 - [Official raw BFS projection inputs and scaling](data/statpop/projections.md)
 - [SUMO overview and stage flowcharts](sumo/WORKFLOW.md)
 - [SUMO runtime and road network](sumo/README.md)
+- [SUMO configuration defaults](sumo/README.md#configuration-defaults)
 - [SUMO population and plans](sumo/population/README.md)
 - [SUMO demand upsampling and portable export](sumo/scaling.md)
 - [SUMO Polars caches and native XML](sumo/native/README.md)

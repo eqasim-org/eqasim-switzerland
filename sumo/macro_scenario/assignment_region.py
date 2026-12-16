@@ -6,17 +6,18 @@ import geopandas as gpd
 import shapely
 
 from scripts.monitoring import monitored
+from sumo import default
 from sumo.functions.macro_scenario import assignment_area
 from sumo.functions.cutter.tools import geometry_token
 
 
 def configure(context):
     assignment_area.configure(context)
-    context.config("sumo_region_geometry", None)
-    context.config("sumo_region_layer", None)
-    context.config("sumo_region_crs", None)
-    context.config("sumo_assignment_region_geometry", None)
-    context.config("sumo_assignment_region_layer", None)
+    context.config("sumo_region_geometry", default.sumo_region_geometry)
+    context.config("sumo_region_layer", default.sumo_region_layer)
+    context.config("sumo_region_crs", default.sumo_region_crs)
+    context.config("sumo_assignment_region_geometry", default.sumo_assignment_region_geometry)
+    context.config("sumo_assignment_region_layer", default.sumo_assignment_region_layer)
     if context.config("sumo_region_geometry") is None and context.config("sumo_assignment_region_geometry") is None:
         raise ValueError("Buffered assignment requires sumo_region_geometry")
 

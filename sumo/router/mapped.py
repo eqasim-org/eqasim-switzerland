@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from sumo import default
 from sumo.functions.config import tools
 from scripts.monitoring import monitored
 from sumo.functions.runtime import sumo
@@ -16,9 +17,9 @@ def configure(context):
     context.stage("sumo.router.demand")
     tools.configure_network(context)
     context.config("random_seed")
-    context.config("sumo_mapmatch_distance", None)
+    context.config("sumo_mapmatch_distance", default.sumo_mapmatch_distance)
     modes.configure(context)
-    if context.config("clip_trips_to_border_in_sumo", True):
+    if context.config("clip_trips_to_border_in_sumo", default.clip_trips_to_border_in_sumo):
         context.stage("sumo.macro_scenario.border")
 
 

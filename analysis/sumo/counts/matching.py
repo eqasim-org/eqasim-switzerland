@@ -4,11 +4,13 @@ from pathlib import Path
 
 from analysis.sumo.counts import tools
 
+from sumo import default
+
 
 def configure(context):
     context.stage("analysis.sumo.counts.prepare")
-    context.config("sumo_counts_search_radius", 50.0)
-    context.config("sumo_counts_angle_tolerance", 45.0)
+    context.config("sumo_counts_search_radius", default.sumo_counts_search_radius)
+    context.config("sumo_counts_angle_tolerance", default.sumo_counts_angle_tolerance)
 
 
 def execute(context):

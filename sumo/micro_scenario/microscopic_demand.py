@@ -4,14 +4,15 @@ import json
 from pathlib import Path
 
 from scripts.monitoring import monitored
+from sumo import default
 from sumo.functions.micro_scenario.vehicles import DEFAULT_PARAMETERS, prepare_routes
 from sumo.functions.source import source_digest
 
 
 def configure(context):
     context.stage("sumo.micro_scenario.demand")
-    context.config("sumo_micro_vehicle_parameters", DEFAULT_PARAMETERS)
-    context.config("sumo_micro_action_step_length", 1.0)
+    context.config("sumo_micro_vehicle_parameters", default.sumo_micro_vehicle_parameters.copy())
+    context.config("sumo_micro_action_step_length", default.sumo_micro_action_step_length)
 
 
 @monitored

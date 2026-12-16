@@ -1,6 +1,7 @@
 """Cut the assignment network to the optional buffered region."""
 
 from scripts.monitoring import monitored
+from sumo import default
 from sumo.functions.config import tools
 from sumo.functions.cutter.tools import build_network, load_region
 from sumo.functions.macro_scenario import assignment_area
@@ -11,7 +12,7 @@ from sumo.functions.scenario.network.tools import read_location
 def configure(context):
     assignment_area.configure(context)
     tools.configure_network(context)
-    keep_full = context.config("sumo_assignment_keep_full_network", False)
+    keep_full = context.config("sumo_assignment_keep_full_network", default.sumo_assignment_keep_full_network)
     if not isinstance(keep_full, bool):
         raise ValueError("sumo_assignment_keep_full_network must be boolean")
     if context.config("sumo_assignment_regional") and not keep_full:
@@ -19,7 +20,7 @@ def configure(context):
         modes.configure(context)
         context.stage("sumo.macro_scenario.assignment_region")
         context.stage("sumo.runtime.sumo")
-        context.config("sumo_network_crs", None)
+        context.config("sumo_network_crs", default.sumo_network_crs)
 
 
 @monitored

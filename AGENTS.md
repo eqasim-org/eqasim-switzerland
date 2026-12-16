@@ -20,6 +20,14 @@ Run commands from the repository root unless a document explicitly says otherwis
   reads use `context.config("option")`. Keep defaults consistent across stages;
   Synpp can reject conflicting declarations even before executing a stage.
   Do not introduce a separate `pipeline_defaults` registry.
+- For every new or changed SUMO option with a default, update the public
+  `sumo.default` class in `sumo/functions/defaults.py`. Use the exact YAML key
+  and put a comment immediately above the value describing its effect, units,
+  accepted values and any `None` behavior. Import `from sumo import default`
+  and pass the attribute to the first `context.config` call in each consumer.
+  Copy mutable defaults. Keep required inputs required and preserve conditional
+  declarations. Update the [SUMO configuration guide](doc/sumo/README.md#configuration-defaults)
+  when changing the usage or adding a new group of options.
 - Use paths and values from the configuration or stage context instead of
   hard-coding cluster locations. Do not print entire private configurations:
   they can contain API keys.

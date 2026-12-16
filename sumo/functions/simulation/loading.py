@@ -4,6 +4,7 @@ import math
 import statistics
 from pathlib import Path
 
+from sumo import default
 from sumo.functions.config import macroscopic, tools
 from sumo.functions.config.tools import positive, time_window
 from sumo.functions.runtime import sumo
@@ -197,31 +198,34 @@ def configure_loading(context):
     context.stage("sumo.runtime.sumo")
     context.stage("sumo.macro_scenario.demand")
     context.stage("sumo.macro_scenario.connected_network")
-    context.config("clip_trips_to_border_in_sumo", True)
+    context.config("clip_trips_to_border_in_sumo", default.clip_trips_to_border_in_sumo)
     if context.config("clip_trips_to_border_in_sumo"):
         context.stage("sumo.macro_scenario.border")
     tools.configure_network(context)
-    context.config("sumo_region_geometry", None)
+    context.config("sumo_region_geometry", default.sumo_region_geometry)
     if context.config("sumo_region_geometry") is not None:
         context.stage("sumo.macro_scenario.assignment_network")
-    method = context.config("sumo_loading_method", "incremental")
+    method = context.config("sumo_loading_method", default.sumo_loading_method)
     if method not in {"dua", "incremental", "SUE"}:
         raise ValueError("sumo_loading_method must be 'dua', 'incremental' or 'SUE'")
-    if method == "dua" and context.config("use_mode_choice_calibrated_routing_parameters", True):
+    if method == "dua" and context.config(
+        "use_mode_choice_calibrated_routing_parameters",
+        default.use_mode_choice_calibrated_routing_parameters,
+    ):
         raise ValueError("Calibrated routing penalties require MAROUTER loading (incremental or SUE); "
                          "disable use_mode_choice_calibrated_routing_parameters for simulation-based DUA")
     if method != "dua":
         context.stage("sumo.native.marouter")
         macroscopic.configure_profile(context)
     context.config("random_seed")
-    context.config("sumo_begin", 0)
-    context.config("sumo_end", None)
-    context.config("sumo_assignment_iterations", 30)
-    context.config("sumo_assignment_interval", 3600)
-    context.config("sumo_assignment_scale", 1.0)
-    context.config("sumo_mapmatch_distance", None)
-    context.config("sumo_loading_mesoscopic", True)
-    context.config("sumo_loading_route_choice", "msa")
-    context.config("sumo_loading_convergence_window", 5)
-    context.config("sumo_loading_convergence_tolerance", 0.01)
-    context.config("sumo_loading_require_convergence", False)
+    context.config("sumo_begin", default.sumo_begin)
+    context.config("sumo_end", default.sumo_end)
+    context.config("sumo_assignment_iterations", default.sumo_assignment_iterations)
+    context.config("sumo_assignment_interval", default.sumo_assignment_interval)
+    context.config("sumo_assignment_scale", default.sumo_assignment_scale)
+    context.config("sumo_mapmatch_distance", default.sumo_mapmatch_distance)
+    context.config("sumo_loading_mesoscopic", default.sumo_loading_mesoscopic)
+    context.config("sumo_loading_route_choice", default.sumo_loading_route_choice)
+    context.config("sumo_loading_convergence_window", default.sumo_loading_convergence_window)
+    context.config("sumo_loading_convergence_tolerance", default.sumo_loading_convergence_tolerance)
+    context.config("sumo_loading_require_convergence", default.sumo_loading_require_convergence)

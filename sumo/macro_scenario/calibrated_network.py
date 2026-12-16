@@ -10,19 +10,23 @@ from mode_choice.calibration.routing_calibration.settings import Settings as Rou
 from mode_choice.calibration.speed_calibration.settings import Settings as SpeedSettings
 from mode_choice.routing.native.settings import DEFAULTS
 from scripts.monitoring import monitored
+from sumo import default
 from sumo.functions.macro_scenario import calibration
 from sumo.functions.source import source_digest
 
 
 def configure(context):
     context.stage('sumo.macro_scenario.assignment_network')
-    enabled = context.config('use_mode_choice_calibrated_routing_parameters', True)
+    enabled = context.config(
+        'use_mode_choice_calibrated_routing_parameters',
+        default.use_mode_choice_calibrated_routing_parameters,
+    )
     if not isinstance(enabled, bool):
         raise ValueError('use_mode_choice_calibrated_routing_parameters must be boolean')
     if not enabled:
         return
     required = {
-        'enable_mode_choice': False,
+        'enable_mode_choice': default.enable_mode_choice,
         'mode_choice_calibrate_alphas': CALIBRATION_DEFAULTS['mode_choice_calibrate_alphas'],
         'mode_choice_calibration_level': CALIBRATION_DEFAULTS['mode_choice_calibration_level'],
         'mode_choice_car_routing_backend': ROUTING_DEFAULTS['mode_choice_car_routing_backend'],
@@ -31,13 +35,13 @@ def configure(context):
     }
     expected = dict(required, enable_mode_choice=True, mode_choice_calibrate_alphas=True,
                     mode_choice_calibration_level='network', mode_choice_car_routing_backend='native')
-    for key, default in required.items():
-        if context.config(key, default) != expected[key]:
+    for key, value in required.items():
+        if context.config(key, value) != expected[key]:
             raise ValueError(f'Calibrated SUMO routing requires {key}={expected[key]!r}; '
                              'or set use_mode_choice_calibrated_routing_parameters=false')
     for key in ('mode_choice_native_bpr_alpha', 'mode_choice_native_bpr_beta', 'mode_choice_native_min_speed_kmh'):
         context.config(key, DEFAULTS[key])
-    context.config('sumo_network_crs', None)
+    context.config('sumo_network_crs', default.sumo_network_crs)
     context.stage('mode_choice.run')
     context.stage('matsim.scenario.network.convert_osm_pt2matsim')
     context.stage('data.spatial.city_centers')
