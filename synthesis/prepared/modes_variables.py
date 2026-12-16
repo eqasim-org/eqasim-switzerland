@@ -10,6 +10,11 @@ from mode_choice.routing.python import active
 from synthesis.prepared.tables import implementation_token
 from synthesis.prepared.trips import ROAD_MODES, ACTIVE_MODE_LIMITS_M, plan_trip_index
 
+PARQUET_FILENAME = "active_mode_variables.parquet"
+PARQUET_ROW_GROUP_SIZE = 100_000
+PARQUET_METRICS = tuple(f"{mode}_{metric}" for mode in ("walk", "bike")
+                        for metric in ("distance_km", "travel_time_min"))
+
 TRIP_COLUMNS = [
     "person_id", "trip_id", "trip_index", "origin_facility_id", "destination_facility_id",
     *router.COORDINATES,
@@ -118,9 +123,10 @@ def execute(context):
     context.logger.info("Skipped %d fixed cross-border trips for both modes.", crossborder_skipped)
     context.set_info("routing_summary", summary)
 
-    # Save one file per mode in the stage cache and return the two paths.
+    # Save compact shared variables, then retain the MATSim CSV output contract.
 
     result = result.with_columns(plan_trip_index().alias("plan_trip_index"))
+    save_mode_variables(result, context.path())
     outputs = {}
     for mode in BEELINE_LIMITS_M:
         output = Path(context.path()) / f"{mode}.csv.gz"
@@ -139,7 +145,25 @@ def execute(context):
 
 def validate(context):
     from . import trips
-    return implementation_token(__file__, trips.__file__, graphhopper.__file__, graphhopper.RUNNER, router.__file__, active.__file__)
+    path = Path(context.path()) / PARQUET_FILENAME
+    stamp = [path.stat().st_size, path.stat().st_mtime_ns] if path.is_file() else None
+    return [implementation_token(__file__, trips.__file__, graphhopper.__file__, graphhopper.RUNNER,
+                                 router.__file__, active.__file__), stamp]
+
+
+def save_mode_variables(trips, directory):
+    """Persist both modes in native choice units, keyed by physical plan position.
+
+    Keep the two CSV paths returned by this stage unchanged for MATSim callers.
+    Python consumers use this columnar companion in the same producer cache.
+    """
+    path = Path(directory) / PARQUET_FILENAME
+    trips.select(
+        pl.col("person_id").cast(pl.String), pl.col("plan_trip_index").cast(pl.Int64),
+        *[pl.col(name).cast(pl.Float64) for name in PARQUET_METRICS],
+    ).write_parquet(path, compression="zstd", compression_level=1, statistics=True,
+                    row_group_size=PARQUET_ROW_GROUP_SIZE)
+    return str(path)
 
 
 def summarize_routes(distance, seconds, direct=0, skipped=0):

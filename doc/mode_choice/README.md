@@ -279,16 +279,31 @@ for compilation, asynchronous execution and warm-up considerations.
   assignment, BPR congestion and smoothed travel-time updates. See the
   [native routing guide](routing/native.md) for configuration and convergence.
 
-PT uses Java. By default `walk_routing` and `bike_routing` are both `precomputed`,
-so mode choice reads the same walking and cycling tables as MATSim. When a
-mode uses another MATSim strategy, `mode_choice_walk_routing_backend` or
-`mode_choice_bike_routing_backend` selects its mode-choice backend:
+PT uses Java. Both `mode_choice_walk_routing_backend` and
+`mode_choice_bike_routing_backend` default to `precomputed`: mode choice reads
+`synthesis.prepared.modes_variables` and uses its distances and travel times,
+including its short-trip estimates and slow alternatives beyond routing cutoffs.
+The producer's `save_mode_variables` helper writes `active_mode_variables.parquet`
+in its cache, with both modes in kilometres/minutes and keys `person_id` and
+zero-based `plan_trip_index`. The original metre/second CSV exports remain for
+MATSim. No additional detour factor is applied.
+
+`mode_choice.routing_variables.precomputed` projects the compact Parquet, aligns
+both modes to the selectable trips in one validated left join, and saves an
+aligned Parquet in its own cache. Walk and bike stages read just their own columns
+from that file. Missing or invalid metrics are marked unavailable independently
+per mode. The cache watches both the helper code and the generated Parquet;
+consumers never modify the producer's files.
+
+This default applies even when MATSim uses another active-mode strategy.
+A `precomputed` MATSim strategy also continues to require the shared tables.
+For other MATSim strategies, the mode-choice backend can explicitly select:
 
 - `java`: reuse the server and the MATSim routing configuration.
-- `python` (default): compute distance as Euclidean distance × detour factor, then time
+- `python`: compute distance as Euclidean distance × detour factor, then time
   as distance ÷ average speed, using vectorized Polars expressions.
-- `osrm`, `valhalla` and `graphhopper` route on the Swiss OpenStreetMap extract and return distance
-  and time. See [active OSM routing](routing/README.md#active-osm-routing) for setup.
+- `osrm`, `valhalla` and `graphhopper`: route separately on OpenStreetMap and return
+  distance and time. See [active OSM routing](routing/README.md#active-osm-routing).
 
 Python defaults match `origin/eqasim-mode-choice`: walking uses
 `walk_distance_factor: 1.3` and `walk_speed_m_per_s: 1.3`; cycling uses

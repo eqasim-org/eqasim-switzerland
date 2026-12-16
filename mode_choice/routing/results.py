@@ -13,8 +13,17 @@ def complete_routes(trips, routes, time_columns):
         raise ValueError("Router returned unknown trip identifiers")
     result = identifiers.join(routes, on="trip_id", how="left", validate="1:1", maintain_order="left")
 
+    return sanitize_routes(result, time_columns)
+
+
+def sanitize_routes(result, time_columns, *, columns=None):
+    """Mark invalid aligned metrics without performing another identifier join.
+
+    A subset of columns lets shared active-mode tables sanitize each mode
+    independently: a failed walking route must not invalidate cycling.
+    """
     # A missing, negative or non-finite route component invalidates the whole route.
-    columns = [column for column in routes.columns if column != "trip_id"]
+    columns = list(columns) if columns is not None else [column for column in result.columns if column != "trip_id"]
     valid = pl.all_horizontal([
         pl.col(column).is_finite() & (pl.col(column) >= 0) for column in columns
     ]).fill_null(False)

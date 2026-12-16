@@ -9,7 +9,7 @@ from mode_choice.routing.eqasim.router import route_mode
 from mode_choice.routing import options
 from mode_choice.routing.osm import graphhopper, osrm, valhalla
 from mode_choice.routing.osm.network import file_signature
-from mode_choice.routing.results import complete_routes
+from mode_choice.routing_variables import precomputed
 
 
 def configure(context, mode):
@@ -18,7 +18,7 @@ def configure(context, mode):
     context.stage("mode_choice.data.prepare")
     backend = configure_backend(context, mode)
     if backend == "precomputed":
-        context.stage(active_modes.STAGE)
+        context.stage(precomputed.STAGE)
     elif backend == "java":
         context.stage("mode_choice.routing.eqasim.server")
         context.stage("mode_choice.routing.eqasim.requests")
@@ -43,7 +43,8 @@ def execute(context, mode):
 
     backend = routing_backend(context, mode)
     if backend == "precomputed":
-        return read_precomputed(context.stage("mode_choice.data.prepare"), context.stage(active_modes.STAGE)[mode], mode)
+        return pl.read_parquet(context.stage(precomputed.STAGE), columns=[
+            "trip_id", f"{mode}_distance_km", f"{mode}_travel_time_min"])
 
     # Route with the shared Java server when requested.
 
@@ -101,19 +102,3 @@ def routing_backend(context, mode):
     if backend not in ACTIVE_ROUTING_BACKENDS:
         raise ValueError(f"{name} must be one of {ACTIVE_ROUTING_BACKENDS}")
     return backend
-
-
-def read_precomputed(trips, path, mode):
-    distance = f"{mode}_distance_km"
-    duration = f"{mode}_travel_time_min"
-    metrics = pl.scan_csv(path, schema_overrides={
-        "person_id": pl.String, "trip_id": pl.Int64, "distance_m": pl.Float64, "travel_time_s": pl.Float64,
-    }).select(
-        "person_id", pl.col("trip_id").alias("plan_trip_index"),
-        (pl.col("distance_m") / 1000).alias(distance),
-        (pl.col("travel_time_s") / 60).alias(duration),
-    )
-    keys = trips.lazy().select("trip_id", pl.col("person_id").cast(pl.String), "plan_trip_index")
-    selected = (keys.join(metrics, on=["person_id", "plan_trip_index"], how="inner", validate="1:1")
-                .select("trip_id", distance, duration).collect())
-    return complete_routes(trips, selected, [duration])

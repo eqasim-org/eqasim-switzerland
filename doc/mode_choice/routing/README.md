@@ -32,10 +32,15 @@ Routing implementations do not duplicate the Python fare model.
 
 ## Active OSM routing
 
-Mode choice uses the shared CSV for each mode with a `precomputed` MATSim
-strategy. For a mode with another strategy, choose `osrm`, `valhalla` or
-`graphhopper` through `mode_choice_walk_routing_backend` or
-`mode_choice_bike_routing_backend`. Each returns trip-keyed kilometres and
+Both `mode_choice_walk_routing_backend` and `mode_choice_bike_routing_backend`
+default to `precomputed`, reading `synthesis.prepared.modes_variables` without
+routing again or multiplying distances by another detour factor. The shared
+`active_mode_variables.parquet` is keyed by person and plan-trip position.
+`mode_choice.routing_variables.precomputed` aligns both modes once; downstream
+mode stages project the columns they need from its cached Parquet. A `precomputed`
+MATSim strategy also requires these shared tables. For other MATSim strategies,
+choose `osrm`, `valhalla` or `graphhopper` explicitly through the mode-choice
+backend options. Each returns trip-keyed kilometres and
 minutes. The routers query each directed origin–destination pair once per mode,
 snap each endpoint within 150 m and return nulls when the trip cannot be routed.
 The returned values cover the path between the snapped endpoints.

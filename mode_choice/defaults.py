@@ -152,13 +152,13 @@ class Defaults:
     # Allowed: String; '' uses the automatic/default source.
     mode_choice_car_events_path = ''
 
-    # Router used for walking alternatives.
-    # Allowed: 'python', 'java', 'osrm', 'valhalla', or 'graphhopper'.
-    mode_choice_walk_routing_backend = 'python'
+    # Walking variables from the shared prepared tables, or a separate router.
+    # Allowed: 'precomputed', 'python', 'java', 'osrm', 'valhalla', or 'graphhopper'.
+    mode_choice_walk_routing_backend = 'precomputed'
 
-    # Router used for cycling alternatives.
-    # Allowed: 'python', 'java', 'osrm', 'valhalla', or 'graphhopper'.
-    mode_choice_bike_routing_backend = 'python'
+    # Cycling variables from the shared prepared tables, or a separate router.
+    # Allowed: 'precomputed', 'python', 'java', 'osrm', 'valhalla', or 'graphhopper'.
+    mode_choice_bike_routing_backend = 'precomputed'
 
     # Enable macroscopic assignment when routing road demand.
     # Allowed: True or False.
@@ -808,7 +808,7 @@ CALIBRATION_COLUMNS = (
     "euclidean_distance_km", *(f"utility_{mode}" for mode in MODES),
 )
 CAR_ROUTING_BACKENDS = ("java", "pandana", "native")
-ACTIVE_ROUTING_BACKENDS = ("java", "python", "osrm", "valhalla", "graphhopper")
+ACTIVE_ROUTING_BACKENDS = ("precomputed", "java", "python", "osrm", "valhalla", "graphhopper")
 ACTIVE_ROUTING_DEFAULTS = {
     'mode_choice_walk_routing_backend': Defaults.mode_choice_walk_routing_backend,
     'mode_choice_bike_routing_backend': Defaults.mode_choice_bike_routing_backend,
