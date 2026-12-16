@@ -1,0 +1,81 @@
+--- a/src/marouter/ROMAAssignments.cpp
++++ b/src/marouter/ROMAAssignments.cpp
+@@ -33,6 +33,9 @@
+ #include <od/ODMatrix.h>
+ #include "ROMAEdge.h"
+ #include "ROMAAssignments.h"
++#include <cstdlib>
++#include <fstream>
++#include <unordered_map>
+ 
+ 
+ // ===========================================================================
+@@ -321,8 +324,58 @@
+ }
+ 
+ 
++// Only congestion uses fractional volumes. Keep the original OD cardinalities
++// and route shares so every candidate can be realized and identified later.
++static std::vector<double>
++expectedVolumes(const std::vector<ODCell*>& cells) {
++    const char* path = std::getenv("EQASIM_MAROUTER_PROBABILITIES");
++    if (!path) {
++        return {};
++    }
++    std::ifstream input(path);
++    std::unordered_map<std::string, double> weights;
++    std::string id;
++    double p;
++    while (input >> id) {
++        if (!(input >> p) || !(p >= 0 && p <= 1) || !weights.emplace(id, p).second) {
++            throw ProcessError("Invalid or duplicate car probability for " + id);
++        }
++    }
++    if (!input.eof() || weights.empty()) {
++        throw ProcessError("Cannot read assignment probabilities");
++    }
++    std::vector<double> volumes;
++    volumes.reserve(cells.size());
++    for (const ODCell* cell : cells) {
++        double volume = 0;
++        int count = 0;
++        for (const auto& group : cell->departures) {
++            for (const auto& vehicle : group.second) {
++                auto it = weights.find(vehicle.id);
++                if (it == weights.end()) {
++                    throw ProcessError("Missing assignment probability for " + vehicle.id);
++                }
++                volume += it->second;
++                weights.erase(it);
++                count++;
++            }
++        }
++        if (count != cell->vehicleNumber) {
++            throw ProcessError("Probability loading requires unscaled individual trips");
++        }
++        volumes.push_back(volume);
++    }
++    if (!weights.empty()) {
++        throw ProcessError("Assignment probabilities contain unknown trips");
++    }
++    WRITE_MESSAGE("Loaded expected volumes for " + toString(volumes.size()) + " OD cells");
++    return volumes;
++}
++
++
+ void
+ ROMAAssignments::incremental(const int numIter, const bool verbose) {
++    const auto volumes = expectedVolumes(myMatrix.getCells());
+     SUMOTime lastBegin = -1;
+     std::vector<int> intervals;
+     int count = 0;
+@@ -396,7 +449,8 @@
+ #endif
+             for (std::vector<ODCell*>::const_iterator i = firstCell; i != lastCell; i++) {
+                 ODCell* const c = *i;
+-                const double linkFlow = c->vehicleNumber / numIter;
++                const double volume = volumes.empty() ? c->vehicleNumber : volumes[i - myMatrix.getCells().begin()];
++                const double linkFlow = volume / numIter;
+                 const SUMOTime begin = myAdditiveTraffic ? myBegin : c->begin;
+                 const SUMOTime end = myAdditiveTraffic ? myEnd : c->end;
+                 const double intervalLengthInHours = STEPS2TIME(end - begin) / 3600.;

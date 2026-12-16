@@ -13,25 +13,21 @@ from sumo.functions.scenario.assignment import materialize_assignment
 from sumo.functions.scenario.tools import elements
 
 
-def run_macroscopic(context, network, trips, method, realize=True):
+def run_macroscopic(context, network, trips, method, realize=True, probabilities=None, bounds=None):
     cache = Path(context.path()).resolve()
     if positive(context.config("sumo_assignment_scale"), "sumo_assignment_scale") < 1:
         raise ValueError(
             "Loading requires scale >= 1 so every original trip retains a route"
         )
-    # Read departure bounds once; mapped endpoints go directly into assignment.
+    # Prepared road-only demand already has sorted departure bounds in its manifest.
 
-    departures = [float(trip.get("depart")) for trip in elements(trips, "trip")]
-    if not departures:
-        raise ValueError("No trips available for macroscopic assignment")
-    demand = {
-        "network": network,
-        "loading": str(trips),
-        "queries": str(trips),
-        "count": len(departures),
-        "first_departure": min(departures),
-        "last_departure": max(departures),
-    }
+    if bounds is None or None in bounds:
+        departures = [float(trip.get("depart")) for trip in elements(trips, "trip")]
+        if not departures:
+            raise ValueError("No trips available for macroscopic assignment")
+        bounds = min(departures), max(departures)
+    demand = {"network": network, "loading": str(trips),
+              "first_departure": bounds[0], "last_departure": bounds[1]}
 
     # Validate the time window and run class- and position-aware marouter.
 
@@ -41,6 +37,7 @@ def run_macroscopic(context, network, trips, method, realize=True):
         ["-c", assignment],
         binary="marouter",
         executable=context.stage("sumo.native.marouter"),
+        probabilities=probabilities,
     )
     routes, weights = cache / "assigned.routes.xml.gz", cache / "loaded.edges.xml.gz"
     if not realize:

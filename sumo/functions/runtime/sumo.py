@@ -15,6 +15,7 @@ def run(
     cwd=None,
     catch_output=False,
     executable=None,
+    probabilities=None,
 ):
     """Run an installed SUMO tool, raising on failure.
 
@@ -32,10 +33,14 @@ def run(
     ]
     command.extend(str(argument) for argument in (arguments or ()))
     logger.info("Executing SUMO tool: %s", command)
+    environment = _environment(settings)
+    environment.pop("EQASIM_MAROUTER_PROBABILITIES", None)
+    if probabilities is not None:
+        environment["EQASIM_MAROUTER_PROBABILITIES"] = str(probabilities)
     result = subprocess.run(
         command,
         cwd=context.path() if cwd is None else cwd,
-        env=_environment(settings),
+        env=environment,
         check=True,
         text=True,
         stdout=subprocess.PIPE if catch_output else None,

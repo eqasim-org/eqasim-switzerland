@@ -20,7 +20,8 @@ from urllib.request import urlopen
 SOURCE_SHA256 = "2f4d080fdfab9ab55e4e8fc18e28230b18155ed5b4b602fe238e5c623a80d03a"
 
 PATCH = Path(__file__).with_suffix(".patch")
-PATCHES = (PATCH, Path(__file__).with_name("marouter_calibration.patch"))
+PATCHES = (PATCH, Path(__file__).with_name("marouter_calibration.patch"),
+           Path(__file__).with_name("marouter_probabilities.patch"))
 
 logger = logging.getLogger("synpp")
 
