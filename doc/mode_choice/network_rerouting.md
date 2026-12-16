@@ -68,8 +68,8 @@ while retaining its original objective. Single canton passes count toward these 
 The report and logs record accepted steps separately.
 
 For each refresh, exact tour-graph marginal probabilities determine the car
-weight of each selectable trip. These probabilities include the person's one
-daily car ASC, canton constants, vehicle continuity and passenger-history terms.
+weight of each selectable trip. These probabilities include the configured agent or tour
+car ASC, canton constants, vehicle continuity and passenger-history terms.
 Fixed background car/truck demand keeps its original weight and fleet PCU.
 Passengers and unavailable drivers contribute zero additional vehicles; their
 road alternatives remain available as zero-flow routing probes where needed.
@@ -212,3 +212,34 @@ not complete calibration timings: utility updates and optimization are additiona
 and final interoperability export still occurs once. Local parity tests compare
 successive hourly states, paths, fixed PCUs, sparse passages, whole-day gradients
 and saved-choice replay with the file implementation.
+
+## Agent or tour car constants
+
+`mode_choice_network_asc_scope` selects the network-calibration unit: `agent`
+(default) shares a car ASC across all of a person's daily car legs; `tour` shares
+one ASC across the legs with the same `(person_id, tour_index)`. The adjustment
+is added **per car leg**, preserving the utility interpretation of agent mode.
+It is estimated as an alternative scope, rather than an additional agent-plus-tour
+layer. Existing magnitude bounds (`mode_choice_network_max_person_asc`), shrinkage,
+H3 priors and cantonal share constraints apply to the selected unit.
+
+Tour grouping is prepared once per assignment from the existing tour batches.
+Routes, station passages and physical person batches stay unchanged; the new
+option is declared only by calibration, so it does not invalidate synthesis or
+initial routing. All stations crossed by a tour contribute jointly to its
+objective and exact derivative. Tour alternatives and the handling of long tours
+continue to enforce vehicle continuity. Rerouting carries the latest tour and
+canton coordinates forward in their original order.
+
+Agent mode exports `network_person_ascs.parquet`. Tour mode exports
+`network_tour_ascs.parquet` with `person_id`, `tour_index`, and `carASC`; it does not
+invent a daily-person value by averaging tours. Calibration JSON records
+`asc_scope`, `personal_asc_scope`, and the matching `personal_asc_file`. The
+existing ASC analysis stage reads either export and labels the observation unit.
+
+To select tour mode in an existing configuration:
+
+```yaml
+config:
+  mode_choice_network_asc_scope: tour
+```

@@ -1,4 +1,4 @@
-"""Streaming expected counts and exact daily-person ASC derivatives."""
+"""Streaming expected counts and exact agent/tour ASC derivatives."""
 from pathlib import Path
 import numpy as np
 import polars as pl
@@ -8,7 +8,7 @@ from mode_choice.selection.expectations import TourExpectations
 
 
 class ExpectedPopulation:
-    """One optimization coordinate per person, never per trip or per station."""
+    """One optimization coordinate per selected agent or complete tour."""
 
     def __init__(self, model, store, size, canton_names=(), native=None):
         self.model, self.store, self.size = model, store, size
@@ -23,12 +23,13 @@ class ExpectedPopulation:
             persons = store.person_ids(key)
             if len(persons) != entry['persons']:
                 raise ValueError('Prepared person index does not match its batch')
-            identifiers.append(persons)
+            identifiers.append(store.unit_keys(key) if getattr(store, 'asc_scope', 'agent') == 'tour'
+                               else persons.to_frame())
             self.slices[key] = slice(count, count+len(persons))
             count += len(persons)
         ids = pl.concat(identifiers)
-        if count == 0 or ids.n_unique() != count:
-            raise ValueError('Each person must occur in exactly one complete daily batch')
+        if count == 0 or ids.unique().height != count:
+            raise ValueError('Each ASC key must occur in exactly one complete batch')
         self.persons = count
 
     def _batches(self, theta):
@@ -38,6 +39,8 @@ class ExpectedPopulation:
             if len(arrays['trip_person']) != prepared.keys.height:
                 raise ValueError('Tour probabilities and route contributions are not aligned')
             if path not in self.validated:
+                if getattr(self.store, 'asc_scope', 'agent') == 'tour':
+                    self.store.validate_batch(path, prepared)
                 people = self.store.person_ids(path).to_numpy()
                 actual = prepared.keys['person_id'].cast(pl.String).to_numpy()
                 if not np.array_equal(people[arrays['trip_person']], actual):

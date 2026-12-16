@@ -10,6 +10,7 @@ import subprocess
 import time
 
 from data.gtfs.sources import file_signatures
+from mode_choice.defaults import Defaults
 
 FORMAT_VERSION = 1
 TIMETABLE_SUFFIXES = ('', '.raptor', '.graph.aRCFlag', '.graph.beginOut', '.graph.coordinates',
@@ -175,7 +176,7 @@ def validation_token(directory):
         return [manifest['cache_key'], stat.st_mtime_ns, stat.st_size]
 
 
-def import_prepared(binary, prepared, directory, sources, cells=32):
+def import_prepared(binary, prepared, directory, sources, cells=Defaults.flash_tb_partition_cells):
     """Explicit one-time migration of a verified legacy result; never a rebuild fallback.
 
     The caller must verify that the legacy data came from these exact GTFS

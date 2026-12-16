@@ -5,21 +5,22 @@ import polars as pl
 from mode_choice.routing.flash.router import Router
 from mode_choice.routing import options
 from scripts.monitoring import monitored
+from mode_choice.defaults import Defaults
 
 
 def configure(context):
     options.configure(context)
     context.stage('mode_choice.data.prepare')
     context.stage('mode_choice.routing.flash.timetable')
-    context.config('flash_tb_access_stops', 4)
-    context.config('flash_tb_query_batch_size', 10000)
-    context.config('flash_tb_save_journeys', False)
+    context.config('flash_tb_access_stops', Defaults.flash_tb_access_stops)
+    context.config('flash_tb_query_batch_size', Defaults.flash_tb_query_batch_size)
+    context.config('flash_tb_save_journeys', Defaults.flash_tb_save_journeys)
     context.config('threads', volatile=True)
-    context.config('flash_tb_query_threads', None)
+    context.config('flash_tb_query_threads', Defaults.flash_tb_query_threads)
     query_threads(context)
-    context.config('flash_tb_max_access_distance_m', 1500.)
-    context.config('flash_tb_walk_speed_m_per_s', 1.3)
-    context.config('flash_tb_walk_detour_factor', 1.3)
+    context.config('flash_tb_max_access_distance_m', Defaults.flash_tb_max_access_distance_m)
+    context.config('flash_tb_walk_speed_m_per_s', Defaults.flash_tb_walk_speed_m_per_s)
+    context.config('flash_tb_walk_detour_factor', Defaults.flash_tb_walk_detour_factor)
     if context.config('prepare_sumo'):
         raise ValueError('FLASH-TB cannot yet export MATSim/SUMO itineraries; disable prepare_sumo')
 

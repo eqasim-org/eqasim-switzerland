@@ -5,19 +5,20 @@ import datetime
 from data.gtfs.sources import source_signatures
 from mode_choice.routing.flash import cache
 from scripts.monitoring import monitored
+from mode_choice.defaults import Defaults
 
 
 def configure(context):
     context.stage('mode_choice.routing.flash.runtime')
     context.stage('data.gtfs.cleaned')
     context.config('data_path')
-    context.config('gtfs_folder', 'gtfs')
-    context.config('gtfs_name', '')
-    context.config('gtfs_tpg_file', 'gtfs_tpg_theorique_jour_ouvre.zip')
-    context.config('gtfs_date', 'dayWithMostServices')
-    context.config('flash_tb_date', '')
-    context.config('flash_tb_preprocessing_threads', 1)
-    context.config('flash_tb_partition_cells', 32)
+    context.config('gtfs_folder', Defaults.gtfs_folder)
+    context.config('gtfs_name', Defaults.gtfs_name)
+    context.config('gtfs_tpg_file', Defaults.gtfs_tpg_file)
+    context.config('gtfs_date', Defaults.gtfs_date)
+    context.config('flash_tb_date', Defaults.flash_tb_date)
+    context.config('flash_tb_preprocessing_threads', Defaults.flash_tb_preprocessing_threads)
+    context.config('flash_tb_partition_cells', Defaults.flash_tb_partition_cells)
 
 
 @monitored
@@ -47,7 +48,7 @@ def prepare_shared(context, feed):
                    sources=source_signatures(context))
 
 
-def prepare(binary, feed, directory, date, threads=1, cells=32, *, sources=None):
+def prepare(binary, feed, directory, date, threads=Defaults.flash_tb_preprocessing_threads, cells=Defaults.flash_tb_partition_cells, *, sources=None):
     """Use the common cache implementation; standalone fixtures supply a private directory."""
     date = str(date).replace('-', '')
     if len(date) != 8 or not date.isdigit():

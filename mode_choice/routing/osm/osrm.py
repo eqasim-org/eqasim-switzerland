@@ -7,6 +7,7 @@ import subprocess
 
 from mode_choice.routing.osm.network import configure_network_dependency, file_signature
 from scripts.monitoring import monitored
+from mode_choice.defaults import Defaults
 
 STAGE = "mode_choice.routing.osm.osrm"
 PROFILES = {"walk": "foot", "bike": "bicycle"}
@@ -14,10 +15,10 @@ PROFILES = {"walk": "foot", "bike": "bicycle"}
 
 def configure(context):
     configure_network_dependency(context)
-    context.config("active_osrm_mode", "walk")
-    context.config("active_osrm_algorithm", "MLD")
-    context.config("active_osrm_bin_dir", "")
-    context.config("active_osrm_profiles_dir", "")
+    context.config("active_osrm_mode", Defaults.active_osrm_mode)
+    context.config("active_osrm_algorithm", Defaults.active_osrm_algorithm)
+    context.config("active_osrm_bin_dir", Defaults.active_osrm_bin_dir)
+    context.config("active_osrm_profiles_dir", Defaults.active_osrm_profiles_dir)
     context.config("threads", volatile=True)
 
 

@@ -6,13 +6,13 @@ import shutil
 
 import polars as pl
 
-from mode_choice.defaults import ROUTING_DEFAULTS
+from mode_choice.defaults import Defaults, ROUTING_DEFAULTS
 from mode_choice.calibration.routing_calibration.settings import PARAMETERS
 from mode_choice.calibration.speed_calibration.settings import GROUPS
 
 
 def configure(context):
-    context.config('mode_choice_car_routing_backend', ROUTING_DEFAULTS['mode_choice_car_routing_backend'])
+    context.config('mode_choice_car_routing_backend', Defaults.mode_choice_car_routing_backend)
     context.stage('mode_choice.routing_variables.car')
     context.stage('calibration.car_routing_vot.optimal_value')
     if context.config('mode_choice_car_routing_backend') == 'native':

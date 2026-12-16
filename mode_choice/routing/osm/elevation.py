@@ -14,6 +14,7 @@ from scipy.ndimage import gaussian_filter, map_coordinates
 
 from mode_choice.routing.osm.network import configure_network_dependency, file_signature
 from scripts.monitoring import monitored
+from mode_choice.defaults import Defaults
 
 NODATA = -32768
 SKADI_ENDPOINTS = ("https://elevation-tiles-prod.s3.amazonaws.com/skadi",
@@ -23,8 +24,8 @@ SKADI_ENDPOINTS = ("https://elevation-tiles-prod.s3.amazonaws.com/skadi",
 def configure(context):
     configure_network_dependency(context)
     context.config("data_path")
-    context.config("active_valhalla_elevation_csv", "")
-    context.config("active_valhalla_skadi_dir", "")
+    context.config("active_valhalla_elevation_csv", Defaults.active_valhalla_elevation_csv)
+    context.config("active_valhalla_skadi_dir", Defaults.active_valhalla_skadi_dir)
     context.config("threads", volatile=True)
 
 

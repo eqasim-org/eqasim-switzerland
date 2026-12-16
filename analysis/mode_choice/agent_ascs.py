@@ -23,18 +23,24 @@ def configure(context):
 
 def execute(context):
 
-    # Each exported row is one daily personal adjustment, not one trip or tour.
+    # Read the declared ASC scope and its matching export.
 
     inputs = context.stage('analysis.mode_choice.inputs')
-    source = Path(inputs['directory']) / 'network_person_ascs.parquet'
+    calibration = json.loads(Path(inputs['calibration']).read_text()) if inputs.get('calibration') else {}
+    network = calibration.get('network', {})
+    scope = network.get('asc_scope', 'agent')
+    filename = 'network_tour_ascs.parquet' if scope == 'tour' else 'network_person_ascs.parquet'
+    source = Path(inputs['directory']) / filename
     directory = destination(context, 'agent_ascs')
     if not source.is_file():
         report = write_index(directory, 'Personal car ASCs',
                              ['This mode-choice result contains no estimated personal car-ASC adjustments.'])
         return {'directory': str(directory), 'report': report, 'figures': []}
     values = pl.read_parquet(source).with_columns(pl.col('person_id').cast(pl.String))
-    if values.is_empty() or values['person_id'].null_count() or values['person_id'].n_unique() != values.height:
-        raise ValueError('Personal ASC exports require one non-missing, unique row per person')
+    keys = ['person_id', 'tour_index'] if scope == 'tour' else ['person_id']
+    if (values.is_empty() or values.select(keys).null_count().sum_horizontal().item()
+            or values.select(keys).unique().height != values.height):
+        raise ValueError('ASC exports require one nonmissing, unique row per selected calibration unit')
     if not values['carASC'].is_finite().fill_null(False).all():
         raise ValueError('Personal car ASCs must be finite')
 
@@ -44,22 +50,23 @@ def execute(context):
               .unique().collect(engine='streaming'))
     if people['person_id'].n_unique() != people.height:
         raise ValueError('A person has multiple residence cantons in the saved batches')
-    values = values.join(people, on='person_id', how='left', validate='1:1')
+    values = values.join(people, on='person_id', how='left', validate='m:1')
     if values['canton_name_en'].null_count():
         raise ValueError('Personal ASC exports contain people absent from the saved tour batches')
     values = values.filter(pl.col('canton_name_en') != ExternalPopulationConstants.canton_name)
     if values.is_empty():
         raise ValueError('No Swiss-resident personal car ASCs are available for this report')
-    calibration = json.loads(Path(inputs['calibration']).read_text())
     bound = calibration.get('network', {}).get('settings', {}).get('max_person_asc')
-    return generate(values, directory, bound=bound, source=str(source))
+    return generate(values, directory, bound=bound, source=str(source), scope=scope)
 
 
-def generate(values, directory, *, bound=None, source=''):
+def generate(values, directory, *, bound=None, source='', scope='agent'):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
+    unit = 'tour' if scope == 'tour' else 'agent'
+    units = 'Tours' if scope == 'tour' else 'Agents'
     data = values['carASC'].to_numpy()
-    statistics = {'agents': len(data), 'mean': float(np.mean(data)), 'std': float(np.std(data)),
+    statistics = {'asc_scope': scope, 'tours' if scope == 'tour' else 'agents': len(data), 'mean': float(np.mean(data)), 'std': float(np.std(data)),
                   'min': float(np.min(data)), 'max': float(np.max(data)),
                   **{name: float(np.quantile(data, q)) for name, q in QUANTILES.items()},
                   'zero_fraction': float(np.mean(np.abs(data) <= ZERO_TOLERANCE)),
@@ -76,20 +83,20 @@ def generate(values, directory, *, bound=None, source=''):
     figure = Figure(figsize=(13, 5), layout='constrained'); FigureCanvasAgg(figure)
     histogram, cdf = figure.subplots(1, 2)
     histogram.hist(data, bins=HISTOGRAM_BINS, color='#137c8b')
-    histogram.set(xlabel='Personal car ASC adjustment (utility units)', ylabel='Agents', title='One observation per agent')
+    histogram.set(xlabel='Personal car ASC adjustment (utility units)', ylabel=units, title=f'One observation per {unit}')
     ordered = np.sort(data)
     indices = np.unique(np.linspace(0, len(data)-1, min(CDF_POINTS, len(data))).astype(np.int64))
     cdf.plot(ordered[indices], (indices+1) / len(data), color='#137c8b')
-    cdf.set(xlabel='Personal car ASC adjustment (utility units)', ylabel='Cumulative fraction of agents', title='Cumulative distribution')
+    cdf.set(xlabel='Personal car ASC adjustment (utility units)', ylabel=f'Cumulative fraction of {unit}s', title='Cumulative distribution')
     for axis in (histogram, cdf):
         axis.axvline(0., color='gray', linestyle='--', linewidth=1.)
-    figure.suptitle('Network calibration · daily personal car ASCs')
+    figure.suptitle(f'Network calibration · {unit} car ASCs')
     figure.savefig(directory / 'personal_car_asc_distribution.png', dpi=160); figure.clear()
 
     # Summarize cantons without drawing millions of individual points.
 
     summaries = values.group_by('canton_name_en').agg(
-        pl.len().alias('agents'), pl.col('carASC').mean().alias('mean'),
+        pl.len().alias('tours' if scope == 'tour' else 'agents'), pl.col('carASC').mean().alias('mean'),
         pl.col('carASC').min().alias('min'), pl.col('carASC').max().alias('max'),
         *[pl.col('carASC').quantile(q, interpolation='linear').alias(name) for name, q in QUANTILES.items()]
     ).sort('canton_name_en')
@@ -105,12 +112,13 @@ def generate(values, directory, *, bound=None, source=''):
     figure.savefig(directory / 'personal_car_asc_by_canton.png', dpi=160); figure.clear()
     figures = ['personal_car_asc_distribution.png', 'personal_car_asc_by_canton.png']
     report = write_index(directory, 'Estimated personal car ASCs',
-        ['These are additional network-calibration car constants, shared by all car legs of an agent’s day.',
+        [('These additional network-calibration car constants are shared by all car legs within each tour.' if scope == 'tour'
+          else 'These are additional network-calibration car constants, shared by all car legs of an agent’s day.'),
          'They are added to the global and residence-canton car ASCs; they are not the total car utility or a monetary value.',
-         'Positive adjustments encourage driving; negative adjustments discourage it. Each agent has equal weight.',
+         f'Positive adjustments encourage driving; negative adjustments discourage it. Each {unit} has equal weight.',
          'French residents are excluded. Swiss-resident agents with zero adjustments are retained. Canton boxes show quartiles and 5th–95th percentiles.'],
         figures, [('Statistics', 'statistics.json'), ('Canton summaries', 'cantons.csv')],
-        [{'Agents': len(data), 'Mean': f"{statistics['mean']:.3f}", 'Median': f"{statistics['median']:.3f}",
+        [{units: len(data), 'Mean': f"{statistics['mean']:.3f}", 'Median': f"{statistics['median']:.3f}",
           'Zero (%)': f"{100*statistics['zero_fraction']:.1f}"}])
     return {'directory': str(directory), 'report': report,
             'figures': [str(directory / name) for name in figures]}

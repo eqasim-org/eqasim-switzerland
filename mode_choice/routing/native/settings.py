@@ -1,21 +1,22 @@
 """Options for the native road assignment, declared consistently by its stages."""
 import math
+from mode_choice.defaults import Defaults
 
 DEFAULTS = {
-    'mode_choice_native_max_iterations': 20,
-    'mode_choice_native_gap_tolerance': 0.01,
-    'mode_choice_native_time_tolerance': 0.01,
-    'mode_choice_native_smoothing': 0.5,
-    'mode_choice_native_bpr_alpha': 0.15,
-    'mode_choice_native_bpr_beta': 4.0,
-    'mode_choice_native_min_speed_kmh': 2.0,
-    'mode_choice_native_monitor_fraction': 0.05,
-    'mode_choice_native_truck_max_speed': 80 / 3.6,
-    'mode_choice_native_source_path': '',
-    'mode_choice_native_cxx': 'g++',
+    'mode_choice_native_max_iterations': Defaults.mode_choice_native_max_iterations,
+    'mode_choice_native_gap_tolerance': Defaults.mode_choice_native_gap_tolerance,
+    'mode_choice_native_time_tolerance': Defaults.mode_choice_native_time_tolerance,
+    'mode_choice_native_smoothing': Defaults.mode_choice_native_smoothing,
+    'mode_choice_native_bpr_alpha': Defaults.mode_choice_native_bpr_alpha,
+    'mode_choice_native_bpr_beta': Defaults.mode_choice_native_bpr_beta,
+    'mode_choice_native_min_speed_kmh': Defaults.mode_choice_native_min_speed_kmh,
+    'mode_choice_native_monitor_fraction': Defaults.mode_choice_native_monitor_fraction,
+    'mode_choice_native_truck_max_speed': Defaults.mode_choice_native_truck_max_speed,
+    'mode_choice_native_source_path': Defaults.mode_choice_native_source_path,
+    'mode_choice_native_cxx': Defaults.mode_choice_native_cxx,
 }
 TOLLS_VALUE_OF_TIME = 15.0
-DEFAULT_TURN_RESTRICTIONS = True
+DEFAULT_TURN_RESTRICTIONS = Defaults.mode_choice_native_turn_restrictions
 
 
 def configure(context):

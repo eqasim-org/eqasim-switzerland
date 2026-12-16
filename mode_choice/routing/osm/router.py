@@ -14,6 +14,7 @@ from time import perf_counter
 import numpy as np
 import polars as pl
 from pyproj import Transformer
+from mode_choice.defaults import Defaults
 
 COORDINATES = ["origin_x", "origin_y", "destination_x", "destination_y"]
 SNAP_RADIUS_M = 150
@@ -169,7 +170,7 @@ def collect_batches(executor, chunks, count, workers):
     return result
 
 
-def osrm_query(graph, algorithm="MLD"):
+def osrm_query(graph, algorithm=Defaults.active_osrm_algorithm):
     import osrm
 
     engine = osrm.OSRM(algorithm=algorithm, storage_config=graph, use_shared_memory=False, use_mmap=True)

@@ -3,15 +3,16 @@ from pathlib import Path
 import shutil
 import subprocess
 from scripts.monitoring import monitored
+from mode_choice.defaults import Defaults
 
 COMMIT = '23963f5ff14e5f761c16a25ab4694da7900e64ba'
 REPOSITORY = 'https://github.com/TransitRouting/FLASH-TB.git'
 
 
 def configure(context):
-    context.config('flash_tb_source_path', '')
-    context.config('flash_tb_cxx', 'g++')
-    context.config('flash_tb_numa_include', '')
+    context.config('flash_tb_source_path', Defaults.flash_tb_source_path)
+    context.config('flash_tb_cxx', Defaults.flash_tb_cxx)
+    context.config('flash_tb_numa_include', Defaults.flash_tb_numa_include)
 
 
 @monitored
@@ -31,7 +32,7 @@ def execute(context):
                          context.config('flash_tb_numa_include'), log))
 
 
-def build(source, target, compiler='g++', numa_include='', log=None):
+def build(source, target, compiler=Defaults.flash_tb_cxx, numa_include=Defaults.flash_tb_numa_include, log=None):
     source, target = Path(source).resolve(), Path(target).resolve()
     revision = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
     if revision != COMMIT:

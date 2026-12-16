@@ -13,6 +13,25 @@ available in `car_routes.csv` in either case, including fixed background cars,
 freight and LCVs. `routing.eqasim.exports.road_routes_path(context)` resolves the
 final calibrated routes or the initial routes when calibration is disabled.
 
+All configuration defaults owned or declared by this package are documented in
+[`mode_choice.defaults.Defaults`](../../mode_choice/defaults.py). Each attribute
+uses its exact YAML option name and has comments describing its purpose, units,
+and allowed values. Stages declare these defaults in `configure(context)` only
+when their dependency branch is needed; required global inputs such as `threads`,
+`random_seed`, and `data_path` remain supplied by the pipeline configuration.
+Calibration settings and the existing `RUN_DEFAULTS`, `CALIBRATION_DEFAULTS`,
+routing and server dictionaries read the same class values. They retain their
+public interfaces for existing callers. Algorithm constants and fitted DMC
+parameters remain separate from runtime configuration defaults.
+
+Override individual options in YAML, for example:
+
+```yaml
+config:
+  mode_choice_network_asc_scope: tour  # agent (default) or tour
+  mode_choice_person_batch_size: 15000
+```
+
 The Synpp stage `dmc.parameter_files` selects or produces the mode and cost YAML
 files. `dmc.parameters` contains their shared `Parameters` container, the fitted
 parameter writer and the MATSim naming conversion. Estimation stages are

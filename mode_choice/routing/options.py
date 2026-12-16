@@ -1,17 +1,17 @@
 """Shared routing option declarations and compatibility checks."""
 from pathlib import Path
 
-from mode_choice.defaults import CAR_ROUTING_BACKENDS, ROUTING_DEFAULTS
+from mode_choice.defaults import Defaults, CAR_ROUTING_BACKENDS, ROUTING_DEFAULTS
 from mode_choice.calibration.network_calibration.settings import enabled as network_calibration_enabled
 from mode_choice.calibration.network_calibration.settings import configure_activation
 
 
 def configure(context):
     configure_activation(context)
-    context.config("use_marouter_in_mode_choice", True)
-    context.config("prepare_sumo", False)
-    context.config("mode_choice_car_routing_backend", ROUTING_DEFAULTS['mode_choice_car_routing_backend'])
-    context.config("java_memory", "50G", volatile=True)
+    context.config("use_marouter_in_mode_choice", Defaults.use_marouter_in_mode_choice)
+    context.config("prepare_sumo", Defaults.prepare_sumo)
+    context.config("mode_choice_car_routing_backend", Defaults.mode_choice_car_routing_backend)
+    context.config("java_memory", Defaults.java_memory, volatile=True)
     for name in ("use_marouter_in_mode_choice", "prepare_sumo"):
         if not isinstance(context.config(name), bool):
             raise ValueError(f"{name} must be true or false")
@@ -41,8 +41,8 @@ def input_path(context, backend):
 
 def configure_pt(context):
     """Declare one consistent pricing default; resolve it from the selected router."""
-    context.config('mode_choice_pt_routing_backend', 'java')
-    context.config('mode_choice_pt_price_backend', None)
+    context.config('mode_choice_pt_routing_backend', Defaults.mode_choice_pt_routing_backend)
+    context.config('mode_choice_pt_price_backend', Defaults.mode_choice_pt_price_backend)
     pt_backend(context)
     pt_price_backend(context)
 

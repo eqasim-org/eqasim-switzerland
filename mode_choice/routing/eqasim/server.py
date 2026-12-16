@@ -5,7 +5,7 @@ from numbers import Real
 import shutil
 
 from matsim.runtime.java import get_memories
-from mode_choice.defaults import ROUTING_DEFAULTS, SERVER_DEFAULTS, ROUTER_SERVER_CLASS
+from mode_choice.defaults import Defaults, ROUTING_DEFAULTS, SERVER_DEFAULTS, ROUTER_SERVER_CLASS
 from mode_choice.routing.eqasim.client import RoutingServer
 from mode_choice.routing.options import input_path
 from mode_choice.routing import options
@@ -27,8 +27,8 @@ def configure(context):
         context.config(name, default)
     context.config("random_seed")
     context.config("input_downsampling")
-    context.config("mode_choice_marouter_iterations", 3)
-    context.config("mode_choice_use_rust_pt_router", False)
+    context.config("mode_choice_marouter_iterations", Defaults.mode_choice_marouter_iterations)
+    context.config("mode_choice_use_rust_pt_router", Defaults.mode_choice_use_rust_pt_router)
 
 
 @monitored

@@ -4,13 +4,14 @@ from tempfile import TemporaryDirectory
 from unicodedata import normalize
 
 from scripts.monitoring import monitored
+from mode_choice.defaults import Defaults
 
 
 def configure(context):
     context.config("data_path")
-    context.config("latest_osm_for_correction", None)
-    context.config("osm_file", "switzerland-latest.osm.gz")
-    context.config("active_osm_external", False)
+    context.config("latest_osm_for_correction", Defaults.latest_osm_for_correction)
+    context.config("osm_file", Defaults.osm_file)
+    context.config("active_osm_external", Defaults.active_osm_external)
 
 
 @monitored
@@ -50,7 +51,7 @@ def validate(context):
 
 
 def configure_network_dependency(context):
-    external = context.config("active_osm_external", False)
+    external = context.config("active_osm_external", Defaults.active_osm_external)
     context.stage("mode_choice.routing.osm.network", config={"active_osm_external": True} if external else {},
                   alias="osm_network")
 

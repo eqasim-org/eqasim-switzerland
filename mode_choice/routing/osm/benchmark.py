@@ -9,6 +9,7 @@ from shapely import intersects_xy
 from mode_choice.routing.osm import osrm, router, valhalla
 from mode_choice.routing.osm.network import file_signature
 from scripts.monitoring import monitored
+from mode_choice.defaults import Defaults
 
 MODES = ("walk", "bike")
 MAX_SAMPLE_KM = 4
@@ -16,7 +17,7 @@ MAX_SAMPLE_KM = 4
 
 def configure(context):
     context.config("active_routing_benchmark_trips")
-    context.config("active_routing_benchmark_trips_per_mode", 500)
+    context.config("active_routing_benchmark_trips_per_mode", Defaults.active_routing_benchmark_trips_per_mode)
     context.config("random_seed")
     context.stage("data.spatial.swiss_border")
     for mode in MODES:

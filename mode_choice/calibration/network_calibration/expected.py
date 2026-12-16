@@ -9,6 +9,7 @@ import polars as pl
 from scipy.optimize import minimize
 
 from mode_choice.calibration.network_calibration.calibration import NetworkCalibration
+from mode_choice.calibration.network_calibration.asc_scope import asc_filename, asc_description
 from mode_choice.calibration.network_calibration.objective import CountObjective, ShareConstraints
 from mode_choice.calibration.network_calibration.population import ExpectedPopulation
 from mode_choice.calibration.network_calibration.relaxation import FlowRelaxation
@@ -27,7 +28,7 @@ class AcceptedStepBoundaryReached(Exception):
 
 
 class ExpectedCalibration(NetworkCalibration):
-    """Jointly fit all stations with a bounded car ASC for each complete person.
+    """Jointly fit all stations with a bounded car ASC per agent or tour.
 
     Exact graph covariances replace independent-trip p(1-p) approximations.
     L-BFGS-B solves adaptive-penalty subproblems; all canton/mode share
@@ -63,7 +64,7 @@ class ExpectedCalibration(NetworkCalibration):
     def run(self, model, directory, *, initial=None, sample=True, evaluation_offset=0, constraint_state=None,
             canton_update=False, accepted_step_limit=None, soft_evaluation_limit=None):
 
-        # Prepare one coordinate per complete person and a fixed-route lower bound.
+        # Prepare the configured ASC coordinates and a fixed-route lower bound.
 
         started = perf_counter()
         if tuple(Path(path).resolve() for path in model.paths) != self.paths:
@@ -91,7 +92,7 @@ class ExpectedCalibration(NetworkCalibration):
         if initial is not None:
             initial = np.asarray(initial, dtype=float)
             if initial.shape != theta.shape or not np.isfinite(initial).all():
-                raise ValueError('Rerouting warm start must preserve all daily-person and canton coordinates')
+                raise ValueError('Rerouting warm start must preserve all ASC and canton coordinates')
             theta = initial.copy()
         self._activate_level(sum(evaluation_offset + 1 >= step for step in self.settings.h3_refinement_evaluations))
         if canton_update and self.population.cantons and self.expected_budget > 1:
@@ -238,8 +239,9 @@ class ExpectedCalibration(NetworkCalibration):
                   'global_certificate_scope': 'expected-flow objective, fixed routes and active H3 prior; excludes sampled counts and congestion equilibrium',
                   'routing': 'fixed itineraries; bound and optimum claims apply to this assignment only',
                   'initial_flow_basis': 'expected flows after mixed calibration',
-                  'personal_asc_scope': 'one value per person, shared by all daily car legs',
-                  'personal_asc_file': 'network_person_ascs.parquet', 'flow_file': 'network_flows.parquet',
+                  'personal_asc_scope': asc_description(self.settings.asc_scope),
+                  'asc_scope': self.settings.asc_scope,
+                  'personal_asc_file': asc_filename(self.settings.asc_scope), 'flow_file': 'network_flows.parquet',
                   'initialization_seconds': self.initialization_seconds,
                   'total_seconds': perf_counter()-self.started+self.initialization_seconds,
                   'settings': vars(self.settings),

@@ -6,6 +6,7 @@ import subprocess
 from scripts.monitoring import monitored
 
 from mode_choice.routing.native import settings
+from mode_choice.defaults import Defaults
 
 REPOSITORY = 'https://github.com/RoutingKit/RoutingKit.git'
 COMMIT = '54d49bb0cdea56dde182357522e4e86a03c57852'
@@ -46,7 +47,7 @@ def execute(context):
                          context.config('threads'), log))
 
 
-def build(source, target, compiler='g++', threads=1, log=None):
+def build(source, target, compiler=Defaults.mode_choice_native_cxx, threads=1, log=None):
     source, target = Path(source).resolve(), Path(target).resolve()
     executable = shutil.which(compiler)
     if executable is None:
@@ -62,7 +63,7 @@ def build(source, target, compiler='g++', threads=1, log=None):
     return target
 
 
-def build_memory(source, target, compiler='g++', log=None):
+def build_memory(source, target, compiler=Defaults.mode_choice_native_cxx, log=None):
     """Link the persistent adapter against an existing read-only RoutingKit build."""
     source, target = Path(source).resolve(), Path(target).resolve()
     executable = shutil.which(compiler)

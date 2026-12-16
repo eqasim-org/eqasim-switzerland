@@ -13,6 +13,7 @@ from dmc.pt_quality import pt_quality_expression
 from mode_choice.routing.eqasim.server import ensure_server_started
 from mode_choice.routing.eqasim.client import RoutingServer
 from scripts.monitoring import monitored
+from mode_choice.defaults import Defaults
 
 def configure(context):
     context.stage("mode_choice.routing.eqasim.server")
@@ -22,7 +23,7 @@ def configure(context):
                   "data.spatial.municipalities", "data.spatial.municipality_types",
                   "data.spatial.cantons", "data.statent.density", "data.statpop.density", "data.spatial.ovgk"):
         context.stage(stage)
-    if context.config("include_external_population", True):
+    if context.config("include_external_population", Defaults.include_external_population):
         context.stage("data.external_population.read_outputs")
         context.stage("data.external_population.constants")
         context.stage("data.spatial.swiss_border")

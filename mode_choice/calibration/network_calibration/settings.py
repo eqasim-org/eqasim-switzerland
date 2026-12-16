@@ -2,7 +2,7 @@
 from dataclasses import dataclass, fields
 import math
 
-from mode_choice.defaults import CALIBRATION_DEFAULTS
+from mode_choice.defaults import Defaults, CALIBRATION_DEFAULTS
 
 PREPARATION_OPTIONS = frozenset(('h3_resolutions', 'background_flow_path'))
 BACKGROUND_ROUTE_CHUNK_SIZE = 8192
@@ -11,61 +11,62 @@ NUMERICAL_TOLERANCE = 1e-8
 
 @dataclass(frozen=True)
 class Settings:
-    count_loss: str = 'mse'
-    reroute: bool = True
-    reroute_storage: str = 'memory'
-    reroute_warmup_evaluations: int = 20
-    reroute_interval: int = 10
-    method: str = 'expected'
-    expected_backend: str = 'cpp'
-    expected_prior: float = 0.01
-    expected_canton_prior: float = 0.001
-    expected_canton_bound: float = 6.0
-    expected_spatial_prior: float = 0.01
-    expected_inner_iterations: int = 25
-    expected_max_line_search: int = 40
-    expected_starts: int = 2
-    expected_restart_scale: float = 0.25
-    expected_constraint_rounds: int = 8
-    expected_share_penalty: float = 100.0
-    expected_canton_objective_weight: float = 1.0
-    expected_penalty_growth: float = 5.0
-    expected_gradient_tolerance: float = 1e-5
-    expected_hinge_weight: float = 1.0
-    relaxation_iterations: int = 20
-    relaxation_tolerance: float = 1e-4
-    max_evaluations: int = 200
-    tolerance: float = 0.05
-    learning_rate: float = 4.0
-    final_learning_rate: float = 0.5
-    learning_rate_schedule: str = "linear"
-    canton_interval: int = 5
-    canton_max_evaluations: int = 50
-    canton_tolerance: float = CALIBRATION_DEFAULTS['mode_choice_calibration_canton_tolerance']
-    canton_share_tolerance: float = 0.01
-    geh_threshold: float = 5.0
-    geh_target_fraction: float = 0.85
-    learning_rate_decay: float = 0.97
-    max_step: float = 0.3
-    max_person_asc: float = 3.0
-    max_log_error: float = 1.5
-    epsilon: float = 0.1
-    h3_resolutions: tuple = (6, 7, 8)
-    h3_refinement_evaluations: tuple = (11, 51)
-    od_shrinkage: float = 20.0
-    update_method: str = 'route'
-    solver_max_iterations: int = 20
-    solver_ridge: float = 0.01
-    probability_prior: float = 20.0
-    min_car_probability: float = 0.01
-    individual_route_weight: float = 0.5
-    coarse_volume_exponent: float = 0.5
-    adaptive_step: bool = False
-    capacity_penalty: float = 1.0
-    capacity_tolerance: float = 0.05
-    cache_max_mb: int = 64
-    backend: str = 'numpy'
-    background_flow_path: str = ''
+    asc_scope: str = Defaults.mode_choice_network_asc_scope
+    count_loss: str = Defaults.mode_choice_network_count_loss
+    reroute: bool = Defaults.mode_choice_network_reroute
+    reroute_storage: str = Defaults.mode_choice_network_reroute_storage
+    reroute_warmup_evaluations: int = Defaults.mode_choice_network_reroute_warmup_evaluations
+    reroute_interval: int = Defaults.mode_choice_network_reroute_interval
+    method: str = Defaults.mode_choice_network_method
+    expected_backend: str = Defaults.mode_choice_network_expected_backend
+    expected_prior: float = Defaults.mode_choice_network_expected_prior
+    expected_canton_prior: float = Defaults.mode_choice_network_expected_canton_prior
+    expected_canton_bound: float = Defaults.mode_choice_network_expected_canton_bound
+    expected_spatial_prior: float = Defaults.mode_choice_network_expected_spatial_prior
+    expected_inner_iterations: int = Defaults.mode_choice_network_expected_inner_iterations
+    expected_max_line_search: int = Defaults.mode_choice_network_expected_max_line_search
+    expected_starts: int = Defaults.mode_choice_network_expected_starts
+    expected_restart_scale: float = Defaults.mode_choice_network_expected_restart_scale
+    expected_constraint_rounds: int = Defaults.mode_choice_network_expected_constraint_rounds
+    expected_share_penalty: float = Defaults.mode_choice_network_expected_share_penalty
+    expected_canton_objective_weight: float = Defaults.mode_choice_network_expected_canton_objective_weight
+    expected_penalty_growth: float = Defaults.mode_choice_network_expected_penalty_growth
+    expected_gradient_tolerance: float = Defaults.mode_choice_network_expected_gradient_tolerance
+    expected_hinge_weight: float = Defaults.mode_choice_network_expected_hinge_weight
+    relaxation_iterations: int = Defaults.mode_choice_network_relaxation_iterations
+    relaxation_tolerance: float = Defaults.mode_choice_network_relaxation_tolerance
+    max_evaluations: int = Defaults.mode_choice_network_max_evaluations
+    tolerance: float = Defaults.mode_choice_network_tolerance
+    learning_rate: float = Defaults.mode_choice_network_learning_rate
+    final_learning_rate: float = Defaults.mode_choice_network_final_learning_rate
+    learning_rate_schedule: str = Defaults.mode_choice_network_learning_rate_schedule
+    canton_interval: int = Defaults.mode_choice_network_canton_interval
+    canton_max_evaluations: int = Defaults.mode_choice_network_canton_max_evaluations
+    canton_tolerance: float = Defaults.mode_choice_network_canton_tolerance
+    canton_share_tolerance: float = Defaults.mode_choice_network_canton_share_tolerance
+    geh_threshold: float = Defaults.mode_choice_network_geh_threshold
+    geh_target_fraction: float = Defaults.mode_choice_network_geh_target_fraction
+    learning_rate_decay: float = Defaults.mode_choice_network_learning_rate_decay
+    max_step: float = Defaults.mode_choice_network_max_step
+    max_person_asc: float = Defaults.mode_choice_network_max_person_asc
+    max_log_error: float = Defaults.mode_choice_network_max_log_error
+    epsilon: float = Defaults.mode_choice_network_epsilon
+    h3_resolutions: tuple = Defaults.mode_choice_network_h3_resolutions
+    h3_refinement_evaluations: tuple = Defaults.mode_choice_network_h3_refinement_evaluations
+    od_shrinkage: float = Defaults.mode_choice_network_od_shrinkage
+    update_method: str = Defaults.mode_choice_network_update_method
+    solver_max_iterations: int = Defaults.mode_choice_network_solver_max_iterations
+    solver_ridge: float = Defaults.mode_choice_network_solver_ridge
+    probability_prior: float = Defaults.mode_choice_network_probability_prior
+    min_car_probability: float = Defaults.mode_choice_network_min_car_probability
+    individual_route_weight: float = Defaults.mode_choice_network_individual_route_weight
+    coarse_volume_exponent: float = Defaults.mode_choice_network_coarse_volume_exponent
+    adaptive_step: bool = Defaults.mode_choice_network_adaptive_step
+    capacity_penalty: float = Defaults.mode_choice_network_capacity_penalty
+    capacity_tolerance: float = Defaults.mode_choice_network_capacity_tolerance
+    cache_max_mb: int = Defaults.mode_choice_network_cache_max_mb
+    backend: str = Defaults.mode_choice_network_backend
+    background_flow_path: str = Defaults.mode_choice_network_background_flow_path
 
     @classmethod
     def configure(cls, context, *, preparation=False):
@@ -102,6 +103,8 @@ class Settings:
                 raise ValueError(f'mode_choice_network_{name} must be finite and {"nonnegative" if zero_allowed else "positive"}')
         if result.learning_rate_schedule not in ('linear', 'exponential'):
             raise ValueError('mode_choice_network_learning_rate_schedule must be linear or exponential')
+        if result.asc_scope not in ('agent', 'tour'):
+            raise ValueError('mode_choice_network_asc_scope must be agent or tour')
         if result.method not in ('expected', 'sampled'):
             raise ValueError('mode_choice_network_method must be expected or sampled')
         if result.count_loss not in ('mse', 'geh'):

@@ -11,6 +11,7 @@ from matsim.readers import read_network
 from mode_choice.calibration.network_calibration.preparation import capacity_period
 from mode_choice.routing.native.settings import DEFAULT_TURN_RESTRICTIONS
 from mode_choice.routing.native.turns import write_restrictions
+from mode_choice.defaults import Defaults
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 def configure(context):
     context.stage('mode_choice.routing.native.runtime')
     context.stage('matsim.scenario.network.final')
-    context.config('mode_choice_native_turn_restrictions', DEFAULT_TURN_RESTRICTIONS)
+    context.config('mode_choice_native_turn_restrictions', Defaults.mode_choice_native_turn_restrictions)
     if not isinstance(context.config('mode_choice_native_turn_restrictions'), bool):
         raise ValueError('mode_choice_native_turn_restrictions must be boolean')
 

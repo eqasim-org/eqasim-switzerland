@@ -4,7 +4,7 @@ from pathlib import Path
 import polars as pl
 
 from matsim.config import active_modes
-from mode_choice.defaults import RUN_DEFAULTS, ROUTING_DEFAULTS, ACTIVE_ROUTING_DEFAULTS, ACTIVE_ROUTING_BACKENDS
+from mode_choice.defaults import Defaults, RUN_DEFAULTS, ROUTING_DEFAULTS, ACTIVE_ROUTING_DEFAULTS, ACTIVE_ROUTING_BACKENDS
 from mode_choice.routing.eqasim.router import route_mode
 from mode_choice.routing import options
 from mode_choice.routing.osm import graphhopper, osrm, valhalla
@@ -31,7 +31,7 @@ def configure(context, mode):
     elif backend == "graphhopper":
         context.stage(graphhopper.STAGE, alias="osm_graph")
         graphhopper.configure_resources(context)
-        context.config("mode_choice_routing_batch_size", ROUTING_DEFAULTS["mode_choice_routing_batch_size"])
+        context.config("mode_choice_routing_batch_size", Defaults.mode_choice_routing_batch_size)
     else:
         for name in (f"{mode}_speed_m_per_s", f"{mode}_distance_factor"):
             context.config(name, RUN_DEFAULTS[name])

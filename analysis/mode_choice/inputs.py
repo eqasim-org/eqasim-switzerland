@@ -51,7 +51,7 @@ def validate(context):
     if root:
         root = Path(root).expanduser().resolve()
         paths = [root / name for name in ('choices.parquet', 'calibration.json', 'network_flows.parquet',
-                                        'network_person_ascs.parquet', 'analysis_manifest.json')]
+                                        'network_person_ascs.parquet', 'network_tour_ascs.parquet', 'analysis_manifest.json')]
         manifest = root / 'analysis_manifest.json'
         if manifest.is_file():
             saved = json.loads(manifest.read_text())

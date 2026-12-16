@@ -11,7 +11,7 @@ import polars as pl
 from pyproj import Transformer
 from scipy.spatial import cKDTree
 
-from mode_choice.defaults import UNROUTABLE_TIME_MIN
+from mode_choice.defaults import Defaults, UNROUTABLE_TIME_MIN
 from mode_choice.routing.flash.cache import reader
 
 COLUMNS = ('pt_total_travel_time_min', 'pt_total_distance_km', 'pt_in_vehicle_time_min',
@@ -19,8 +19,9 @@ COLUMNS = ('pt_total_travel_time_min', 'pt_total_distance_km', 'pt_in_vehicle_ti
 
 
 class Router:
-    def __init__(self, timetable, access_stops=4, max_access_distance_m=1500., walk_speed=1.3, detour=1.3, keep_process=False,
-                 save_selected_legs=False, threads=1):
+    def __init__(self, timetable, access_stops=Defaults.flash_tb_access_stops, max_access_distance_m=Defaults.flash_tb_max_access_distance_m,
+                 walk_speed=Defaults.flash_tb_walk_speed_m_per_s, detour=Defaults.flash_tb_walk_detour_factor, keep_process=False,
+                 save_selected_legs=Defaults.flash_tb_save_journeys, threads=1):
         if isinstance(access_stops, bool) or not isinstance(access_stops, int) or access_stops < 1 or not all(np.isfinite(v) and v > 0 for v in (max_access_distance_m, walk_speed, detour)):
             raise ValueError('Access stop count, distance, walking speed and detour must be positive')
         if isinstance(threads, bool) or not isinstance(threads, int) or threads < 1:

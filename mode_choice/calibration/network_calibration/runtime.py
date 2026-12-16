@@ -5,10 +5,11 @@ import shutil
 import subprocess
 
 from scripts.monitoring import monitored
+from mode_choice.defaults import Defaults
 
 
 def configure(context):
-    context.config('mode_choice_network_cxx', 'g++')
+    context.config('mode_choice_network_cxx', Defaults.mode_choice_network_cxx)
     context.config('threads', volatile=True)
 
 
@@ -26,7 +27,7 @@ def execute(context):
     return str(target.resolve())
 
 
-def build(target, compiler='g++', log=None):
+def build(target, compiler=Defaults.mode_choice_network_cxx, log=None):
     executable = shutil.which(compiler)
     if executable is None:
         raise FileNotFoundError(f'C++ compiler not found: {compiler}')

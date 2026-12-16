@@ -13,6 +13,7 @@ import requests
 from mode_choice.routing.osm.network import configure_network_dependency, file_signature
 from mode_choice.routing.osm.router import SNAP_RADIUS_M, route_batches
 from scripts.monitoring import monitored
+from mode_choice.defaults import Defaults
 
 STAGE = "mode_choice.routing.osm.graphhopper"
 RUNNER = Path(__file__).with_name("GraphHopperBatch.java")
@@ -25,8 +26,8 @@ JAR_SHA256 = "8462f758d9ea49edaded557cec5c687a0a24f004ec371cd4daaeb0534824ea33"
 def configure(context):
     configure_network_dependency(context)
     context.stage("matsim.runtime.java")
-    context.config("active_graphhopper_jar", "")
-    if context.config("active_graphhopper_elevation", False):
+    context.config("active_graphhopper_jar", Defaults.active_graphhopper_jar)
+    if context.config("active_graphhopper_elevation", Defaults.active_graphhopper_elevation):
         context.stage("mode_choice.routing.osm.elevation",
                       config={"active_osm_external": True} if context.config("active_osm_external") else {},
                       alias="elevation")
@@ -75,7 +76,7 @@ def pack_hgt(source, output):
 
 def configure_resources(context):
     context.config("threads", volatile=True)
-    context.config("active_graphhopper_memory", "12G", volatile=True)
+    context.config("active_graphhopper_memory", Defaults.active_graphhopper_memory, volatile=True)
 
 
 def jar_path(context, directory):

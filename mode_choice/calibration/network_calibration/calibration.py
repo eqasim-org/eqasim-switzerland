@@ -1,4 +1,4 @@
-"""Repeated tour choice with bounded, spatially shared personal car constants."""
+"""Repeated tour choice with bounded, spatially shared agent or tour car constants."""
 import json
 import logging
 from pathlib import Path
@@ -11,6 +11,7 @@ from scipy import sparse
 
 from mode_choice.calibration.network_calibration.arrays import BatchStore, NetworkFlows, PreparedNetwork
 from mode_choice.calibration.network_calibration.settings import Settings, learning_rate
+from mode_choice.calibration.network_calibration.asc_scope import TourAscStore, asc_filename, asc_description
 from mode_choice.calibration.network_calibration.shares import CantonCorrection
 from mode_choice.calibration.network_calibration.updates import RouteUpdate
 from mode_choice.defaults import MODES
@@ -22,7 +23,7 @@ class NetworkCalibration:
     """Fit daily vehicle flows on fixed routes after mixed share calibration.
 
     The sampler remains tour-based and uses unchanged random draws. Network
-    feedback updates one additive car ASC per person, with OD sharing, damping
+    feedback updates one additive car ASC per selected unit, with OD sharing, damping
     and bounds. Daily capacity penalties use PCU and are soft constraints; this
     cannot replace congestion assignment or guarantee hourly feasibility.
     """
@@ -44,6 +45,8 @@ class NetworkCalibration:
             raise ValueError('Rebuild network calibration preprocessing for the H3/route-influence schema')
         if self.manifest.get('expected_only') and type(self) is NetworkCalibration:
             raise ValueError('This numerical checkpoint requires ExpectedCalibration, not sampled network calibration')
+        if settings.asc_scope == 'tour':
+            self.store = TourAscStore(self.store, self.network, sampled=settings.method == 'sampled')
         self.paths = tuple(self.store.entries)
         self.offsets = {path: np.zeros(self.store.entries[path]['persons']) for path in self.paths}
         self.flows = NetworkFlows(self.network.height, settings.backend)
@@ -218,7 +221,9 @@ class NetworkCalibration:
                 'settings': vars(self.settings),
                 'canton_corrections': self.shares.history,
                 'canton_asc_adjustments': {name: values.tolist() for name, values in best_canton_offsets.items()},
-                'personal_asc_file': 'network_person_ascs.parquet', 'flow_file': 'network_flows.parquet',
+                'personal_asc_file': asc_filename(self.settings.asc_scope),
+                'personal_asc_scope': asc_description(self.settings.asc_scope),
+                'asc_scope': self.settings.asc_scope, 'flow_file': 'network_flows.parquet',
             }
         finally:
             self._active_path, self._active_arrays = None, None
@@ -308,10 +313,10 @@ class NetworkCalibration:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         with pq.ParquetWriter(
-                directory / 'network_person_ascs.parquet',
-                pl.DataFrame(schema={'person_id': pl.String, 'carASC': pl.Float64}).to_arrow().schema) as writer:
+                directory / asc_filename(self.settings.asc_scope),
+                self._asc_keys(self.paths[0]).with_columns(pl.lit(0., dtype=pl.Float64).alias('carASC')).to_arrow().schema) as writer:
             for path in self.paths:
-                table = pl.read_parquet(self.root / self.store.entries[path]['person_file']).with_columns(
+                table = self._asc_keys(path).with_columns(
                     pl.Series('carASC', self.offsets[path]))
                 writer.write_table(table.to_arrow())
         # PCU = resident cars (one PCU) + fixed PCU, kept separate from vehicle counts.
@@ -322,6 +327,12 @@ class NetworkCalibration:
             pl.Series('final_daily_vehicles', final), pl.Series('final_daily_pcu', pcu),
             pl.Series('capacity_ratio', ratio).fill_nan(None),
         ).write_parquet(directory / 'network_flows.parquet')
+
+
+    def _asc_keys(self, path):
+        if self.settings.asc_scope == 'tour':
+            return self.store.unit_keys(path)
+        return self.store.person_ids(path).to_frame()
 
 
 def run(context, model, *, routing=None):

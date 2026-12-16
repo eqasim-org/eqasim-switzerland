@@ -2,6 +2,7 @@
 from dataclasses import dataclass, fields
 import math
 import numpy as np
+from mode_choice.defaults import Defaults
 
 PARAMETERS = ('distance', 'motorway_roads', 'intermediate_roads', 'city_centers')
 PREFIX = 'mode_choice_routing_'
@@ -9,25 +10,25 @@ PREFIX = 'mode_choice_routing_'
 
 @dataclass(frozen=True)
 class Settings:
-    calibration_enabled: bool = True
-    calibration_rounds: int = 15
-    calibration_max_evaluations: int = 40
-    calibration_tolerance: float = .001
-    calibration_prior: float = .01
-    calibration_trust_radius: float = .5
-    calibration_min_trust_radius: float = .01
-    calibration_max_paths: int = 10
-    calibration_random_probes: int = 10
-    calibration_cost_noise: float = .3
-    calibration_max_detour: float = 1.5
-    calibration_temperature: float = 120.
-    calibration_assignment_iterations: int = 24
-    calibration_assignment_tolerance: float = .01
-    calibration_max_pool_gib: float = 96.
-    calibration_bounds: tuple | None = None
-    calibration_distance_min_fraction: float = .1
-    calibration_distance_max_fraction: float = 1.
-    calibration_penalty_max: float = .5
+    calibration_enabled: bool = Defaults.mode_choice_routing_calibration_enabled
+    calibration_rounds: int = Defaults.mode_choice_routing_calibration_rounds
+    calibration_max_evaluations: int = Defaults.mode_choice_routing_calibration_max_evaluations
+    calibration_tolerance: float = Defaults.mode_choice_routing_calibration_tolerance
+    calibration_prior: float = Defaults.mode_choice_routing_calibration_prior
+    calibration_trust_radius: float = Defaults.mode_choice_routing_calibration_trust_radius
+    calibration_min_trust_radius: float = Defaults.mode_choice_routing_calibration_min_trust_radius
+    calibration_max_paths: int = Defaults.mode_choice_routing_calibration_max_paths
+    calibration_random_probes: int = Defaults.mode_choice_routing_calibration_random_probes
+    calibration_cost_noise: float = Defaults.mode_choice_routing_calibration_cost_noise
+    calibration_max_detour: float = Defaults.mode_choice_routing_calibration_max_detour
+    calibration_temperature: float = Defaults.mode_choice_routing_calibration_temperature
+    calibration_assignment_iterations: int = Defaults.mode_choice_routing_calibration_assignment_iterations
+    calibration_assignment_tolerance: float = Defaults.mode_choice_routing_calibration_assignment_tolerance
+    calibration_max_pool_gib: float = Defaults.mode_choice_routing_calibration_max_pool_gib
+    calibration_bounds: tuple | None = Defaults.mode_choice_routing_calibration_bounds
+    calibration_distance_min_fraction: float = Defaults.mode_choice_routing_calibration_distance_min_fraction
+    calibration_distance_max_fraction: float = Defaults.mode_choice_routing_calibration_distance_max_fraction
+    calibration_penalty_max: float = Defaults.mode_choice_routing_calibration_penalty_max
 
     @classmethod
     def configure(cls, context):

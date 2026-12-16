@@ -1,6 +1,7 @@
 """Bounds and budgets for six road-category/centre speed multipliers."""
 from dataclasses import dataclass, fields
 import math
+from mode_choice.defaults import Defaults
 
 GROUPS = (
     'motorway_outside', 'motorway_center',
@@ -11,13 +12,13 @@ GROUPS = (
 
 @dataclass(frozen=True)
 class Settings:
-    enabled: bool = True
-    minimum_factor: float = .5
-    maximum_factor: float = 1.5
-    damping: float = .5
-    prior: float = .01
-    max_evaluations: int = 50
-    max_distance_ratio: float = 1.5
+    enabled: bool = Defaults.mode_choice_speed_enabled
+    minimum_factor: float = Defaults.mode_choice_speed_minimum_factor
+    maximum_factor: float = Defaults.mode_choice_speed_maximum_factor
+    damping: float = Defaults.mode_choice_speed_damping
+    prior: float = Defaults.mode_choice_speed_prior
+    max_evaluations: int = Defaults.mode_choice_speed_max_evaluations
+    max_distance_ratio: float = Defaults.mode_choice_speed_max_distance_ratio
 
     @classmethod
     def configure(cls, context):

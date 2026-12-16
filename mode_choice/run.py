@@ -2,7 +2,7 @@
 import logging
 from pathlib import Path
 import polars as pl
-from mode_choice.defaults import RUN_DEFAULTS, CALIBRATION_DEFAULTS, ROUTING_DEFAULTS, SOURCE_TRIP_ID, SAMPLING_BACKENDS
+from mode_choice.defaults import Defaults, RUN_DEFAULTS, CALIBRATION_DEFAULTS, ROUTING_DEFAULTS, SOURCE_TRIP_ID, SAMPLING_BACKENDS
 from mode_choice.calibration import population as calibration
 from mode_choice.calibration.evaluation import calibration_budget, calibration_tolerance, expected_shares
 from dmc.parameters import Parameters
@@ -27,7 +27,7 @@ def configure(context):
     context.stage("mode_choice.tours.batches")
     context.stage("dmc.parameter_files")
     context.config("random_seed")
-    context.config('mode_choice_routing_calibration_enabled', RoutingSettings.calibration_enabled)
+    context.config('mode_choice_routing_calibration_enabled', Defaults.mode_choice_routing_calibration_enabled)
     for name, default in {**RUN_DEFAULTS, **CALIBRATION_DEFAULTS}.items():
         context.config(name, default)
     if context.config('mode_choice_sampling_backend') not in SAMPLING_BACKENDS:
@@ -66,7 +66,7 @@ def configure(context):
                 if SpeedSettings.configure(context).enabled:
                     context.stage('mode_choice.calibration.speed_calibration.preprocessing')
             if settings.reroute:
-                context.config('mode_choice_car_routing_backend', ROUTING_DEFAULTS['mode_choice_car_routing_backend'])
+                context.config('mode_choice_car_routing_backend', Defaults.mode_choice_car_routing_backend)
                 if context.config('mode_choice_car_routing_backend') != 'native':
                     raise ValueError('Periodic probability-based network rerouting requires the native car router')
                 context.stage('mode_choice.calibration.network_calibration.rerouting.inputs')
