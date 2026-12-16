@@ -1,15 +1,12 @@
 import os
 import logging
 
-import numpy as np
-import pandas as pd
 import matplotlib
 
 matplotlib.use("Agg")
 from analysis.travel_times.plot_utils import (plot_scatter, plot_boxplot, plot_distribution,
                                               plot_average_by_distance_bin,
-                                              plot_by, plot_boxplot_by,
-                                              plot_link_error_on_network)
+                                              plot_by, plot_boxplot_by)
 
 logger = logging.getLogger("synpp")
 
@@ -18,10 +15,8 @@ def configure(context):
     context.stage("analysis.travel_times.APIs.target")
     context.stage("analysis.travel_times.APIs.get")
     context.stage("analysis.travel_times.matsim.get")
-    context.stage("analysis.travel_times.matsim.route")
     context.stage("analysis.travel_times.advanced.process")
-    context.stage("analysis.counts.matching.network")
-    context.stage("data.spatial.swiss_border")
+    context.stage("analysis.travel_times.diagnostics")
 
     context.config("output_path")
     context.config("output_id")
@@ -30,38 +25,6 @@ def configure(context):
     context.config("travel_times_from", default='tomtom')
 
 
-def merge_and_filter_large_differences(df_api, df_matsim):
-    # merge dataframes on identifiers
-    df = pd.merge(df_api, df_matsim, on="identifier", suffixes=('_api', '_matsim'))
-    assert (df["departure_time_matsim"]==df["departure_time_api"]).all(), "Departure times do not match between API and MATSim data"
-    assert (np.abs(df["euclidean_distance_km_api"]-df["euclidean_distance_km_matsim"]) < 1e-3).all(), "Euclidean distances do not match between API and MATSim data"
-
-    # Filter out rows with large distance difference (this might be due to network differences, maybe missing links)
-    distance_diff = np.abs((df["distance_km_api"] - df["distance_km_matsim"])/df["distance_km_api"]) * 100.0
-    distance_diff_threshold = 20.0  # percent
-    n_before = len(df)
-    df = df[distance_diff <= distance_diff_threshold].reset_index(drop=True).copy()
-    n_after = len(df)
-    logger.info(f"Filtered out {n_before - n_after} rows with distance difference > {distance_diff_threshold} %")
-
-    # Filter out rows with high access or egress distances
-    access_egress_threshold_km = 0.2  # km
-    n_before = len(df)
-    df = df[(df["access_distance_km"] <= access_egress_threshold_km) & 
-            (df["egress_distance_km"] <= access_egress_threshold_km)].reset_index(drop=True).copy()
-    n_after = len(df)
-    logger.info(f"Filtered out {n_before - n_after} rows with access/egress distance > {access_egress_threshold_km} km")
-
-    # filter out rows with very high travel time differences (this might happend because of one link overcongested in the simulation, which is an outlier)
-    travel_time_threshold_min = 30.0 # this happen in very few points
-    n_before = len(df)
-    df = df[abs(df["travel_time_min_api"] - df["travel_time_min_matsim"]) <= travel_time_threshold_min].reset_index(drop=True).copy()
-    n_after = len(df)
-    logger.info(f"Filtered out {n_before - n_after} rows with high travel times discrepencies > {travel_time_threshold_min} min")
-
-
-    return df
-
 def execute(context):
     # Save travel times as csv in the output dir
     _ = context.stage("analysis.travel_times.APIs.target")
@@ -69,10 +32,8 @@ def execute(context):
     # Load data from APIs and MATSim
     dfs_api = context.stage("analysis.travel_times.APIs.get")
     dfs_matsim = context.stage("analysis.travel_times.matsim.get")
-    _, routed_paths = context.stage("analysis.travel_times.matsim.route")
-    network = context.stage("analysis.counts.matching.network")
-    swiss_border = context.stage("data.spatial.swiss_border")
     _ = context.stage("analysis.travel_times.advanced.process")
+    _ = context.stage("analysis.travel_times.diagnostics")
     
     # For each API, compare with MATSim data
     out_folders = []
@@ -90,10 +51,6 @@ def execute(context):
 
         # Merge and filter large differences
         df = merge_and_filter_large_differences(df_api, df_matsim)
-
-        # Keep routed link paths for network error visualization
-        routed_links = pd.read_csv(routed_paths[api], usecols=["identifier", "links"])
-        df_links = df.merge(routed_links, on="identifier", how="left")
 
         # Plots
         bin_km = float(context.config("distance_bin_km"))
@@ -219,13 +176,16 @@ def execute(context):
             out_path=os.path.join(out, "distribution_euclidean_distances_matsim_vs_"+api+".png")
         )
 
-        # network map of over/underestimation, aggregated by traversed links
-        # plot_link_error_on_network(
-        #     network_gdf=network.net_geo,
-        #     routed_df=df_links,
-        #     swiss_border=swiss_border,
-        #     title="Link-level travel-time error: MATSim vs " + api.upper(),
-        #     out_path=os.path.join(out, "network_link_error_matsim_vs_" + api + ".png")
-        # )
-
     return dict(done = True, path = out_folders)
+
+def merge_and_filter_large_differences(df_api, df_matsim):
+    from analysis.travel_times.comparison import pair_trips
+    paired = pair_trips(df_api, df_matsim)
+    logger.info("Excluded %s of %s travel-time pairs", int((~paired.included).sum()), len(paired))
+    return paired.loc[paired.included].copy().reset_index(drop=True)
+
+
+def validate(context):
+    from synthesis.prepared.tables import implementation_token
+    from analysis.travel_times import comparison
+    return implementation_token(__file__, comparison.__file__)

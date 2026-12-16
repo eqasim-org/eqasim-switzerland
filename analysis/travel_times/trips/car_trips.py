@@ -29,21 +29,13 @@ def execute(context):
     # filterout_ids.update(wekk_end_persons)
     # df_trips = df_trips[~df_trips['person_id'].isin(filterout_ids)]
 
-    # remove loop trips
-    df_trips = df_trips[df_trips['crowfly_distance'] > 2000]  # keep trips longer than 2000m
+    # Apply every selection to the car-trip table that is actually returned.
 
-    # keep only car trips
-    car_trips = df_trips[df_trips['mode'] == 'car']
-
-    # keep only within switzerland
-    df_switzerland = context.stage("data.spatial.swiss_border").geometry.simplify(2000).iloc[0]
-    ch_polygon = df_switzerland.buffer(-10_000)  # inward buffer of 10km
-    inside_origin = contains_xy(ch_polygon, df_trips["origin_x"].values, df_trips["origin_y"].values)
-    inside_destination = contains_xy(ch_polygon, df_trips["destination_x"].values, df_trips["destination_y"].values)
-    df_trips = df_trips[inside_origin&inside_destination]
-
-    # keep departure time between [0, 23]
-    df_trips["departure_time"] = df_trips["departure_time"]%86400
+    car_trips = df_trips.loc[(df_trips['crowfly_distance'] > 2000) & df_trips['mode'].eq('car')].copy()
+    border = context.stage("data.spatial.swiss_border")
+    car_trips = car_trips.loc[within_inland_switzerland(car_trips, border)].copy()
+    from analysis.travel_times.APIs.utils import filter_daytime_trips
+    car_trips = filter_daytime_trips(car_trips)
 
     # prepare for eqasim
     car_trips["identifier"] = car_trips["person_id"].astype(str) + "_" + car_trips["trip_id"].astype(str)
@@ -75,3 +67,10 @@ def execute(context):
     # logger.info(f"\t - Car trips saved to {path_to_trips}")
     
     return car_trips
+
+
+def within_inland_switzerland(trips, border):
+    """Both endpoints must lie inside the original 10-km inland study area."""
+    polygon = border.geometry.simplify(2000).union_all().buffer(-10_000)
+    return (contains_xy(polygon, trips["origin_x"].to_numpy(), trips["origin_y"].to_numpy())
+            & contains_xy(polygon, trips["destination_x"].to_numpy(), trips["destination_y"].to_numpy()))

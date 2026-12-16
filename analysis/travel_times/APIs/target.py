@@ -1,5 +1,4 @@
 
-from turtle import pd
 import logging
 import os
 
@@ -15,16 +14,13 @@ def configure(context):
         logger.warning("Invalid value for 'travel_times_from'. Defaulting to 'tomtom'.")
     
 
-    if context.config("travel_times_from").lower() == "google":
-        context.stage("analysis.travel_times.APIs.travel_times_google", alias="travel_times")
-    elif context.config("travel_times_from").lower() == "mapbox":
-        context.stage("analysis.travel_times.APIs.travel_times_mapbox", alias="travel_times")
-    else:
-        context.stage("analysis.travel_times.APIs.travel_times_tomtom", alias="travel_times")
-    
+    context.stage("analysis.travel_times.APIs.get")
+
 
 def execute(context):    
-    df = context.stage("travel_times")
+    provider = context.config("travel_times_from").lower()
+    provider = "tomtom" if provider == "all" else provider
+    df = context.stage("analysis.travel_times.APIs.get")[provider].copy()
     
     # make sure we do not use very low distance trips
     df = df[df["euclidean_distance_km"] > 2].reset_index(drop=True)
@@ -41,4 +37,9 @@ def execute(context):
     logger.info(f"Saved calibration target travel times to {path_to_output}")
     
     return path_to_output
-    
+
+
+def validate(context):
+    from synthesis.prepared.tables import implementation_token
+    from . import utils
+    return implementation_token(__file__, utils.__file__)

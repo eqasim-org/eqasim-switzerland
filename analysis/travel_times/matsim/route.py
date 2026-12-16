@@ -10,7 +10,6 @@ def configure(context):
     context.stage("matsim.runtime.eqasim")
     context.stage("matsim.runtime.java")
     context.stage("analysis.travel_times.APIs.get")
-    context.stage("calibration.car_routing_vot.optimal_value")
 
     context.config("output_path")
     context.config("output_id")
@@ -30,6 +29,7 @@ def execute(context):
     keys = dfs.keys()
     df = []    
     for k, v in dfs.items():
+        v = v.copy()
         v["identifier"] = k + "___" + v["identifier"]
         df.append(v)
     df = pd.concat(df, ignore_index=True)
@@ -61,8 +61,6 @@ def execute(context):
     logger.info("\t - Routing car trips using MATSim")
     output_path = os.path.join(context.path(), "routed_car_trips.csv")
     
-    cwd = os.getcwd()
-    os.chdir(path_to_dir)  # eqasim requires to be run from the simulation directory
     run_eqasim(
         context,
         "org.eqasim.core.tools.routing.TripsRouter",
@@ -73,10 +71,10 @@ def execute(context):
             "--output-path", output_path,
             "--threads", str(context.config("threads")),
             "--return-links", str(context.config("router_return_links")).lower(),
-            "--routingDistanceUtility", "0" #str(context.stage("calibration.car_routing_vot.optimal_value"))
-        ]
+            "--routingDistanceUtility", "0"  # Compare fastest routes using recorded travel times only.
+        ],
+        cwd=path_to_dir,
     )
-    os.chdir(cwd)
 
     # reconstruct the dictionary keys
     logger.info("\t - Reconstructing trip identifiers")

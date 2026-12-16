@@ -171,3 +171,8 @@ def execute(context):
     plot_error_heatmap(context, df_averages)
 
     return df
+
+def validate(context):
+    from synthesis.prepared.tables import implementation_token
+    from analysis.travel_times import run, comparison
+    return implementation_token(__file__, run.__file__, comparison.__file__)

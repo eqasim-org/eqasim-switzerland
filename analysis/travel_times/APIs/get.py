@@ -1,8 +1,9 @@
 
-from turtle import pd
+from .utils import filter_daytime_trips
 
 
 def configure(context):
+    context.stage("data.spatial.swiss_border")
     context.config("travel_times_from", default='tomtom')
     assert context.config("travel_times_from").lower() in ["google", "tomtom", "mapbox", "all"], \
         "travel_times_from must be either 'google', 'tomtom', or 'mapbox'"
@@ -30,5 +31,24 @@ def execute(context):
     else:
         df = {travel_times_from: context.stage("travel_times")}
     
-    return df
-    
+    # Apply the corrected survey selection to cached references too. Generated
+    # regional/French trips retain their deliberately different study areas.
+    from analysis.travel_times.trips.car_trips import within_inland_switzerland
+    import logging
+    border = context.stage("data.spatial.swiss_border")
+    results = {}
+    for source, trips in df.items():
+        trips = filter_daytime_trips(trips)
+        survey = trips.identifier.astype(str).str.fullmatch(r"\d+(?:\.0)?_\d+(?:\.0)?")
+        inland = within_inland_switzerland(trips, border)
+        keep = ~survey | inland
+        logging.getLogger('synpp').info('Excluded %s cached survey trips outside the inland study area', int((~keep).sum()))
+        results[source] = trips.loc[keep].copy().reset_index(drop=True)
+    return results
+
+
+def validate(context):
+    from synthesis.prepared.tables import implementation_token
+    from . import utils
+    from analysis.travel_times.trips import car_trips
+    return implementation_token(__file__, utils.__file__, car_trips.__file__)

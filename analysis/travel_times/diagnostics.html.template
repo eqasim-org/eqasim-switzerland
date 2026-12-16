@@ -1,0 +1,106 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Travel-time spatial diagnostics</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;color:#203047;background:#f3f5f8}header{padding:16px 24px;background:#142b43;color:white}h1{margin:0;font-size:22px}header p{margin:7px 0 0;color:#cad8e6}main{display:grid;grid-template-columns:minmax(0,1fr) 380px;height:calc(100vh - 90px)}#map{height:100%;min-height:500px}aside{padding:18px;overflow:auto;background:white;resize:horizontal}label{display:block;margin:10px 0 5px;font-size:12px;font-weight:600}select,input,button{font:inherit;padding:7px;border:1px solid #cbd3dc;border-radius:5px;max-width:100%}select{width:100%}input{width:90px}button{cursor:pointer;background:#edf3f8}.row{display:flex;gap:10px;align-items:center}.small{font-size:12px;color:#586b7e;line-height:1.5}.card{padding:12px 0;border-bottom:1px solid #e3e8ee}#legend{height:12px;background:linear-gradient(90deg,#2166ac,#f7f7f7,#b2182b);margin:8px 0}.ends{display:flex;justify-content:space-between;font-size:11px}#busy{position:absolute;z-index:1100;top:110px;left:50px;background:white;padding:12px;border-radius:6px;box-shadow:0 2px 12px #888}#details{margin-top:12px}table{width:100%;border-collapse:collapse;font-size:12px}td,th{text-align:left;padding:5px;border-bottom:1px solid #e3e8ee}#triplist button{width:100%;text-align:left;font-size:12px;margin:3px 0}#heatmap{overflow:auto}svg text{font:10px system-ui}h3{font-size:15px;margin:8px 0}a{color:#2166ac}@media(max-width:800px){main{display:flex;flex-direction:column;height:auto}#map{height:65vh}aside{width:100%}}
+</style><header><h1>Where do simulated travel times differ?</h1><p id="subtitle">Loading preprocessed comparisons…</p></header>
+<div id="busy">Opening compressed report…</div><main><div id="map"></div><aside>
+<div class="card"><label>Map view</label><select id="view"><option value="origin">Trip origins · 2 km cells</option><option value="destination">Trip destinations · 2 km cells</option><option value="network">Directed road links · traversing trips</option></select>
+<label>Comparisons</label><select id="sample"><option value="included">Included in main analysis</option><option value="excluded">Excluded from main analysis</option><option value="all">All available pairs</option></select>
+<label>Colour metric</label><select id="metric"><option value="minutes">Median error (minutes)</option><option value="percent">Median error (%)</option><option value="absolute">Median absolute error (minutes)</option><option value="balance">Overestimated minus underestimated share</option></select>
+<div class="row"><div><label>Colour limit ±</label><input id="limit" type="number" min="0.01" value="10"></div><div><label>Minimum trips</label><input id="minimum" type="number" min="1" value="10"></div></div>
+<div class="row"><div><label>From hour</label><input id="from" type="number" min="0" max="24" value="0"></div><div><label>Until hour</label><input id="until" type="number" min="0" max="24" value="24"></div></div>
+<div class="row"><div><label>Min distance (km)</label><input id="dmin" type="number" min="0" value="0"></div><div><label>Max distance (km)</label><input id="dmax" type="number" min="0" placeholder="Any"></div></div>
+<p><button id="apply">Apply filters</button> <button id="reset">Clear route</button></p><div id="legend"></div><div class="ends"><span id="low">Faster / underestimated</span><span id="high">Slower / overestimated</span></div>
+<p class="small" id="explanation">Error = MATSim − reference. Click a cell to inspect trips and their directed MATSim routes.</p></div>
+<div class="card"><h3>Selected comparisons</h3><div id="summary"></div><p id="coverage" class="small"></p></div>
+<div class="card"><h3>Error by location and departure hour</h3><p class="small">Twenty most-sampled cells. Colour shows mean signed error in minutes (±10 min scale); hover for sample size. Follows all trip filters.</p><div id="heatmap"></div></div>
+<div id="details"></div><div id="triplist"></div>
+<p class="small">Excluded pairs: routed distance differs by more than 20%, access/egress exceeds 200 m, or travel-time difference exceeds 60 min. Earlier reference-selection filters still apply.</p>
+<p class="small">Route association is diagnostic evidence, not a measurement of delay on a particular link. Comparisons are sampled OD pairs, not traffic-volume counts. White may indicate cancelling signs; inspect the absolute-error view too.</p>
+</aside></main>
+<script>
+// TRIP columns: id, hour, euclidean_km, reference_min, simulated_min, error_min,
+// error_pct, exclusion_bitmask, origin_lat/lon, destination_lat/lon,
+// origin_cell_x/y, destination_cell_x/y, reference_km, simulated_km.
+const $=id=>document.getElementById(id), busy=$('busy');
+let D,map,layer,routeLayer,selected=[],netStats,cellGroups,boxes;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=(v,n=1)=>v==null||!Number.isFinite(v)?'—':Number(v).toLocaleString(undefined,{maximumFractionDigits:n});
+function median(a){if(!a.length)return null;a.sort((x,y)=>x-y);let n=a.length,m=n>>1;return n%2?a[m]:(a[m-1]+a[m])/2}
+function color(v,max){if(v==null)return '#aaa';const q=Math.min(1,Math.abs(v)/max),end=v<0?[33,102,172]:[178,24,43];return `rgb(${end.map(c=>Math.round(247+(c-247)*q)).join(',')})`}
+function error(i){return D.trips[i][5]}
+function clearRoute(){routeLayer.clearLayers();$('details').replaceChildren();$('triplist').replaceChildren()}
+function showTrip(i){
+ routeLayer.clearLayers();const t=D.trips[i],geometries=[];
+ for(let p=D.offsets[i];p<D.offsets[i+1];p++){let k=D.codes[p];if(k>=0)geometries.push(D.links[k][1])}
+ if(geometries.length)L.polyline(geometries,{color:'#f29d16',weight:5,opacity:.9}).addTo(routeLayer);
+ L.circleMarker([t[8],t[9]],{radius:7,color:'#167b52',fillOpacity:1}).bindTooltip('Origin').addTo(routeLayer);
+ L.circleMarker([t[10],t[11]],{radius:7,color:'#702b89',fillOpacity:1}).bindTooltip('Destination').addTo(routeLayer);
+ const bounds=routeLayer.getBounds();if(bounds.isValid())map.fitBounds(bounds.pad(.15),{maxZoom:15});
+ let why=[];if(t[7]&1)why.push('Routed distance differs >20%');if(t[7]&2)why.push('Access/egress >200 m');if(t[7]&4)why.push('Time difference >60 min / invalid');
+ $('details').innerHTML=`<h3>Trip ${esc(t[0])}</h3><table>${[['Departure',`${Math.floor(t[1])}:${String(Math.floor(t[1]%1*60)).padStart(2,'0')}`],[D.api+' time',fmt(t[3])+' min'],['MATSim time',fmt(t[4])+' min'],['Signed error',fmt(t[5])+' min / '+fmt(t[6])+'%'],[D.api+' distance',fmt(t[16])+' km'],['MATSim distance',fmt(t[17])+' km'],['Status',why.length?why.join('; '):'Included']].map(r=>`<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')}</table><p class="small">Orange: directed MATSim route. Green: origin; purple: destination. Reference route geometry is unavailable.</p>`;
+}
+function listTrips(indices,title){
+ $('triplist').innerHTML=`<h3>${esc(title)}</h3><p class="small">Up to 40 trips with the largest absolute errors. Click to inspect.</p>`;
+ [...indices].sort((a,b)=>Math.abs(error(b))-Math.abs(error(a))).slice(0,40).forEach(i=>{let b=document.createElement('button');const t=D.trips[i];b.textContent=`${t[0]} · ${fmt(t[5])} min (${fmt(t[6])}%)`;b.onclick=()=>showTrip(i);$('triplist').append(b)})
+}
+function cellMetric(ids){const metric=$('metric').value;if(metric==='balance'){let over=0,under=0;for(const i of ids){over+=error(i)>0;under+=error(i)<0}return 100*(over-under)/ids.length}return median(ids.map(i=>metric==='percent'?D.trips[i][6]:metric==='absolute'?Math.abs(error(i)):error(i)).filter(Number.isFinite))}
+function heatmap(){
+ const top=[...cellGroups.entries()].sort((a,b)=>b[1].length-a[1].length).slice(0,20),limit=10, w=720,h=38+top.length*20;
+ let svg=`<svg viewBox="0 0 ${w} ${h}" width="720" height="${h}">`;
+ for(let hour=0;hour<24;hour++)svg+=`<text x="${158+hour*23}" y="18">${hour}</text>`;
+ for(let j=0;j<top.length;j++){const [key,ids]=top[j],values=Array.from({length:24},()=>[]);for(const i of ids)values[Math.floor(D.trips[i][1])]?.push(error(i));svg+=`<text x="0" y="${36+j*20}">Cell ${esc(key)}</text>`;for(let hour=0;hour<24;hour++){const a=values[hour],m=a.length?a.reduce((x,y)=>x+y,0)/a.length:null;svg+=`<rect x="${155+hour*23}" y="${23+j*20}" width="22" height="18" fill="${a.length?color(m,limit):'#e8edf1'}"><title>${esc(key)} · ${hour}:00 · n=${a.length} · mean error ${fmt(m)} min</title></rect>`}}
+ $('heatmap').innerHTML=svg+'</svg>';
+}
+function draw(){
+ layer.clearLayers();const view=$('view').value,min=Math.max(1,+$('minimum').value||1),limit=Math.max(.01,+$('limit').value||10),bounds=map.getBounds();let shown=0;
+ if(view==='network'){
+  const candidates=[];for(let k=0;k<D.links.length;k++){if(netStats.n[k]<min)continue;const b=boxes[k];if(b[1]<bounds.getSouth()||b[0]>bounds.getNorth()||b[3]<bounds.getWest()||b[2]>bounds.getEast())continue;candidates.push(k)}
+  candidates.sort((a,b)=>netStats.n[b]-netStats.n[a]);
+  for(const k of candidates.slice(0,15000)){const n=netStats.n[k],over=netStats.over[k],under=netStats.under[k],v=100*(over-under)/n;
+   const line=L.polyline(D.links[k][1],{color:color(v,limit),weight:Math.min(7,1+Math.log2(n)/2),opacity:Math.min(.9,.3+Math.log10(n+1)/5)}).addTo(layer);
+   line.bindTooltip(`Link ${esc(D.links[k][0])}<br>${n} trips · over: ${over} (${fmt(100*over/n)}%)<br>under: ${under} (${fmt(100*under/n)}%)<br>Mean associated route error: ${fmt(netStats.sum[k]/n)} min`);
+   line.on('click',()=>{const ids=selected.filter(i=>{for(let p=D.offsets[i];p<D.offsets[i+1];p++)if(D.codes[p]===k)return true;return false});listTrips(ids,'Trips through link '+D.links[k][0])});shown++
+  }
+  $('coverage').textContent=`Showing ${shown.toLocaleString()} directed links in the viewport. At most 15,000 busiest links are drawn; zoom in for more. Width and opacity increase with sample size.`;
+ }else{
+  for(const [key,ids] of cellGroups){if(ids.length<min)continue;const shape=D.cells[key];if(!shape)continue;const v=cellMetric(ids),poly=L.polygon(shape,{color:'#64748b',weight:.5,fillColor:color(v,limit),fillOpacity:.75}).addTo(layer);
+   poly.bindTooltip(`2 km cell ${esc(key)}<br>${ids.length} pairs<br>Median signed error: ${fmt(median(ids.map(error)))} min<br>Median absolute error: ${fmt(median(ids.map(i=>Math.abs(error(i)))))} min<br>Median percentage error: ${fmt(median(ids.map(i=>D.trips[i][6]).filter(Number.isFinite)))}%`);poly.on('click',()=>listTrips(ids,'Cell '+key));shown++}
+  $('coverage').textContent=`${shown.toLocaleString()} cells meet the minimum sample size. Cells are 2 × 2 km in EPSG:2056.`;
+ }
+}
+function apply(){busy.style.display='block';busy.textContent='Updating summaries…';setTimeout(()=>{try{
+ const sample=$('sample').value,from=+$('from').value,until=+$('until').value,dmin=+$('dmin').value,dmax=$('dmax').value===''?Infinity:+$('dmax').value;
+ selected=[];cellGroups=new Map();const side=$('view').value==='destination'?14:12;
+ for(let i=0;i<D.trips.length;i++){const t=D.trips[i];if(!Number.isFinite(t[5])||t[1]<from||t[1]>=until||t[2]<dmin||t[2]>dmax||(sample==='included'&&t[7]!==0)||(sample==='excluded'&&t[7]===0))continue;selected.push(i);const key=t[side]+','+t[side+1];if(!cellGroups.has(key))cellGroups.set(key,[]);cellGroups.get(key).push(i)}
+ if($('view').value==='network'){
+  const n=D.links.length;netStats={n:new Uint32Array(n),over:new Uint32Array(n),under:new Uint32Array(n),sum:new Float64Array(n)};const seen=new Int32Array(n);seen.fill(-1);
+  // Typed-array loops are compiled by the browser JIT. Count each trip once/link.
+  for(const i of selected){const e=error(i);for(let p=D.offsets[i];p<D.offsets[i+1];p++){const k=D.codes[p];if(k<0||seen[k]===i)continue;seen[k]=i;netStats.n[k]++;netStats.over[k]+=e>0;netStats.under[k]+=e<0;netStats.sum[k]+=e}}
+ }
+ const errors=selected.map(error),n=errors.length,over=errors.filter(x=>x>0).length,under=errors.filter(x=>x<0).length;
+ $('summary').innerHTML=`<table>${[['Pairs',n.toLocaleString()],['Median signed error',fmt(median([...errors]))+' min'],['Median absolute error',fmt(median(errors.map(Math.abs)))+' min'],['Overestimated',fmt(n?100*over/n:NaN)+'%'],['Underestimated',fmt(n?100*under/n:NaN)+'%']].map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>`;
+ const absolute=$('view').value!=='network'&&$('metric').value==='absolute',unit=$('view').value==='network'||['percent','balance'].includes($('metric').value)?'%':' min',max=+$('limit').value||10;
+ $('legend').style.background=absolute?'linear-gradient(90deg,#f7f7f7,#b2182b)':'linear-gradient(90deg,#2166ac,#f7f7f7,#b2182b)';
+ $('low').textContent=absolute?'0'+unit:'−'+max+unit+' / underestimated';$('high').textContent='+'+max+unit+(absolute?' / absolute error':' / overestimated');
+ heatmap();draw();
+ }catch(e){$('summary').textContent='Could not update: '+e.message;console.error(e)}finally{busy.style.display='none'}},30)}
+$('apply').onclick=apply;$('reset').onclick=clearRoute;
+$('view').onchange=()=>{const net=$('view').value==='network';$('metric').disabled=net;$('limit').value=net?100:10;$('explanation').textContent=net?'Link colour = 100 × (overestimated − underestimated trips) / all selected traversing trips. Positive/red means more overestimation. This associates whole-trip errors with links; it does not locate their cause.':'Error = MATSim − reference. Click a cell to inspect trips and their directed MATSim routes.';apply()};
+$('metric').onchange=()=>{$('limit').value=['percent','balance'].includes($('metric').value)?100:10;apply()};
+(async()=>{try{
+ const bytes=Uint8Array.from(atob('__PAYLOAD__'),c=>c.charCodeAt(0));D=JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+ D.offsets=Int32Array.from(D.offsets);D.codes=Int32Array.from(D.codes);
+ $('subtitle').textContent=`MATSim versus ${D.api} · ${D.trips.length.toLocaleString()} paired routes · positive errors mean slower simulated travel`;
+ if(typeof L==='undefined')throw Error('Map library could not load. Internet access is needed for Leaflet and background tiles; report data are embedded.');
+ map=L.map('map',{preferCanvas:true}).setView([46.8,8.1],8);
+ const swiss=L.tileLayer('https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-grau/default/current/3857/{z}/{x}/{y}.jpeg',{maxZoom:20,maxNativeZoom:18,attribution:'© swisstopo'}).addTo(map);
+ const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'});
+ L.control.layers({'Swiss federal map':swiss,'OpenStreetMap':osm},null,{position:'bottomleft'}).addTo(map);
+ layer=L.layerGroup().addTo(map);routeLayer=L.featureGroup().addTo(map);
+ boxes=D.links.map(r=>{let a=90,b=-90,c=180,d=-180;for(const p of r[1]){a=Math.min(a,p[0]);b=Math.max(b,p[0]);c=Math.min(c,p[1]);d=Math.max(d,p[1])}return [a,b,c,d]});
+ map.on('moveend',()=>{if($('view').value==='network'&&netStats)draw()});apply();
+}catch(e){busy.textContent='Could not open report: '+e.message;console.error(e)}})();
+</script></html>
