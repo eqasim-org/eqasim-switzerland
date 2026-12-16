@@ -137,7 +137,7 @@ def _merge_intervals(intervals):
 
 def build_network(
     context, source, region, keep_outside, components="largest", minimum_length=0.01,
-    whole_edges=False,
+    whole_edges=False, remove_internal_links=False,
 ):
     """Select whole edges or clip plain definitions, then rebuild with netconvert."""
     cache = Path(context.path()).resolve()
@@ -332,6 +332,21 @@ def build_network(
         if logic:
             write_xml(cache / "clipped.tll.xml", "tlLogics", logic)
             arguments += ["--tllogic-files", cache / "clipped.tll.xml"]
+    if whole_edges and not keep_outside:
+        # Import the original network directly: plain .con.xml omits TLS mappings,
+        # and reconstructing joined controllers can otherwise change phase states.
+        retained = cache / "retained_edges.txt"
+        retained.write_text("\n".join(sorted(edges)) + "\n")
+        arguments = [
+            "--sumo-net-file", source,
+            "--keep-edges.input-file", retained,
+            "--output-file", network,
+            "--offset.disable-normalization", "true",
+            "--log", cache / "netconvert.log",
+            "--precision", "8",
+        ]
+    if remove_internal_links:
+        arguments += ["--no-internal-links", "true"]
     sumo.run(context, arguments, binary="netconvert")
     desired = {
         (
@@ -377,6 +392,7 @@ def build_network(
                 cleaned,
                 "--offset.disable-normalization",
                 "true",
+                *(["--no-internal-links", "true"] if remove_internal_links else []),
             ],
             binary="netconvert",
         )
@@ -421,6 +437,7 @@ def build_network(
         "discarded_edges": discarded,
         "connectivity": "weak graph of permitted turns",
         "boundary_policy": "whole_edges" if whole_edges else "intersections",
+        "remove_internal_junction_links": remove_internal_links,
     }
 
 

@@ -173,6 +173,11 @@ The preset sets `processing.no-internal-links: true` to avoid a SUMO 1.28 native
 crash with lane queues on internal junction links. Junction control still models
 traffic lights and priority; explicit traversal of internal junction links is
 omitted in mesoscopic simulation. Microscopic simulation retains those links.
+Regional mesoscopic network cuts also omit internal junction links during native
+network rebuilding. This produces junction response matrices compatible with the
+preserved and optimized signal plans, avoiding mutual-conflict warnings caused
+by internal-junction responses. Road edges, lane connections and signal phase
+states remain unchanged; microscopic cuts retain internal links.
 The native headway parameters remain
 unchanged as an initial baseline. This model has less detail than microscopic
 simulation, and passenger boarding durations and several lane-level outputs
@@ -422,3 +427,22 @@ Native source downloads are checksum-verified, retried up to five times, and
 retained in `<working_directory>/sumo_sources/`. A lock prevents concurrent
 downloads of the same archive; failed partial files are removed. Rebuilding a
 stage therefore reuses verified sources even when its own cache is replaced.
+
+For an already bounded supplied network, `sumo_assignment_keep_full_network: true`
+keeps the complete input network for MAROUTER while buffered itinerary selection
+remains enabled. It defaults to false. Calibration still runs after this network
+selection, and final micro/mesoscopic cutting still uses `sumo_region_geometry`.
+This avoids assuming that eroding and re-expanding an outline reproduces its
+original boundary exactly.
+
+To select assignment demand on an exact supplied footprint, set
+`sumo_assignment_region_geometry` and optionally `sumo_assignment_region_layer`.
+This geometry replaces the buffered simulation polygon and is never expanded;
+`sumo_assignment_buffer` is ignored for this explicit boundary. This can be paired
+with `sumo_assignment_keep_full_network: true` for MAROUTER on the complete
+supplied network, while the final simulation uses a smaller `sumo_region_geometry`.
+
+Parallel network cutting gives each worker its own prepared GEOS polygon. Shared
+prepared polygons can crash during concurrent spatial-index initialization with
+complex boundaries. Worker-local copies retain parallel processing and leave the
+caller's geometry unchanged.

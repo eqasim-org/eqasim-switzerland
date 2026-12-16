@@ -51,6 +51,13 @@ subsecond phase timings,
 no sampled demand or infeasible timing bounds retain their original behavior.
 The JSON report identifies these cases; they are not silently dropped.
 
+Whole-edge network cuts use netconvert's native edge selection on the original
+network, retaining signal programs and their lane-connection assignments before
+timing optimization. This also preserves controllers shared by several junctions.
+Rebuilding from plain turn definitions alone loses those assignments: SUMO exports
+them separately in `.tll.xml`, alongside the programs. See
+[SUMO's plain signal format](https://sumo.dlr.de/userdoc/Networks/PlainXML.html#traffic_light_program_definition).
+
 By default, coordination uses successive signals on routes whose incoming and
 intervening roads have SUMO priority >= 10. Check network priorities before changing
 this threshold: their meaning depends on the OSM conversion. Connected corridor

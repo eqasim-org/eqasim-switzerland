@@ -18,6 +18,29 @@ region plus a configurable buffer (10 km by default). Buffered assignment is
 enabled by default and requires `sumo_region_geometry`. Set `sumo_assignment_regional: false`
 for national assignment.
 
+For a regional run, the execution order is:
+
+1. Read `sumo_region_geometry` and apply `sumo_assignment_buffer` for MAROUTER.
+   An explicit assignment polygon can replace that buffer for a supplied network
+   with a fixed footprint.
+2. Select original demand using cached mode-choice itineraries, expand the
+   selected sample, and prepare the assignment network.
+3. If `use_mode_choice_calibrated_routing_parameters` is true, apply the fitted
+   speed factors, routing penalties and road-class assignment capacities to that
+   assignment network. Otherwise use its original parameters.
+4. Map demand endpoints and run loaded MAROUTER assignment, then realize vehicle
+   routes from the assigned path distributions.
+5. Cut the assigned network and routes to the original simulation region,
+   retaining through-trips and correcting regional departure times.
+6. Optionally estimate signals, run the selected microscopic or mesoscopic model,
+   and export its scenario, results and quality report.
+
+The assignment buffer does not enlarge the final simulation region. Signal
+estimation is independently configurable; disabling it retains the input
+network's signal programs. A normal pipeline run validates each stage's cache;
+the debug configurations used for individual experiments deliberately reuse
+upstream caches without validation and are not required for this workflow.
+
 Start with the [workflow and stage flowcharts](WORKFLOW.md) for the complete
 SUMO structure, including network loading, regional cutting, simulation and
 the standalone config/assignment branches. Other pipeline stages are grouped

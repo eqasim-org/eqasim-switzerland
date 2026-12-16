@@ -14,6 +14,7 @@ def configure(context):
     context.config("threads", volatile=True)
     context.config("sumo_cutter_components", "largest")
     context.config("sumo_cutter_min_edge_length", 0.01)
+    context.config("sumo_simulation_model", "microscopic")
 
 
 @monitored
@@ -29,6 +30,7 @@ def execute(context):
         region,
         keep_outside=False,
         whole_edges=True,
+        remove_internal_links=context.config("sumo_simulation_model") == "mesoscopic",
         components=context.config("sumo_cutter_components"),
         minimum_length=positive(
             context.config("sumo_cutter_min_edge_length"), "sumo_cutter_min_edge_length"

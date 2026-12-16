@@ -11,7 +11,10 @@ from sumo.functions.scenario.network.tools import read_location
 def configure(context):
     assignment_area.configure(context)
     tools.configure_network(context)
-    if context.config("sumo_assignment_regional"):
+    keep_full = context.config("sumo_assignment_keep_full_network", False)
+    if not isinstance(keep_full, bool):
+        raise ValueError("sumo_assignment_keep_full_network must be boolean")
+    if context.config("sumo_assignment_regional") and not keep_full:
         context.config("threads", volatile=True)
         modes.configure(context)
         context.stage("sumo.macro_scenario.assignment_region")
@@ -25,7 +28,7 @@ def execute(context):
     # Keep the nationwide network unchanged when regional assignment is disabled.
 
     network = tools.network_path(context)
-    if not context.config("sumo_assignment_regional"):
+    if not context.config("sumo_assignment_regional") or context.config("sumo_assignment_keep_full_network"):
         return {"network": network}
 
     # Preserve all permitted components; endpoint indexing checks mode reachability.

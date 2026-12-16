@@ -1,4 +1,4 @@
-"""Cache a metric buffer around the final simulation region."""
+"""Cache an explicit assignment polygon or a buffer around the simulation region."""
 
 from pathlib import Path
 
@@ -15,21 +15,27 @@ def configure(context):
     context.config("sumo_region_geometry", None)
     context.config("sumo_region_layer", None)
     context.config("sumo_region_crs", None)
-    if context.config("sumo_region_geometry") is None:
+    context.config("sumo_assignment_region_geometry", None)
+    context.config("sumo_assignment_region_layer", None)
+    if context.config("sumo_region_geometry") is None and context.config("sumo_assignment_region_geometry") is None:
         raise ValueError("Buffered assignment requires sumo_region_geometry")
 
 
 @monitored
 def execute(context):
 
-    # Buffer polygons in metres, independently of the SUMO network's local offset.
+    # Explicit assignment boundaries are used exactly; otherwise buffer the simulation region.
 
-    source = gpd.read_file(context.config("sumo_region_geometry"), layer=context.config("sumo_region_layer"))
+    explicit = context.config("sumo_assignment_region_geometry")
+    filename = explicit or context.config("sumo_region_geometry")
+    source_layer = context.config("sumo_assignment_region_layer") if explicit else context.config("sumo_region_layer")
+    distance = 0 if explicit else context.config("sumo_assignment_buffer")
+    source = gpd.read_file(filename, layer=source_layer)
     if source.crs is None:
         if context.config("sumo_region_crs") is None:
             raise ValueError("Assignment region needs a CRS or sumo_region_crs")
         source = source.set_crs(context.config("sumo_region_crs"))
-    geometry = assignment_area.buffer_region(source.to_crs(2056).geometry, context.config("sumo_assignment_buffer"))
+    geometry = assignment_area.buffer_region(source.to_crs(2056).geometry, distance)
     cache = Path(context.path()).resolve()
 
     # Publish both the itinerary-clipping geometry and a portable network-cut layer.
@@ -39,11 +45,12 @@ def execute(context):
     layer = cache / "assignment.gpkg"
     gpd.GeoDataFrame(geometry=[geometry], crs=2056).to_file(layer, driver="GPKG")
     return {"geometry": str(path), "crs": "EPSG:2056", "source": str(layer),
-            "buffer_m": context.config("sumo_assignment_buffer")}
+            "buffer_m": distance}
 
 
 def validate(context):
     from sumo.functions.source import source_digest
 
-    return [geometry_token(context.config("sumo_region_geometry")),
+    filename = context.config("sumo_assignment_region_geometry") or context.config("sumo_region_geometry")
+    return [geometry_token(filename),
             source_digest("sumo.functions.macro_scenario.assignment_area")]
