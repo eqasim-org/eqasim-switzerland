@@ -107,16 +107,18 @@ WKT,nom,description
 "POLYGON ((8.5377774 47.3569697, 8.5594299 47.3612023, 8.5662964 47.3703178, 8.5695413 47.3788967, 8.5593097 47.3853828, 8.5491216 47.3952436, 8.5401653 47.3968154, 8.538955 47.3982126, 8.5326292 47.3973005, 8.526368 47.4010361, 8.5128401 47.4012053, 8.4979402 47.3910889, 8.5167206 47.3825933, 8.5217241 47.3802373, 8.518823 47.3765525, 8.5199085 47.3742727, 8.5262873 47.370085, 8.5250058 47.367109, 8.5245938 47.3606908, 8.528027 47.3574348, 8.5377774 47.3569697))",Zurich,
 """
 
-# Initial values and per-region bounds. Edit these cells after calibration.
+# Initial values from the completed RDA forced 10% run (200 iterations, December 2026).
+# Final exported penalties, including sparse-group fallbacks, rounded to three decimals.
+# Per-region bounds are retained for subsequent calibration.
 # Later rows override earlier polygons, including France; global is the fallback.
 # Penalties are fractions of freeflow travel time (0.15 means 15%).
 DEFAULT_VALUES = """
 name                ,motorway,motorway_min,motorway_max,primary,primary_min,primary_max,secondary,secondary_min,secondary_max,tertiary,tertiary_min,tertiary_max,residential,residential_min,residential_max
-global              ,0.0     ,0.0         ,0.25        ,0.0    ,0.0        ,0.20       ,0.0      ,0.0          ,0.20         ,0.0     ,0.0         ,0.20        ,0.0        ,0.0             ,0.20
-France              ,0.0     ,0.0         ,0.25        ,0.0    ,0.0        ,0.25       ,0.0      ,0.0          ,0.25         ,0.0     ,0.0         ,0.25        ,0.0        ,0.0             ,0.25
-GenevaLausanneRegion,0.0     ,0.0         ,0.30        ,0.0    ,0.0        ,0.30       ,0.0      ,0.0          ,0.30         ,0.0     ,0.0         ,0.30        ,0.0        ,0.0             ,0.30
-Alpes               ,0.0     ,0.0         ,0.25        ,0.0    ,0.0        ,0.25       ,0.0      ,0.0          ,0.25         ,0.0     ,0.0         ,0.25        ,0.0        ,0.0             ,0.25
-Lausanne            ,0.0     ,0.0         ,0.35        ,0.0    ,0.0        ,0.35       ,0.0      ,0.0          ,0.35         ,0.0     ,0.0         ,0.35        ,0.0        ,0.0             ,0.35
-Geneva              ,0.0     ,0.0         ,0.35        ,0.0    ,0.0        ,0.35       ,0.0      ,0.0          ,0.35         ,0.0     ,0.0         ,0.35        ,0.0        ,0.0             ,0.35
-Zurich              ,0.0     ,0.0         ,0.35        ,0.0    ,0.0        ,0.35       ,0.0      ,0.0          ,0.35         ,0.0     ,0.0         ,0.35        ,0.0        ,0.0             ,0.35
+global              ,0.192   ,0.0         ,0.25        ,0.000  ,0.0        ,0.20       ,0.000    ,0.0          ,0.20         ,0.000   ,0.0         ,0.20        ,0.000      ,0.0            ,0.20
+France              ,0.192   ,0.0         ,0.25        ,0.000  ,0.0        ,0.25       ,0.010    ,0.0          ,0.25         ,0.000   ,0.0         ,0.25        ,0.000      ,0.0            ,0.25
+GenevaLausanneRegion,0.300   ,0.0         ,0.30        ,0.000  ,0.0        ,0.30       ,0.000    ,0.0          ,0.30         ,0.000   ,0.0         ,0.30        ,0.000      ,0.0            ,0.30
+Alpes               ,0.000   ,0.0         ,0.25        ,0.000  ,0.0        ,0.25       ,0.000    ,0.0          ,0.25         ,0.000   ,0.0         ,0.25        ,0.000      ,0.0            ,0.25
+Lausanne            ,0.000   ,0.0         ,0.35        ,0.350  ,0.0        ,0.35       ,0.000    ,0.0          ,0.35         ,0.000   ,0.0         ,0.35        ,0.000      ,0.0            ,0.35
+Geneva              ,0.192   ,0.0         ,0.35        ,0.350  ,0.0        ,0.35       ,0.350    ,0.0          ,0.35         ,0.350   ,0.0         ,0.35        ,0.000      ,0.0            ,0.35
+Zurich              ,0.192   ,0.0         ,0.35        ,0.350  ,0.0        ,0.35       ,0.346    ,0.0          ,0.35         ,0.175   ,0.0         ,0.35        ,0.000      ,0.0            ,0.35
 """
