@@ -126,10 +126,14 @@ There is no compatibility export branch or implicit coefficient default.
   is not multiplied again here.
 
 The bundled snapshots are `calibration/dmc/default_params.yml` and
-`calibration/dmc/default_cost_params.yml`, from the standard RDA simulation's
-mode and cost files of 2026-11-30. They include utilities, canton adjustments and
-their calibrated static settings. Numeric values are rounded to four decimal
-places. The default stage is independent of `dmc.static_parameters`.
+`calibration/dmc/default_cost_params.yml`, from the completed
+`nn_no_target_distance` national simulation of 2026-12-16 (final iteration 200).
+The mode snapshot uses `simulation_output/output_mode_parameters.yml`, including
+its final calibrated ASCs and canton adjustments; costs use the matching scenario's
+`cost_parameters.yml`. They include utility coefficients and calibrated static
+settings. Numeric values are rounded to four decimal places. The default stage
+is independent of `dmc.static_parameters`; it fingerprints both bundled files so
+updating the snapshots invalidates their downstream caches.
 
 `dmc.static_parameters` owns all shared DMC settings: monetary costs, parking
 search times, scales, reference income/distance, density transforms and radii,

@@ -1,4 +1,4 @@
-# Production calibration snapshot from the rda simulation output, 2026-11-30.
+# Production calibration snapshot: nn_no_target_distance, final iteration 200, 2026-12-16.
 urbanParkingCost_CHF_h: 1.0
 urbancoreParkingCost_CHF_h: 1.3
 suburbanParkingCost_CHF_h: 0.5

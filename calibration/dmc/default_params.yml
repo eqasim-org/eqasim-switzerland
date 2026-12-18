@@ -1,61 +1,61 @@
-# Production calibration snapshot from the rda simulation output, 2026-11-30.
-car.betaAgeLinear_u: 0.0736
-car.betaAgeCurvature_u: -0.0383
-car.betaIncomeLinear_u: -0.1438
-car.betaIncomeCurvature_u: 0.0045
-car.shortDistanceExponent: 8.0
-car.alpha_u: 1.375
-car.betaTravelTime_u_min: -1.2092
-car.travelTimeExponent: 0.8536
+# Production calibration snapshot: nn_no_target_distance, final iteration 200, 2026-12-16.
+car.betaAgeLinear_u: 0.0735
+car.betaAgeCurvature_u: -0.0424
+car.betaIncomeLinear_u: -0.1231
+car.betaIncomeCurvature_u: 0.0176
+car.shortDistanceExponent: 7.4879
+car.alpha_u: 1.5399
+car.betaTravelTime_u_min: -1.1388
+car.travelTimeExponent: 0.882
 car.betaAge_u: 0.0144
-car.betaSex_u: -0.5698
+car.betaSex_u: -0.5827
 car.betaLowIncome_u: 0.1737
 car.betaHighIncome_u: 0.0
-car.betaRegion1_u: 0.1944
-car.betaRegion2_u: -0.0109
+car.betaRegion1_u: 0.1373
+car.betaRegion2_u: -0.0032
 car.betaOriginHome_u: 0.0
-car.betaDestinationWork_u: 0.3683
-car.betaUrbanDestination_u: -0.0076
-car.betaUrbancoreDestination_u: -0.1202
+car.betaDestinationWork_u: 0.3385
+car.betaUrbanDestination_u: -0.0
+car.betaUrbancoreDestination_u: -0.0
 car.betaDestinationHome_u: 0.0
-car.betaDestinationEducation_u: 0.0263
-car.betaDestinationShopping_u: 1.0298
-car.betaDestinationLeisure_u: 0.6675
-car.betaDestinationOther_u: 1.3717
+car.betaDestinationEducation_u: -0.0426
+car.betaDestinationShopping_u: 0.9917
+car.betaDestinationLeisure_u: 0.6054
+car.betaDestinationOther_u: 1.3197
 car.betaRetired_u: -0.6107
 car.betaJunior_u: 0.0
-car.betaCarOwnershipRatio_u: -2.167
-car.betaShortDistance_u: 0.6581
+car.betaCarOwnershipRatio_u: -2.1564
+car.betaShortDistance_u: 1.0327
 car.betaLongDistance_u: -0.0421
-car.betaDensities_u: -2.9726
-car.betaDestinationZurich_u: -0.7315
-car.betaDestinationGeneva_u: 0.0
-car.betaDestinationBasel_u: -0.6989
-car.betaDestinationLausanne_u: -0.0
-car.betaDestinationLuzern_u: -0.2037
-car.betaDestinationBern_u: -0.5622
+car.betaDensities_u: -5.5519
+car.betaDestinationZurich_u: -0.6013
+car.betaDestinationGeneva_u: -0.01
+car.betaDestinationBasel_u: -0.5291
+car.betaDestinationLausanne_u: -0.01
+car.betaDestinationLuzern_u: -0.0808
+car.betaDestinationBern_u: -0.4892
 car.additionalAccessEgressWalkTime_min: 0.0
 car.constantParkingSearchPenalty_min: 0.0
-pt.betaOriginPtQuality_u: -0.4883
-pt.originPtQualityExponent: 0.4172
+pt.betaOriginPtQuality_u: -0.526
+pt.originPtQualityExponent: 0.5318
 pt.transferPeak_km: 7.0
 pt.transferCountPower: 1.0
-pt.transferAmplitude: 1.5488
-pt.transferShape: 5.1684
+pt.transferAmplitude: 0.6115
+pt.transferShape: 3.4595
 pt.betaAgeLinear_u: 0.0
 pt.betaAgeCurvature_u: 0.0
 pt.betaIncomeLinear_u: 0.0
 pt.betaIncomeCurvature_u: 0.0
 pt.shortDistanceExponent: 2.0
 pt.alpha_u: 0.0
-pt.betaLineSwitch_u: -0.1029
-pt.betaInVehicleTime_u_min: -0.4986
-pt.betaWaitingTime_u_min: -0.0974
-pt.betaAccessEgressTime_u_min: -1.582
+pt.betaLineSwitch_u: -0.1459
+pt.betaInVehicleTime_u_min: -0.5163
+pt.betaWaitingTime_u_min: -0.0583
+pt.betaAccessEgressTime_u_min: -1.6548
 pt.betaDistance_u_km: -0.5
 pt.inVehicleTimeExponent: 1.0
 pt.waitingTimeExponent: 1.0
-pt.accessEgressTimeExponent: 0.3411
+pt.accessEgressTimeExponent: 0.3273
 pt.lineSwitchExponent: 0.9656
 pt.distanceExponent: 1.2418
 pt.betaAge_u: 0.0
@@ -79,134 +79,140 @@ pt.betaJunior_u: -0.2955
 pt.betaLongDistance_u: 0.0
 pt.betaHomePtQuality_u: 0.0
 pt.homePtQualityExponent: 1.0
-pt.betaDestinationPtQuality_u: -0.1125
-pt.destinationPtQualityExponent: 0.3164
-pt.betaDensities_u: 1.1256
-bike.betaAgeLinear_u: 0.0449
-bike.betaAgeCurvature_u: -0.0558
-bike.betaIncomeLinear_u: 0.1144
-bike.betaIncomeCurvature_u: -0.0802
-bike.shortDistanceExponent: 1.0
-bike.alpha_u: 1.6407
-bike.betaTravelTime_u_min: -3.4857
-bike.travelTimeExponent: 0.3923
+pt.betaDestinationPtQuality_u: -0.1069
+pt.destinationPtQualityExponent: 0.8265
+pt.betaDensities_u: 1.2398
+pt.betaDestinationZurich_u: 0.3
+pt.betaDestinationGeneva_u: 0.01
+pt.betaDestinationBasel_u: 0.3959
+pt.betaDestinationLausanne_u: 0.2051
+pt.betaDestinationLuzern_u: 0.3612
+pt.betaDestinationBern_u: 0.2706
+bike.betaAgeLinear_u: 0.0515
+bike.betaAgeCurvature_u: -0.0624
+bike.betaIncomeLinear_u: 0.1239
+bike.betaIncomeCurvature_u: -0.0577
+bike.shortDistanceExponent: 1.2269
+bike.alpha_u: 1.6502
+bike.betaTravelTime_u_min: -3.5461
+bike.travelTimeExponent: 0.3852
 bike.betaAge_u: 0.0125
-bike.betaSex_u: -0.4027
+bike.betaSex_u: -0.414
 bike.betaLowIncome_u: -0.1906
 bike.betaHighIncome_u: 0.0
-bike.betaRegion1_u: -0.7971
-bike.betaRegion2_u: -0.0196
-bike.betaOriginHome_u: 0.2337
-bike.betaShortDistance_u: 1.5186
+bike.betaRegion1_u: -0.8778
+bike.betaRegion2_u: 0.0199
+bike.betaOriginHome_u: 0.2181
+bike.betaShortDistance_u: 1.7685
 bike.betaDestinationWork_u: 0.0
-bike.betaUrbanDestination_u: -0.2327
-bike.betaUrbancoreDestination_u: -0.157
+bike.betaUrbanDestination_u: -0.2031
+bike.betaUrbancoreDestination_u: 0.049
 bike.betaDestinationHome_u: 0.0
-bike.betaDestinationEducation_u: -0.292
-bike.betaDestinationShopping_u: -0.1981
-bike.betaDestinationLeisure_u: 0.1264
-bike.betaDestinationOther_u: -0.3695
+bike.betaDestinationEducation_u: -0.3294
+bike.betaDestinationShopping_u: -0.2114
+bike.betaDestinationLeisure_u: 0.1023
+bike.betaDestinationOther_u: -0.3996
 bike.betaRetired_u: -1.2144
 bike.betaJunior_u: 0.0
 bike.betaLongDistance_u: -0.743
-bike.betaDensities_u: -1.4527
-walk.betaAgeLinear_u: 0.0588
-walk.betaAgeCurvature_u: -0.0334
-walk.betaIncomeLinear_u: 0.017
-walk.betaIncomeCurvature_u: 0.045
-walk.shortDistanceExponent: 3.8578
-walk.alpha_u: 5.5431
-walk.betaTravelTime_u_min: -7.481
-walk.travelTimeExponent: 0.2098
+bike.betaDensities_u: -2.5994
+walk.betaAgeLinear_u: 0.0655
+walk.betaAgeCurvature_u: -0.0395
+walk.betaIncomeLinear_u: 0.0391
+walk.betaIncomeCurvature_u: 0.0535
+walk.shortDistanceExponent: 3.9032
+walk.alpha_u: 5.3725
+walk.betaTravelTime_u_min: -7.2807
+walk.travelTimeExponent: 0.2134
 walk.betaAge_u: 0.0088
-walk.betaSex_u: -0.1571
+walk.betaSex_u: -0.1681
 walk.betaLowIncome_u: 0.0
 walk.betaHighIncome_u: 0.0
-walk.betaRegion1_u: 0.2445
-walk.betaRegion2_u: 0.0548
-walk.betaOriginHome_u: 0.168
-walk.betaShortDistance_u: 3.346
+walk.betaRegion1_u: 0.1723
+walk.betaRegion2_u: 0.0993
+walk.betaOriginHome_u: 0.1456
+walk.betaShortDistance_u: 3.7003
 walk.betaDestinationWork_u: 0.0
-walk.betaUrbanDestination_u: -0.1322
-walk.betaUrbancoreDestination_u: -0.1327
+walk.betaUrbanDestination_u: -0.0999
+walk.betaUrbancoreDestination_u: 0.0727
 walk.betaDestinationHome_u: 0.0
-walk.betaDestinationEducation_u: -0.089
+walk.betaDestinationEducation_u: -0.1219
 walk.betaDestinationShopping_u: 0.022
-walk.betaDestinationLeisure_u: 0.4359
-walk.betaDestinationOther_u: 0.0761
+walk.betaDestinationLeisure_u: 0.4147
+walk.betaDestinationOther_u: 0.0534
 walk.betaRetired_u: -0.3471
 walk.betaJunior_u: -0.1781
 walk.betaLongDistance_u: 0.0
 walk.betaDensities_u: 0.0
-cp.betaLongDistance_u_km: -0.03
+cp.betaLongDistance_u_km: -0.015
 cp.longDistanceThreshold_km: 25.0
-cp.betaOriginWork_u: -0.2505
-cp.betaPreviousPassenger_u: 2.7186
-cp.betaAnyPreviousPassenger_u: 1.6539
-cp.betaAgeLinear_u: -0.0129
-cp.betaAgeCurvature_u: 0.0269
-cp.betaIncomeLinear_u: -0.0244
-cp.betaIncomeCurvature_u: 0.0024
-cp.shortDistanceExponent: 1.0
-cp.alpha_u: -2.9206
-cp.betaTravelTime_u_min: -2.0244
-cp.travelTimeExponent: 0.5342
+cp.betaOriginWork_u: -0.2414
+cp.betaPreviousPassenger_u: 2.6941
+cp.betaAnyPreviousPassenger_u: 1.6673
+cp.betaAgeLinear_u: -0.0109
+cp.betaAgeCurvature_u: 0.0221
+cp.betaIncomeLinear_u: -0.0108
+cp.betaIncomeCurvature_u: 0.0208
+cp.shortDistanceExponent: 5.5278
+cp.alpha_u: -3.5419
+cp.betaTravelTime_u_min: -1.4913
+cp.travelTimeExponent: 0.6425
 cp.betaAge_u: 0.0098
-cp.betaSex_u: 0.2022
+cp.betaSex_u: 0.1956
 cp.betaLowIncome_u: 0.0
 cp.betaHighIncome_u: 0.0
-cp.betaRegion1_u: 0.2144
-cp.betaRegion2_u: -0.0039
-cp.betaOriginHome_u: 0.37
-cp.betaDestinationWork_u: -0.8292
-cp.betaUrbanDestination_u: 0.0759
-cp.betaUrbancoreDestination_u: -0.1655
-cp.betaDestinationHome_u: -1.0789
-cp.betaDestinationEducation_u: -1.4347
-cp.betaDestinationShopping_u: 0.0701
-cp.betaDestinationLeisure_u: 0.2338
+cp.betaRegion1_u: 0.1317
+cp.betaRegion2_u: 0.0152
+cp.betaOriginHome_u: 0.3528
+cp.betaDestinationWork_u: -0.7991
+cp.betaUrbanDestination_u: 0.092
+cp.betaUrbancoreDestination_u: -0.0146
+cp.betaDestinationHome_u: -1.0485
+cp.betaDestinationEducation_u: -1.4426
+cp.betaDestinationShopping_u: 0.074
+cp.betaDestinationLeisure_u: 0.229
 cp.betaDestinationOther_u: 0.0
-cp.betaDrivingLicense_u: 0.0155
-cp.betaShortDistance_u: -0.266
+cp.betaDrivingLicense_u: 0.0611
+cp.betaShortDistance_u: 0.4381
 cp.betaRetired_u: 0.0511
 cp.betaJunior_u: 0.3772
 cp.betaLongDistance_u: -0.023
-cp.betaCarOwnershipRatio_u: -0.5463
-cp.betaHasCar_u: 0.2983
+cp.betaCarOwnershipRatio_u: -0.5236
+cp.betaHasCar_u: 0.3032
 cp.betaVeryLongDistance_u: -0.5197
-cp.betaDistance_u_km: 0.0
-cp.betaDensities_u: -2.3503
+cp.betaDistance_u_km: -0.0
+cp.betaDensities_u: -4.42
 parking.urbancoreParkingSearchDuration_min: 4.0
 parking.urbanParkingSearchDuration_min: 3.0
 parking.suburbanParkingSearchDuration_min: 2.0
 swissCanton.car:
-  solothurn: -0.4477
-  zurich: -0.0912
-  fribourg: -0.7064
-  luzern: -0.1279
-  geneva: 0.8725
-  appenzell_innerrhoden: -0.2344
-  jura: 0.0154
-  fr: 0.3726
-  vaud: -0.2963
-  appenzell_ausserrhoden: -1.2165
-  zug: -0.0668
-  bern: -0.4701
-  basel_stadt: -0.3688
-  neuchatel: 0.0009
-  glarus: -0.7527
-  grisons: -0.3849
-  thurgau: -0.1007
-  aargau: -0.7153
-  basel_landschaft: -0.7192
-  schwyz: -0.2858
-  obwalden: -0.9484
-  st_gallen: -0.4344
-  uri: -1.024
-  valais: -0.3113
-  schaffhausen: -0.9027
-  ticino: 0.2105
-  nidwalden: -0.5687
+  solothurn: -0.729
+  zurich: -0.2699
+  fribourg: -0.8747
+  luzern: -0.5205
+  geneva: 0.892
+  appenzell_innerrhoden: -1.5073
+  jura: -0.4299
+  fr: 0.0749
+  vaud: -0.4641
+  appenzell_ausserrhoden: -1.0277
+  zug: -0.3502
+  bern: -0.8799
+  basel_stadt: -0.6969
+  neuchatel: -0.2982
+  glarus: -1.3017
+  grisons: -0.9069
+  thurgau: -0.6641
+  aargau: -0.9319
+  basel_landschaft: -1.0499
+  schwyz: -0.8381
+  obwalden: -1.4332
+  st_gallen: -0.8817
+  uri: -1.4337
+  valais: -0.5905
+  schaffhausen: -1.2733
+  ticino: 0.053
+  nidwalden: -1.1627
 swissCanton.pt:
   solothurn: 0.0
   zurich: 0.0
@@ -236,95 +242,95 @@ swissCanton.pt:
   ticino: 0.0
   nidwalden: 0.0
 swissCanton.bike:
-  solothurn: -0.3813
-  zurich: -0.0971
-  fribourg: -0.4728
-  luzern: -0.0673
-  geneva: 0.1278
-  appenzell_innerrhoden: -0.6648
-  jura: -0.466
-  fr: -1.186
-  vaud: 0.109
-  appenzell_ausserrhoden: -1.3064
-  zug: 0.2501
-  bern: -0.2051
-  basel_stadt: 0.0399
-  neuchatel: -0.0834
-  glarus: -0.1143
-  grisons: 0.7306
-  thurgau: -0.0989
-  aargau: -0.1357
-  basel_landschaft: -0.3609
-  schwyz: 0.4736
-  obwalden: -0.7192
-  st_gallen: -0.2212
-  uri: -0.3505
-  valais: 0.2376
-  schaffhausen: -0.8347
-  ticino: 0.6188
-  nidwalden: -0.0728
+  solothurn: -0.5395
+  zurich: -0.2101
+  fribourg: -0.502
+  luzern: -0.1952
+  geneva: -0.1636
+  appenzell_innerrhoden: -0.8258
+  jura: -0.7758
+  fr: -1.1979
+  vaud: 0.0404
+  appenzell_ausserrhoden: -0.153
+  zug: 0.1694
+  bern: -0.3563
+  basel_stadt: -0.361
+  neuchatel: -0.0639
+  glarus: -0.7121
+  grisons: 0.52
+  thurgau: -0.0113
+  aargau: -0.0752
+  basel_landschaft: -0.515
+  schwyz: 0.4833
+  obwalden: -0.5066
+  st_gallen: -0.383
+  uri: -0.6904
+  valais: 0.4857
+  schaffhausen: -0.9609
+  ticino: 0.8319
+  nidwalden: -0.3869
 swissCanton.walk:
-  solothurn: -0.3498
-  zurich: -0.2219
-  fribourg: -0.7482
-  luzern: -0.0199
-  geneva: 0.2516
-  appenzell_innerrhoden: -0.8603
-  jura: -0.3826
-  fr: 0.416
-  vaud: -0.0353
-  appenzell_ausserrhoden: -1.3671
-  zug: 0.3032
-  bern: -0.3069
-  basel_stadt: -0.5517
-  neuchatel: -0.2979
-  glarus: -0.1697
-  grisons: 0.2155
-  thurgau: -0.0244
-  aargau: -0.1293
-  basel_landschaft: -0.5053
-  schwyz: -0.0774
-  obwalden: -0.3459
-  st_gallen: -0.1208
-  uri: -0.1245
-  valais: -0.0105
-  schaffhausen: -0.6486
-  ticino: 0.4983
-  nidwalden: -0.1561
+  solothurn: -0.4982
+  zurich: -0.3685
+  fribourg: -0.7602
+  luzern: -0.2492
+  geneva: -0.0967
+  appenzell_innerrhoden: -0.6544
+  jura: -0.8338
+  fr: 0.6483
+  vaud: -0.2984
+  appenzell_ausserrhoden: -0.1184
+  zug: 0.296
+  bern: -0.521
+  basel_stadt: -0.9461
+  neuchatel: -0.4485
+  glarus: -0.4687
+  grisons: 0.0139
+  thurgau: 0.0091
+  aargau: -0.163
+  basel_landschaft: -0.6025
+  schwyz: -0.0712
+  obwalden: -0.2004
+  st_gallen: -0.4187
+  uri: -0.8125
+  valais: 0.2571
+  schaffhausen: -0.81
+  ticino: 0.7264
+  nidwalden: -0.2703
 swissCanton.cp:
-  solothurn: -0.3733
-  zurich: -0.2253
-  fribourg: -0.5305
-  luzern: -0.2593
-  geneva: 0.197
-  appenzell_innerrhoden: -0.1849
-  jura: -0.139
-  fr: 0.3646
-  vaud: -0.2582
-  appenzell_ausserrhoden: -0.6701
-  zug: -0.246
-  bern: -0.3503
-  basel_stadt: -0.5762
-  neuchatel: -0.0884
-  glarus: -0.4788
-  grisons: -0.4778
-  thurgau: -0.0484
-  aargau: -0.4946
-  basel_landschaft: -0.6856
-  schwyz: -0.2822
-  obwalden: -0.6619
-  st_gallen: -0.2559
-  uri: -0.371
-  valais: -0.1387
-  schaffhausen: -0.8386
-  ticino: 0.2443
-  nidwalden: -0.2997
+  solothurn: -0.6564
+  zurich: -0.4484
+  fribourg: -0.6646
+  luzern: -0.5572
+  geneva: 0.0748
+  appenzell_innerrhoden: -1.4248
+  jura: -0.5658
+  fr: 0.1096
+  vaud: -0.4505
+  appenzell_ausserrhoden: -0.7235
+  zug: -0.4195
+  bern: -0.689
+  basel_stadt: -0.9099
+  neuchatel: -0.3203
+  glarus: -0.9992
+  grisons: -1.0523
+  thurgau: -0.3556
+  aargau: -0.6229
+  basel_landschaft: -0.9171
+  schwyz: -0.78
+  obwalden: -1.1293
+  st_gallen: -0.5634
+  uri: -1.011
+  valais: -0.4809
+  schaffhausen: -1.0886
+  ticino: 0.2387
+  nidwalden: -0.8318
 utilityModelVersion: 2.0
-incomeCurveReference_CHF: 4856.9967
+incomeCurveReference_CHF: 4852.027
 lambdaCostIncome: -0.0
 referenceIncome: 6000.0
-betaDestinationEmployeeDensity_u: 0.4286
-betaDestinationPopulationDensity_u: 0.0158
+betaDestinationEmployeeDensity_u: 0.1977
+betaDestinationPopulationDensity_u: -0.0241
 betaDestinationCompaniesDensity_u: 0.1
 timeScale_min: 10.0
 distanceScale_km: 10.0
@@ -340,6 +346,6 @@ highIncomeThreshold: 8000.0
 shortDistance_km: 1.0
 longDistance_km: 13.0
 veryLongDistance_km: 30.0
-lambdaCostEuclideanDistance: -0.5026
+lambdaCostEuclideanDistance: -0.4201
 referenceEuclideanDistance_km: 15.0
-betaCost_u_MU: -0.1082
+betaCost_u_MU: -0.1139
