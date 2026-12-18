@@ -154,8 +154,8 @@ the gravity solver parameters and random draws remain unchanged.
 Under `config`, select `locations_algorithm: rda` and
 `secondary_activities.chain_solver: force_model`, then set
 `secondary_activities.force_model.facility_density_strength`. The default is
-`0.0`. Try `1.0` or `2.0` for progressively stronger attraction to malls and
-high streets. This also works with `calibration_mode: "off"`.
+`1.0`. Set `0.0` to disable this additional attraction, or `2.0` for stronger
+attraction to malls and high streets. This also works with `calibration_mode: "off"`.
 
 - **Chain relaxation.** Each same-purpose facility contributes up to the configured
   strength in metres per step. The pull peaks at 250 m and tapers to zero at 750 m.

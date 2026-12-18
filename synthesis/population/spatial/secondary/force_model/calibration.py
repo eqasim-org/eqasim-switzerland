@@ -160,7 +160,7 @@ def profiles(context, configure=False):
     selected = subtypes.selected_purposes(setting(subtypes.OPTION, defaults["split_other"]))
     scales = setting(SCALES, [0., .5, 1., 1.5])
     attraction = setting(PREFIX + "attractors", defaults["attractors"])
-    facility_pull = setting(facility_density.OPTION, 0.)
+    facility_pull = setting(facility_density.OPTION, facility_density.DEFAULT_STRENGTH)
     weighting = context.config(PREFIX + "attractor_weight")
     setting(PREFIX + "canton_ids", defaults["canton_ids"])
     betas = {purpose: setting(PREFIX + "density_beta." + purpose, defaults["density_beta." + purpose]) for purpose in ("shop", "leisure", "other")}

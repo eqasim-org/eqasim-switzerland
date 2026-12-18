@@ -5,6 +5,7 @@ from scipy.spatial import cKDTree
 from .errand_centres import adjust_field, cap_vectors
 
 OPTION = "secondary_activities.force_model.facility_density_strength"
+DEFAULT_STRENGTH = 1.0
 RADIUS_M = 750.
 NEIGHBOURHOOD_M = 100.
 

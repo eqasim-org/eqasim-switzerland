@@ -41,7 +41,7 @@ def configure(context):
     context.stage("synthesis.population.spatial.secondary.distance_distributions")
     if chain_solver == "force_model":
         context.stage("synthesis.population.spatial.secondary.force_model.force_field")
-        strength = context.config(facility_density.OPTION, default=0.)
+        strength = context.config(facility_density.OPTION, default=facility_density.DEFAULT_STRENGTH)
         if (isinstance(strength, bool) or not isinstance(strength, (int, float))
                 or not np.isfinite(strength) or strength < 0):
             raise ValueError(f"{facility_density.OPTION} must be finite and nonnegative")
