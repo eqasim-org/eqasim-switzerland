@@ -6,6 +6,7 @@ when the force solver is enabled; explicit scenario options take precedence.
 from copy import deepcopy
 
 PREFIX = "secondary_activities.force_model."
+DEFAULT_CHAIN_SOLVER = "force_model"
 DEFAULT_ATTRACTOR_WEIGHT = "employees"
 
 # These are the winning tested settings, not a claim of a global optimum.

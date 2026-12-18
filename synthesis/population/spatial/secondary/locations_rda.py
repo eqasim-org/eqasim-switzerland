@@ -12,7 +12,7 @@ import copy
 from collections.abc import Mapping
 from synthesis.population.spatial.secondary.fallback_repair import SwissFallbackRepair
 from synthesis.population.spatial.secondary.force_model import calibration, errand_centres, facility_density, school_proximity, subtypes
-from synthesis.population.spatial.secondary.force_model.parameters import get_defaults
+from synthesis.population.spatial.secondary.force_model.parameters import DEFAULT_CHAIN_SOLVER, get_defaults
 
 logger = logging.getLogger("synpp")
 
@@ -21,7 +21,7 @@ ALPHA_PROBABILITIES = 0.8
 FRANCE_PURPOSES = ("shop", "leisure", "other")
 
 def configure(context):
-    chain_solver = context.config("secondary_activities.chain_solver", default="default")
+    chain_solver = context.config("secondary_activities.chain_solver", default=DEFAULT_CHAIN_SOLVER)
     if chain_solver not in ("default", "force_model"):
         raise ValueError("secondary_activities.chain_solver must be 'default' or 'force_model'")
     context.config("threads", volatile=True)

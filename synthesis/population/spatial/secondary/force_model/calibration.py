@@ -9,7 +9,7 @@ import yaml
 from scipy.spatial import cKDTree
 
 from . import errand_centres, facility_density, facility_preferences, school_proximity, subtypes
-from .parameters import get_defaults
+from .parameters import DEFAULT_CHAIN_SOLVER, get_defaults
 
 PREFIX = errand_centres.PREFIX
 MODE = PREFIX + "calibration_mode"
@@ -25,7 +25,7 @@ def configure(context):
     defaults = get_defaults(context)
     context.config("data_path")
     context.config(MIN_PEOPLE, default=20)
-    if context.config("secondary_activities.chain_solver", default="default") != "force_model":
+    if context.config("secondary_activities.chain_solver", default=DEFAULT_CHAIN_SOLVER) != "force_model":
         raise ValueError("Automatic secondary calibration requires the force_model chain solver")
     for name in ("data.microcensus.trips", "data.spatial.swiss_border", "synthesis.population.trips",
                  "synthesis.population.sampled"):

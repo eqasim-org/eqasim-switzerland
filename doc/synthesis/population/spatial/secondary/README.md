@@ -1,13 +1,17 @@
 # RDA secondary destination calibration
 
-## Optional French force-model chain solver
+## Default employee-weighted force-model chain solver
 
-The default remains the existing Swiss RDA gravity solver. To use the
-force-field chain relaxation from eqasim-france instead, set:
+Secondary locations default to RDA with the employee-weighted force-field chain
+relaxation adapted from eqasim-france. The existing calibrated settings are used
+without rerunning automatic force-model calibration. The equivalent explicit
+configuration is:
 
 ```yaml
 locations_algorithm: rda
-secondary_activities.chain_solver: force_model  # default: default
+secondary_activities.chain_solver: force_model  # default
+secondary_activities.force_model.attractor_weight: employees  # default
+secondary_activities.force_model.calibration_mode: manual  # fixed calibrated settings
 ```
 
 `secondary_activities.chain_solver: default` restores the original solver and
