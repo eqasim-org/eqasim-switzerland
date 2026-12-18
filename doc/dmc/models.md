@@ -127,7 +127,7 @@ There is no compatibility export branch or implicit coefficient default.
 
 The bundled snapshots are `calibration/dmc/default_params.yml` and
 `calibration/dmc/default_cost_params.yml`, from the completed
-`nn_no_target_distance` national simulation of 2026-12-16 (final iteration 200).
+`rda_forced` national simulation of 2026-12-14 (final iteration 200).
 The mode snapshot uses `simulation_output/output_mode_parameters.yml`, including
 its final calibrated ASCs and canton adjustments; costs use the matching scenario's
 `cost_parameters.yml`. They include utility coefficients and calibrated static

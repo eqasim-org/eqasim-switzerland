@@ -1,10 +1,10 @@
-# Production calibration snapshot: nn_no_target_distance, final iteration 200, 2026-12-16.
+# Production calibration snapshot: rda_forced, final iteration 200, 2026-12-14.
 car.betaAgeLinear_u: 0.0735
 car.betaAgeCurvature_u: -0.0424
 car.betaIncomeLinear_u: -0.1231
 car.betaIncomeCurvature_u: 0.0176
 car.shortDistanceExponent: 7.4879
-car.alpha_u: 1.5399
+car.alpha_u: 1.3318
 car.betaTravelTime_u_min: -1.1388
 car.travelTimeExponent: 0.882
 car.betaAge_u: 0.0144
@@ -16,7 +16,7 @@ car.betaRegion2_u: -0.0032
 car.betaOriginHome_u: 0.0
 car.betaDestinationWork_u: 0.3385
 car.betaUrbanDestination_u: -0.0
-car.betaUrbancoreDestination_u: -0.0
+car.betaUrbancoreDestination_u: 0.0
 car.betaDestinationHome_u: 0.0
 car.betaDestinationEducation_u: -0.0426
 car.betaDestinationShopping_u: 0.9917
@@ -40,7 +40,7 @@ pt.betaOriginPtQuality_u: -0.526
 pt.originPtQualityExponent: 0.5318
 pt.transferPeak_km: 7.0
 pt.transferCountPower: 1.0
-pt.transferAmplitude: 0.6115
+pt.transferAmplitude: 0.6116
 pt.transferShape: 3.4595
 pt.betaAgeLinear_u: 0.0
 pt.betaAgeCurvature_u: 0.0
@@ -93,7 +93,7 @@ bike.betaAgeCurvature_u: -0.0624
 bike.betaIncomeLinear_u: 0.1239
 bike.betaIncomeCurvature_u: -0.0577
 bike.shortDistanceExponent: 1.2269
-bike.alpha_u: 1.6502
+bike.alpha_u: 1.5098
 bike.betaTravelTime_u_min: -3.5461
 bike.travelTimeExponent: 0.3852
 bike.betaAge_u: 0.0125
@@ -121,8 +121,8 @@ walk.betaAgeCurvature_u: -0.0395
 walk.betaIncomeLinear_u: 0.0391
 walk.betaIncomeCurvature_u: 0.0535
 walk.shortDistanceExponent: 3.9032
-walk.alpha_u: 5.3725
-walk.betaTravelTime_u_min: -7.2807
+walk.alpha_u: 5.3865
+walk.betaTravelTime_u_min: -7.2806
 walk.travelTimeExponent: 0.2134
 walk.betaAge_u: 0.0088
 walk.betaSex_u: -0.1681
@@ -154,7 +154,7 @@ cp.betaAgeCurvature_u: 0.0221
 cp.betaIncomeLinear_u: -0.0108
 cp.betaIncomeCurvature_u: 0.0208
 cp.shortDistanceExponent: 5.5278
-cp.alpha_u: -3.5419
+cp.alpha_u: -3.7251
 cp.betaTravelTime_u_min: -1.4913
 cp.travelTimeExponent: 0.6425
 cp.betaAge_u: 0.0098
@@ -180,39 +180,39 @@ cp.betaLongDistance_u: -0.023
 cp.betaCarOwnershipRatio_u: -0.5236
 cp.betaHasCar_u: 0.3032
 cp.betaVeryLongDistance_u: -0.5197
-cp.betaDistance_u_km: -0.0
+cp.betaDistance_u_km: 0.0
 cp.betaDensities_u: -4.42
 parking.urbancoreParkingSearchDuration_min: 4.0
 parking.urbanParkingSearchDuration_min: 3.0
 parking.suburbanParkingSearchDuration_min: 2.0
 swissCanton.car:
-  solothurn: -0.729
-  zurich: -0.2699
-  fribourg: -0.8747
-  luzern: -0.5205
-  geneva: 0.892
-  appenzell_innerrhoden: -1.5073
-  jura: -0.4299
-  fr: 0.0749
-  vaud: -0.4641
-  appenzell_ausserrhoden: -1.0277
-  zug: -0.3502
-  bern: -0.8799
-  basel_stadt: -0.6969
-  neuchatel: -0.2982
-  glarus: -1.3017
-  grisons: -0.9069
-  thurgau: -0.6641
-  aargau: -0.9319
-  basel_landschaft: -1.0499
-  schwyz: -0.8381
-  obwalden: -1.4332
-  st_gallen: -0.8817
-  uri: -1.4337
-  valais: -0.5905
-  schaffhausen: -1.2733
-  ticino: 0.053
-  nidwalden: -1.1627
+  solothurn: -0.7232
+  zurich: -0.3318
+  fribourg: -0.915
+  luzern: -0.4857
+  geneva: 0.9294
+  appenzell_innerrhoden: -1.7292
+  jura: -0.493
+  fr: 0.2659
+  vaud: -0.3645
+  appenzell_ausserrhoden: -1.171
+  zug: -0.254
+  bern: -0.846
+  basel_stadt: -0.5987
+  neuchatel: -0.2951
+  glarus: -1.2869
+  grisons: -0.9447
+  thurgau: -0.8669
+  aargau: -0.9361
+  basel_landschaft: -0.9701
+  schwyz: -0.8915
+  obwalden: -1.4176
+  st_gallen: -0.9294
+  uri: -1.4403
+  valais: -0.7193
+  schaffhausen: -1.234
+  ticino: -0.0259
+  nidwalden: -1.2378
 swissCanton.pt:
   solothurn: 0.0
   zurich: 0.0
@@ -242,92 +242,92 @@ swissCanton.pt:
   ticino: 0.0
   nidwalden: 0.0
 swissCanton.bike:
-  solothurn: -0.5395
-  zurich: -0.2101
-  fribourg: -0.502
-  luzern: -0.1952
-  geneva: -0.1636
-  appenzell_innerrhoden: -0.8258
-  jura: -0.7758
-  fr: -1.1979
-  vaud: 0.0404
-  appenzell_ausserrhoden: -0.153
-  zug: 0.1694
-  bern: -0.3563
-  basel_stadt: -0.361
-  neuchatel: -0.0639
-  glarus: -0.7121
-  grisons: 0.52
-  thurgau: -0.0113
-  aargau: -0.0752
-  basel_landschaft: -0.515
-  schwyz: 0.4833
-  obwalden: -0.5066
-  st_gallen: -0.383
-  uri: -0.6904
-  valais: 0.4857
-  schaffhausen: -0.9609
-  ticino: 0.8319
-  nidwalden: -0.3869
+  solothurn: -0.4984
+  zurich: -0.2228
+  fribourg: -0.4537
+  luzern: -0.1338
+  geneva: -0.0596
+  appenzell_innerrhoden: -1.0671
+  jura: -0.7431
+  fr: -1.0696
+  vaud: 0.1445
+  appenzell_ausserrhoden: -0.3227
+  zug: 0.2151
+  bern: -0.3201
+  basel_stadt: -0.2812
+  neuchatel: 0.0557
+  glarus: -0.8877
+  grisons: 0.4335
+  thurgau: -0.2206
+  aargau: -0.1745
+  basel_landschaft: -0.4828
+  schwyz: 0.3341
+  obwalden: -0.6994
+  st_gallen: -0.4454
+  uri: -0.7787
+  valais: 0.2328
+  schaffhausen: -0.8924
+  ticino: 0.8739
+  nidwalden: -0.5302
 swissCanton.walk:
-  solothurn: -0.4982
-  zurich: -0.3685
-  fribourg: -0.7602
-  luzern: -0.2492
-  geneva: -0.0967
-  appenzell_innerrhoden: -0.6544
-  jura: -0.8338
-  fr: 0.6483
-  vaud: -0.2984
-  appenzell_ausserrhoden: -0.1184
-  zug: 0.296
-  bern: -0.521
-  basel_stadt: -0.9461
-  neuchatel: -0.4485
-  glarus: -0.4687
-  grisons: 0.0139
-  thurgau: 0.0091
-  aargau: -0.163
-  basel_landschaft: -0.6025
-  schwyz: -0.0712
-  obwalden: -0.2004
-  st_gallen: -0.4187
-  uri: -0.8125
-  valais: 0.2571
-  schaffhausen: -0.81
-  ticino: 0.7264
-  nidwalden: -0.2703
+  solothurn: -0.3921
+  zurich: -0.4067
+  fribourg: -0.6816
+  luzern: -0.1678
+  geneva: -0.0491
+  appenzell_innerrhoden: -0.8777
+  jura: -0.7535
+  fr: 0.6201
+  vaud: -0.1377
+  appenzell_ausserrhoden: -0.2234
+  zug: 0.3222
+  bern: -0.4439
+  basel_stadt: -0.8478
+  neuchatel: -0.2808
+  glarus: -0.6579
+  grisons: -0.1709
+  thurgau: -0.1583
+  aargau: -0.1915
+  basel_landschaft: -0.5749
+  schwyz: -0.2835
+  obwalden: -0.4961
+  st_gallen: -0.4761
+  uri: -0.7765
+  valais: -0.0696
+  schaffhausen: -0.7712
+  ticino: 0.8204
+  nidwalden: -0.4022
 swissCanton.cp:
-  solothurn: -0.6564
-  zurich: -0.4484
-  fribourg: -0.6646
-  luzern: -0.5572
-  geneva: 0.0748
-  appenzell_innerrhoden: -1.4248
-  jura: -0.5658
-  fr: 0.1096
-  vaud: -0.4505
-  appenzell_ausserrhoden: -0.7235
-  zug: -0.4195
-  bern: -0.689
-  basel_stadt: -0.9099
-  neuchatel: -0.3203
-  glarus: -0.9992
-  grisons: -1.0523
-  thurgau: -0.3556
-  aargau: -0.6229
-  basel_landschaft: -0.9171
-  schwyz: -0.78
-  obwalden: -1.1293
-  st_gallen: -0.5634
-  uri: -1.011
-  valais: -0.4809
-  schaffhausen: -1.0886
-  ticino: 0.2387
-  nidwalden: -0.8318
+  solothurn: -0.5957
+  zurich: -0.4272
+  fribourg: -0.6693
+  luzern: -0.5567
+  geneva: 0.1396
+  appenzell_innerrhoden: -1.394
+  jura: -0.6123
+  fr: 0.2777
+  vaud: -0.4215
+  appenzell_ausserrhoden: -0.8169
+  zug: -0.345
+  bern: -0.6574
+  basel_stadt: -0.8212
+  neuchatel: -0.2612
+  glarus: -0.9027
+  grisons: -0.9868
+  thurgau: -0.439
+  aargau: -0.63
+  basel_landschaft: -0.8249
+  schwyz: -0.7751
+  obwalden: -1.0809
+  st_gallen: -0.5333
+  uri: -0.9522
+  valais: -0.5139
+  schaffhausen: -1.0717
+  ticino: 0.2336
+  nidwalden: -0.8329
 utilityModelVersion: 2.0
 incomeCurveReference_CHF: 4852.027
-lambdaCostIncome: -0.0
+lambdaCostIncome: 0.0
 referenceIncome: 6000.0
 betaDestinationEmployeeDensity_u: 0.1977
 betaDestinationPopulationDensity_u: -0.0241
