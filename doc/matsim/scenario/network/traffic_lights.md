@@ -6,6 +6,9 @@ nodes and the ordered node IDs of their highway ways from the same
 at least one converted link that allows `car` or `bus`. The stage writes the signal
 points in LV95 and a JSON lookup of way IDs to node sequences. The newer-OSM
 correction in `data.osm.clean` updates selected way tags and turn restrictions.
+It is skipped when its extract is already in `osm_file` (a single filename or
+a list), since that source already supplies those tags and restrictions. Speed
+corrections during conversion/merging still apply.
 Signal node tags still come from the retained base extracts.
 
 pt2matsim uses OSM node IDs for retained endpoints and records `osm:way:id` on

@@ -43,7 +43,7 @@ config:
     osm_file: # OSM filenames under data_path/osm; one filename or a list is accepted.
         - bayern-251102.osm.pbf
         - nord-est-251102.osm.pbf
-        - switzerland-latest-2025.osm.pbf
+        - switzerland-261004.osm.pbf
         - alsace-251102.osm.pbf
         - nord-ovest-251102.osm.pbf
         - austria-251102.osm.pbf

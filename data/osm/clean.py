@@ -50,14 +50,22 @@ def execute(context):
         # Merge and cut to the area
         cleaned_file = mf.merge_files(context, osm_files, border, output_file, speed_corrections)
 
+    # Update tags only when the correction extract was not an original input.
+
     if context.config("use_latest_osm_for_correction"):
         latest_name = context.config("latest_osm_for_correction")
         # Retain the correction stage's legacy fallback when the option is omitted.
         latest_file = Path(context.config("data_path")) / "osm" / (latest_name if latest_name is not None else "switzerland-261004.osm.pbf")
-        cleaned_file = update_osm_latest(
-            context, cleaned_file, latest_file,
-            Path(context.path()) / "osm_network_updated.osm", speed_corrections,
-        )
+        inputs = context.config("osm_file")
+        inputs = inputs if isinstance(inputs, list) else [inputs]
+        input_paths = {(Path(context.config("data_path")) / "osm" / name).resolve() for name in inputs}
+        if latest_file.resolve() in input_paths:
+            logger.info("Skipping OSM update: the correction extract is already in osm_file.")
+        else:
+            cleaned_file = update_osm_latest(
+                context, cleaned_file, latest_file,
+                Path(context.path()) / "osm_network_updated.osm", speed_corrections,
+            )
     return cleaned_file
 
 
