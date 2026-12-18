@@ -34,6 +34,7 @@ import shapely
 from branca.element import MacroElement
 from jinja2 import Template
 
+from data.pt_pricing.french_networks import FRENCH_NETWORKS
 from utils.gtfs_router.pricing import station_id
 from utils.gtfs_router.zones import foreign_communes
 
@@ -103,6 +104,13 @@ def execute(context):
     foreign = set(zip(abroad["network"], abroad["zone"]))
     swiss_stops = set(located["stop"]) | set(border["stop"])
     located, border = without_foreign_zones(located, border, foreign)
+
+    # The French local networks never put a Swiss municipality in their zones: their Swiss stops at the border
+    # (Sauverny, douane in Versoix: PaysDeGex 250) keep these zones for the pricing, but not for the polygons.
+
+    french = {network.name for network in FRENCH_NETWORKS}
+    located = located[~located["network"].isin(french)]
+    border = border[~border["network"].isin(french)]
 
     # Place each municipality in the zone most of its stops are in, or split it by nearest stop.
 

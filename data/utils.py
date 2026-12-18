@@ -34,7 +34,8 @@ def coerce_boolean_series(values, *, default=False, name=None):
 def to_base62(n):
     """
     Encodes a non-negative integer as a base62 string (0-9, A-Z, a-z).
-    Keep identical to eqasim-france's copy (data/id_utils.py).
+    Only for Swiss-internal ids (CH_REMOTE_): ids shared with eqasim-france
+    (STATENT, SIRET, BPE) are plain numbers.
     """
     n = int(n)
     if n == 0:

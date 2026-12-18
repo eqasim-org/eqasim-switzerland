@@ -145,6 +145,10 @@ remain supported, and upstream stages import the generic sentinel directly.
   optional cross-border homes/through endpoints, directional boundary source/sink
   facilities and imported external facilities. Boundary coordinates retain their
   one-metre right-side offset from the directed physical road.
+  External facilities whose ID is a Swiss destination keep the Swiss definition;
+  the others take the options of `data.external_population.facilities`, read from
+  eqasim-france's `<prefix>facilities.csv` (older exports: the purposes performed
+  there). Both pipelines write STATENT, SIRET and BPE IDs as plain numbers.
   Identical ID definitions are deduplicated; conflicting coordinates or activity
   definitions fail during preparation. IDs are compared in their serialized
   string representation.

@@ -1,6 +1,5 @@
 import numpy as np
 import pandas as pd
-import data.utils
 import geopandas as gpd
 import logging
 
@@ -42,13 +41,13 @@ def execute(context):
     df["x"] = df["LAMBERT_X"].astype(str).str.replace(",", ".").astype(float)
     df["y"] = df["LAMBERT_Y"].astype(str).str.replace(",", ".").astype(float)
 
-    # Canonical id from SIRET+coordinates (base62), falling back to
+    # Canonical id from SIRET+coordinates (plain numbers), falling back to
     # IRIS+type+coordinates when SIRET is missing. Keep in sync with
     # eqasim-france's data/bpe/cleaned.py.
     siret  = df["SIRET"].astype(str).str.strip()
-    x_key  = df["x"].round().astype("Int64").apply(lambda v: data.utils.to_base62(v) if pd.notna(v) else "")
-    y_key  = df["y"].round().astype("Int64").apply(lambda v: data.utils.to_base62(v) if pd.notna(v) else "")
-    siret_key = siret.apply(lambda s: data.utils.to_base62(int(s)) if s.isdigit() else "")
+    x_key  = df["x"].round().astype("Int64").apply(lambda v: str(int(v)) if pd.notna(v) else "")
+    y_key  = df["y"].round().astype("Int64").apply(lambda v: str(int(v)) if pd.notna(v) else "")
+    siret_key = siret.apply(lambda s: str(int(s)) if s.isdigit() else "")
 
     has_siret = siret.str.len() > 0
     df["enterprise_id"] = "FR_BPE_" + siret_key + "_" + x_key + "_" + y_key

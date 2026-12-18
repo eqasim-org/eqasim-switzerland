@@ -28,6 +28,7 @@ def configure(context):
     context.config("include_external_population", default=True)
     if context.config("include_external_population"):
         context.stage("data.external_population.read_outputs")
+        context.stage("data.external_population.facilities")
 
 
 def execute(context):
@@ -63,7 +64,9 @@ def execute(context):
             )
         )
 
-    # Imported activities reuse shared facility coordinates and IDs where available.
+    # Imported activities reuse shared facility coordinates and IDs where available:
+    # Swiss destinations keep their own definition, other facilities take the
+    # activity options eqasim-france exported for them.
 
     if context.config("include_external_population"):
         persons, activities, _ = context.stage("data.external_population.read_outputs")
@@ -76,10 +79,13 @@ def execute(context):
         )
         ids = external.destination_id.astype(str)
         keep = ~ids.eq(str(HOME_DESTINATION_ID)) & ~ids.str.startswith("home")
-        keep &= ~external.destination_id.isin(destinations.destination_id)
+        keep &= ~ids.isin(destinations.destination_id.astype(str))
         external = external.loc[keep]
+        offers = context.stage("data.external_population.facilities")
         for column in OPTIONS:
-            external[column] = True
+            external[column] = (
+                external.destination_id.astype(str).map(offers[column]).fillna(False).astype(bool)
+            )
         frames.append(_destinations(external))
 
     # Give airport activities explicit facilities at their sampled coordinates.
