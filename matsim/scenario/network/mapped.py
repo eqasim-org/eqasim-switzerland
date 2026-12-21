@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import math
 import os
 from functools import partial
 from pathlib import Path
@@ -19,6 +20,12 @@ def configure(context):
 
     context.config("threads", volatile=True)
     context.config("route_bike", True)
+    context.config("pt_artificial_link_fallback_speeds", None)
+    if config_tools.parse_boolean(context.config("pt_retime_on_demand_routes", False), "pt_retime_on_demand_routes"):
+        if context.config("pt_schedule", "gtfs") != "gtfs":
+            raise ValueError("pt_retime_on_demand_routes requires a GTFS schedule")
+        if config_tools.parse_boolean(context.config("gtfs_ignore_on_demand_stops", False), "gtfs_ignore_on_demand_stops"):
+            raise ValueError("pt_retime_on_demand_routes requires gtfs_ignore_on_demand_stops to be false")
     context.config("export_detailed_network", True)
     context.config("add_traffic_lights", True)
     context.config("java_memory", "50G", volatile=True)
@@ -153,6 +160,26 @@ def write_mapping_config(context, network_path, schedule_path):
         set_param("nLinkThreshold", 1, parent=assignment)
         set_param("networkModes", network_modes, parent=assignment)
         set_param("strictLinkRule", True, parent=assignment)
+
+    if config_tools.parse_boolean(context.config("pt_retime_on_demand_routes"), "pt_retime_on_demand_routes"):
+        if config_tools.get_param("retimeOnDemandRoutes", module) is None:
+            raise ValueError("pt_retime_on_demand_routes requires a pt2matsim build with retimeOnDemandRoutes")
+        set_param("retimeOnDemandRoutes", True)
+
+    speeds = context.config("pt_artificial_link_fallback_speeds")
+    if speeds is None:
+        speeds = {}
+    if not isinstance(speeds, dict):
+        raise ValueError("pt_artificial_link_fallback_speeds must map schedule modes to speeds in m/s")
+    if speeds and module.find(".//param[@name='artificialLinkFallbackSpeed']") is None:
+        raise ValueError("pt_artificial_link_fallback_speeds requires a pt2matsim build with artificialLinkFallbackSpeed")
+    for mode, speed in speeds.items():
+        if mode not in {"bus", "rail", "tram", "subway", "funicular"}:
+            raise ValueError(f"No mapping assignment for schedule mode {mode!r}")
+        if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not math.isfinite(speed) or speed < 0:
+            raise ValueError(f"Invalid artificial link fallback speed for {mode!r}, expected non-negative m/s")
+        assignment = config_tools.get_parameter_set(module, "transportModeAssignment", {"scheduleMode": mode})
+        set_param("artificialLinkFallbackSpeed", speed, parent=assignment)
 
     config_path = os.path.join(context.path(), "map_network.xml")
     config_tools.write_config(tree, config_path)

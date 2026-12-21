@@ -1,3 +1,4 @@
+import hashlib
 import os, os.path
 import shutil
 from pathlib import Path
@@ -8,7 +9,7 @@ import matsim.runtime.java as java
 import matsim.runtime.maven as maven
 
 DEFAULT_BRANCH = "dev/pt-integration"
-DEFAULT_COMMIT = "a7f88ee4a20fc90b141909dde417bedd3abefe79"
+DEFAULT_COMMIT = "f2a491d49cd376a42a0d86f8eabc609e7ca4163a"
 
 
 def configure(context):
@@ -68,6 +69,17 @@ def execute(context):
         shutil.copy(context.config("pt2matsim_path"), jar_path)
         
     return jar_path
+
+
+def validate(context):
+    # A local development JAR can be rebuilt without changing its path.
+    path = context.config("pt2matsim_path")
+    if path:
+        digest = hashlib.sha256()
+        with open(path, "rb") as jar:
+            for block in iter(lambda: jar.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest()
 
 
 def run(context, command, arguments, vm_arguments):
