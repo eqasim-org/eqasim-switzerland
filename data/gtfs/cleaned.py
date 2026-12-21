@@ -1,9 +1,11 @@
 import data.gtfs.utils as gtfs
 import datetime
 import os
+import re
 import zipfile
 import pandas as pd
 import logging
+from matsim.config.tools import parse_boolean
 from data.gtfs.sources import get_input_files, is_swiss_feed, selected_inputs, source_signatures
 
 logger = logging.getLogger("synpp")
@@ -26,6 +28,7 @@ def configure(context):
     context.config("data_path")
     context.config("gtfs_name", default = "")
     context.config("gtfs_folder", default = "gtfs")
+    context.config("gtfs_collapse_connection_stops", default = True)
 
     # Optional: keep only the services that are active on this date (YYYY-MM-DD) in every feed, e.g. to
     # build a "typical day" feed. Empty: keep all the services (pt2matsim then selects the day with gtfs_date).
@@ -70,11 +73,15 @@ def execute(context):
     filter_date = context.config("gtfs_filter_date")
     align_date = scenario_date(context) if context.config("gtfs_align_dates") else None
 
+    collapse = parse_boolean(context.config("gtfs_collapse_connection_stops"), "gtfs_collapse_connection_stops")
+
     # Load feeds
     feeds = []
     for path in input_files:
         logger.info(path)
         feed = gtfs.read_feed(path)
+        if collapse:
+            feed = collapse_connection_stops(feed)
         feed = gtfs.clean_feed(feed)
         feed = gtfs.repair_backward_stop_times(feed) # e.g. a missing time written 00:00:00, refused by MATSim
 
@@ -179,6 +186,74 @@ def execute(context):
     # Return the merged feed (the other stages read the files of output/ with context.path)
 
     return zip_path
+
+
+def collapse_connection_stops(feed):
+    """Fold virtual Connexion calls into the physical call at the same place and time.
+
+    Check this before merging feeds or unifying stop names. Never infer aliases from
+    coordinates alone. Keep ambiguous aliases intact so their transfers still work.
+    """
+    stops, times = feed["stops"], feed["stop_times"]
+    if "stop_name" not in stops:
+        return feed
+    candidates = stops.loc[stops["stop_name"].astype("string").str.startswith("Connexion ", na = False)]
+    if candidates.empty:
+        return feed
+
+    coords = dict(zip(stops["stop_id"].astype(str), zip(stops["stop_lat"], stops["stop_lon"])))
+    aliases = {}
+    for stop in candidates.itertuples():
+        key = str(stop.stop_id)
+        match = re.fullmatch(r"(.+)-\d+-\d+-CX", key)
+        if match and all(pd.notna(x) for x in coords[key]) and coords.get(match[1]) == coords[key]:
+            aliases[key] = match[1]
+    if not aliases:
+        return feed
+
+    # Only sort trips with a candidate. Several Connexion calls can flank one real call.
+    affected = times.loc[times["stop_id"].isin(aliases), "trip_id"]
+    if affected.empty:
+        return feed
+    call = times.loc[times["trip_id"].isin(affected.unique()),
+                     ["trip_id", "stop_sequence", "stop_id", "arrival_time", "departure_time"]].copy()
+    call["stop_sequence"] = pd.to_numeric(call["stop_sequence"], errors = "raise")
+    call = call.sort_values(["trip_id", "stop_sequence"], kind = "stable")
+    virtual = call["stop_id"].isin(aliases)
+    call["physical"] = call["stop_id"].replace(aliases)
+    keys = call[["trip_id", "physical", "arrival_time", "departure_time"]]
+    group = keys.ne(keys.shift()).fillna(True).any(axis = 1).cumsum()
+    timed = call[["arrival_time", "departure_time"]].fillna("").ne("").all(axis = 1)
+    paired = timed & ((~virtual).groupby(group).transform("sum") == 1)
+    # A single GTFS transfer may cover many trips. Redirect an ID only if all its calls are paired.
+    ambiguous = set(call.loc[virtual & ~paired, "stop_id"])
+    remove = set(call.loc[virtual, "stop_id"]) - ambiguous - set(stops.get("parent_station", []))
+    # Keep IDs referenced by translations, which may contain language-specific connection labels.
+    if "translations" in feed and "record_id" in feed["translations"]:
+        remove -= set(feed["translations"]["record_id"])
+    if not remove:
+        return feed
+
+    replace = {alias: aliases[alias] for alias in remove}
+    result = dict(feed)
+    result["stop_times"] = times.loc[~times["stop_id"].isin(remove)]
+    result["stops"] = stops.loc[~stops["stop_id"].isin(remove)]
+    for table in ("transfers", "pathways"):
+        if table in feed:
+            rules = feed[table].copy()
+            # Keep timed transfers (including trip-specific rules) but discard walking
+            # connections between two IDs that now describe the very same platform.
+            different = rules["from_stop_id"] != rules["to_stop_id"]
+            for column in ("from_stop_id", "to_stop_id"):
+                rules[column] = rules[column].replace(replace)
+            collapsed = different & (rules["from_stop_id"] == rules["to_stop_id"])
+            if table == "transfers":
+                collapsed &= pd.to_numeric(rules["transfer_type"]) == 2
+            result[table] = rules.loc[~collapsed].drop_duplicates()
+    logger.info("Folded %d Connexion calls at %d virtual stops into physical calls, kept %d ambiguous IDs",
+                len(times) - len(result["stop_times"]), len(remove), len(ambiguous))
+    return result
+
 
 def write_zip(output_path, folder):
     """The files of output_path compressed into folder/merged-gtfs-<YYYYMMDD>.zip, with the date of the build (as the
