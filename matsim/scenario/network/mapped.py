@@ -5,6 +5,7 @@ import os
 from functools import partial
 from pathlib import Path
 from matsim.config import tools as config_tools
+from matsim.scenario.network.bus_corridors import configure_bus_matching
 import matsim.runtime.pt2matsim as pt2matsim
 from matsim.scenario.network.utils.stop_split_attributes import normalize_signal_flags
 
@@ -109,7 +110,9 @@ def execute(context):
 
 def validate(context):
     helper = Path(__file__).with_name("utils") / "stop_split_attributes.py"
-    return hashlib.sha256(helper.read_bytes()).hexdigest()
+    digest = hashlib.sha256(helper.read_bytes())
+    digest.update(Path(__file__).with_name("bus_corridors.py").read_bytes())
+    return digest.hexdigest()
 
 
 def write_mapping_config(context, network_path, schedule_path):
@@ -132,10 +135,7 @@ def write_mapping_config(context, network_path, schedule_path):
     if context.config("route_bike"):
         modes_to_keep += ",bike"
     set_param("modesToKeepOnCleanUp", modes_to_keep)
-    set_param("modeSpecificRules", True)
-    set_param("maxTravelCostFactor", 10)
-    set_param("splitLinksAtStops", True)
-    set_param("stopLinkSplittingModes", "bus")
+    configure_bus_matching(module)
     if context.config("export_detailed_network"):
         geometry_path = "%s/detailed_network.csv" % context.path("matsim.scenario.network.convert_osm")
         if not os.path.isfile(geometry_path):
@@ -147,8 +147,6 @@ def write_mapping_config(context, network_path, schedule_path):
         set_param("inputNetworkGeometryFile", "")
         set_param("outputNetworkGeometryFile", "")
 
-    assignment = config_tools.get_parameter_set(module, "transportModeAssignment", {"scheduleMode": "bus"})
-    set_param("networkModes", "bus", parent=assignment)
     for mode, network_modes, distance in (
         ("rail", "rail,light_rail,train", 120.0),
         ("tram", "tram", 180.0),

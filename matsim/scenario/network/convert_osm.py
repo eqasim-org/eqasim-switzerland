@@ -1,11 +1,11 @@
 import os
-import re
-
-import matsim.runtime.pt2matsim as pt2matsim
-from matsim.scenario.network.utils.network_handler import NetworkHandler
 import shutil
 import hashlib
 from pathlib import Path
+
+from matsim.config.tools import parse_boolean
+from matsim.scenario.network.utils.network_handler import NetworkHandler
+
 
 def configure(context):
     context.stage("matsim.scenario.network.convert_osm_pt2matsim")
@@ -31,6 +31,9 @@ def configure(context):
     context.config("assign_elevations", True)
     context.config("simplify_network_in_eqasim", True)
     context.config("only_important_roads_outside_border", True)
+    context.config("protect_bus_corridors", True)
+    if _protect_bus_corridors(context):
+        context.stage("matsim.scenario.network.bus_corridors")
     # Register the buffer on the stage so Synpp invalidates older 2 km networks.
     context.config("minor_road_border_buffer", 5000.0)
     # only if simplify network is true
@@ -78,13 +81,20 @@ def execute(context):
 
     schedule_path = context.stage("matsim.scenario.network.convert_pt_schedule")["schedule"]
 
+    bus_corridors = context.stage("matsim.scenario.network.bus_corridors") if _protect_bus_corridors(context) else set()
+
     network_pickle = "%s/network.pkl" % context.path() # faster to read if we need it in the pipeline, it should be read from this file from now on
     path_to_border_crossing_links = "%s/border_crossing_links.parquet" % context.path()
 
     return NetworkHandler(context, network_path, detailed_network_path,
-                          schedule_path = schedule_path,
+                          schedule_path = schedule_path, bus_corridors=bus_corridors,
                           path_to_border_crossing_links = path_to_border_crossing_links
                           ).process_network(save_as_pickle = True, network_pickle = network_pickle)
+
+
+def _protect_bus_corridors(context):
+    return (parse_boolean(context.config("only_important_roads_outside_border"), "only_important_roads_outside_border")
+            and parse_boolean(context.config("protect_bus_corridors"), "protect_bus_corridors"))
 
 
 def validate(context):

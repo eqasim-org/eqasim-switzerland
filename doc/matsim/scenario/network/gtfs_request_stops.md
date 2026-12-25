@@ -17,6 +17,8 @@ config:
   gtfs_ignore_on_demand_stops: false
   pt_retime_on_demand_routes: false
   pt_link_report: true
+  protect_bus_corridors: true
+  pt2matsim.preserveExplicitBusAccess: true
   # Speeds are in m/s. Set bus to 0 to disable its fallback.
   pt_artificial_link_fallback_speeds:
     bus: 8.333333333333334
@@ -43,6 +45,28 @@ config:
   reflect local conditions. The Swiss default is 30 km/h for buses. An explicit mapping
   replaces the default, and `null` disables all fallback speeds. A zero-second timetable
   gap can still produce a late arrival even with a realistic driving speed.
+
+## Preserving bus roads
+
+When `only_important_roads_outside_border` and `protect_bus_corridors` are enabled,
+`matsim.scenario.network.bus_corridors` maps bus routes with at least one stop outside
+the simulation region on the original converted network. The extra pass uses the mapper's
+road geometry, stop splitting and turn restrictions. Synpp caches the directed road IDs.
+Changing only the fallback speed does not repeat this pass. Set `protect_bus_corridors`
+to `false` to skip it. A route entirely inside the region gets no extra protection from
+this pass, even if the road between its stops briefly leaves the region.
+
+The cleaner keeps scheduled roads that would disappear during minor-road pruning or
+car connectivity cleaning for transit only. It requires existing bus access, preserves
+the original travel direction and records the retained IDs in `cleaning_events.jsonl.gz`
+with action `transit_only`. The total appears as `retained_transit_only_links` in
+`statistics_of_cleaning_network.json`. These links do not open new car or truck routes.
+
+To keep explicitly permitted bus directions in isolated local networks, leave
+`pt2matsim.respectVehicleAccess` and `pt2matsim.preserveExplicitBusAccess` enabled.
+The latter requires the updated converter from `dev/pt-integration`. Until the pinned
+revision above is updated, set `pt2matsim_path` to a local shaded JAR containing the
+option. Older builds log a warning and follow their original bus connectivity policy.
 
 ## Choosing the schedule for request stops
 
