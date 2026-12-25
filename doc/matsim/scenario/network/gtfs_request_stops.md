@@ -5,10 +5,15 @@ under the pipeline's `config` key. A setting left out uses its default.
 
 ## Converter version
 
-The pipeline builds the pinned [pt2matsim revision](https://github.com/matsim-org/pt2matsim/commit/f2a491d49cd376a42a0d86f8eabc609e7ca4163a)
+The pipeline builds the pinned [pt2matsim revision](https://github.com/matsim-org/pt2matsim/commit/79c1c18b12389a3178c724d07eb2e80d6f4862e6)
 from `dev/pt-integration` by default. It supports request-stop filtering, shared stop links,
-free-flow retiming and artificial connector fallback speeds. Leave `pt2matsim_path` unset to
-use this build. For local development, set it to a compatible shaded JAR. Synpp checks the
+free-flow retiming and artificial connector fallback speeds. SpeedyALT checks the final
+turn into the destination link. After stop adjustments the mapper checks each complete
+route for prohibited sequences, including turns that span a stop. It tries a legal detour
+before using an artificial connector.
+
+Leave `pt2matsim_path` unset to use the pinned build. For local development, set it
+to a compatible shaded JAR. Synpp checks the
 JAR contents so a rebuild at the same path invalidates cached conversion results.
 
 ```yaml
@@ -64,9 +69,8 @@ with action `transit_only`. The total appears as `retained_transit_only_links` i
 
 To keep explicitly permitted bus directions in isolated local networks, leave
 `pt2matsim.respectVehicleAccess` and `pt2matsim.preserveExplicitBusAccess` enabled.
-The latter requires the updated converter from `dev/pt-integration`. Until the pinned
-revision above is updated, set `pt2matsim_path` to a local shaded JAR containing the
-option. Older builds log a warning and follow their original bus connectivity policy.
+The pinned converter supports both options. Older local builds without
+`preserveExplicitBusAccess` log a warning and follow their original bus connectivity policy.
 
 ## Choosing the schedule for request stops
 

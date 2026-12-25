@@ -9,7 +9,7 @@ import matsim.runtime.java as java
 import matsim.runtime.maven as maven
 
 DEFAULT_BRANCH = "dev/pt-integration"
-DEFAULT_COMMIT = "f2a491d49cd376a42a0d86f8eabc609e7ca4163a"
+DEFAULT_COMMIT = "79c1c18b12389a3178c724d07eb2e80d6f4862e6"
 
 
 def configure(context):
