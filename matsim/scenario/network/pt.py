@@ -35,7 +35,7 @@ def execute(context):
     if parse_boolean(context.config("pt_link_report"), "pt_link_report"):
         folder = Path(context.path())
         count, conflicts = pt_link_report.write_reports(paths["network"], schedule_path, folder)
-        logger.info("Flagged %d artificial links and %d stop pairs with missing or non-positive time in %s",
+        logger.info("Flagged %d artificial links and %d stop pairs with timetable or shared-link conflicts in %s",
                     count, conflicts, folder)
 
     paths["schedule"] = schedule_path

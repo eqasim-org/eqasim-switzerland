@@ -62,9 +62,17 @@ Booking behaviour, vehicle rotations and guaranteed connections are not recalcul
 `pt2matsim:freeFlowRetimed` route attribute identifies changed schedules. This calculation uses
 the pt2matsim network before optional downstream Swiss route corrections or speed calibration.
 
+## Checking the service day
+
+For a date-specific test, set `gtfs_date: "20260320"` in the test configuration. This selects
+Friday, 20 March 2026. Check the actual service periods in the feed before choosing a day.
+`dayWithMostServices` maximizes the number of active service IDs across the whole feed. It
+can omit an operator even when its routes appear in the output as empty lines. Check actual
+departures when comparing two scenarios.
+
 ## Checking the result
 
-The `matsim.scenario.network.pt` cache directory contains two CSVs after optional route corrections.
+The `matsim.scenario.network.pt` cache directory contains three CSVs after optional route corrections.
 Set `pt_link_report` to false to skip the extra network and schedule scan.
 
 - `artificial_pt_links.csv` gives each suspect link traversal per route, including link length,
@@ -72,7 +80,18 @@ Set `pt_link_report` to false to skip the extra network and schedule scan.
   1 m/s, missing or non-positive time and unmatched stop sequences. Free-flow vehicle hours use
   link length divided by speed, multiplied by departures and divided by 3,600. They exclude traffic,
   dwell and waiting. They do not measure simulated delay.
-- `pt_schedule_conflicts.csv` flags distinct locations with missing or non-positive travel time
-  over a mapped path. It includes straight-line distance in metres and the number of artificial
-  links. A count of zero can still indicate an impossible timetable on real roads. Check request
-  rules and the source stop sequence before assigning new times.
+- `pt_schedule_conflicts.csv` includes pairs at distinct locations with a missing or non-positive
+  travel time, as well as pairs that occupy one traversal even with a positive time. Each pair
+  appears once per occurrence in a route variant. A shared traversal has a `shared_link_id`
+  and zero intervening links. The `reason` and `free_flow_retimed` fields distinguish the cases.
+  A vehicle returning to a link later on a loop can legitimately serve the same link twice.
+- `slow_pt_connectors.csv` ranks connectors at or below 1 m/s by free-flow vehicle-hours.
+  It omits stop facility links and self-loops. Counts cover all modes sharing each link and
+  include every departure on every traversal. The four timing columns sum to `traversals`.
+  `positive_time` and `missing_or_nonpositive_time` refer to schedules without free-flow
+  retiming. `retimed` counts visits whose offsets were rebuilt. `unmatched` counts traversals
+  that could not be assigned to a pair of stops.
+
+A high hour count is a reason to inspect the source times and network coverage. A short connector
+with positive scheduled time can be slow by design. For a connector used only on retimed routes,
+check the original GTFS timing before drawing conclusions about the fallback speed.
