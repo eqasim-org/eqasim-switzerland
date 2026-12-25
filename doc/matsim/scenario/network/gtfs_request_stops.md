@@ -17,9 +17,9 @@ config:
   gtfs_ignore_on_demand_stops: false
   pt_retime_on_demand_routes: false
   pt_link_report: true
-  # Optional example in m/s. Omit this setting to leave fallback speeds disabled.
-  # pt_artificial_link_fallback_speeds:
-  #   bus: 8.33
+  # Speeds are in m/s. Set bus to 0 to disable its fallback.
+  pt_artificial_link_fallback_speeds:
+    bus: 8.333333333333334
 ```
 
 ## What reaches MATSim
@@ -40,7 +40,9 @@ config:
 - `matsim.scenario.network.mapped` can apply an explicit fallback speed by schedule mode
   (`bus`, `tram`, `rail`, `subway`, `funicular`). Zero disables the fallback. It only raises speeds
   of artificial connectors without a usable positive travel time on any route. The value should
-  reflect local conditions. The example of 8.33 m/s is illustrative.
+  reflect local conditions. The Swiss default is 30 km/h for buses. An explicit mapping
+  replaces the default, and `null` disables all fallback speeds. A zero-second timetable
+  gap can still produce a late arrival even with a realistic driving speed.
 
 ## Choosing the schedule for request stops
 

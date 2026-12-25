@@ -20,7 +20,7 @@ def configure(context):
 
     context.config("threads", volatile=True)
     context.config("route_bike", True)
-    context.config("pt_artificial_link_fallback_speeds", None)
+    context.config("pt_artificial_link_fallback_speeds", {"bus": 30 / 3.6})
     if config_tools.parse_boolean(context.config("pt_retime_on_demand_routes", False), "pt_retime_on_demand_routes"):
         if context.config("pt_schedule", "gtfs") != "gtfs":
             raise ValueError("pt_retime_on_demand_routes requires a GTFS schedule")
