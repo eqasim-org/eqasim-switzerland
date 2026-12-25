@@ -327,9 +327,10 @@ def test_nested_paths_survive_config_relocation(tmp_path, base):
 
 
 def test_mapper_preserves_geometry_and_assignment_options(tmp_path):
-    from matsim.scenario.network.mapped import write_mapping_config
+    from matsim.scenario.network.mapped import configure, write_mapping_config
     context = Context(tmp_path / 'mapper', {'threads': 3, 'route_bike': True, 'export_detailed_network': False})
-    (context.directory / 'map_network_template.xml').write_text('<config><module name="PublicTransitMapping"><parameterset type="transportModeAssignment"><param name="scheduleMode" value="bus"/><param name="networkModes" value="wrong"/></parameterset></module></config>')
+    configure(context)
+    (context.directory / 'map_network_template.xml').write_text('<config><module name="PublicTransitMapping"><parameterset type="transportModeAssignment"><param name="scheduleMode" value="bus"/><param name="networkModes" value="wrong"/><param name="artificialLinkFallbackSpeed" value="0"/></parameterset></module></config>')
     result = write_mapping_config(context, '/network.xml.gz', '/schedule.xml.gz')
     assert value(result, 'PublicTransitMapping.inputNetworkFile') == '/network.xml.gz'
     assert value(result, 'PublicTransitMapping.splitLinksAtStops') == 'true'
@@ -338,6 +339,7 @@ def test_mapper_preserves_geometry_and_assignment_options(tmp_path):
     items = tools.read_config(result).findall("module/parameterset")
     assert len(items) == 5
     assert items[0].find("param[@name='networkModes']").get('value') == 'bus'
+    assert float(items[0].find("param[@name='artificialLinkFallbackSpeed']").get("value")) == pytest.approx(30 / 3.6)
     rail = next(item for item in items if item.find("param[@name='scheduleMode']").get('value') == 'rail')
     assert rail.find("param[@name='strictLinkRule']").get('value') == 'true'
 

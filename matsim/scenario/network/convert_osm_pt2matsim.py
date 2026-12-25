@@ -1,3 +1,5 @@
+import logging
+
 import matsim.runtime.pt2matsim as pt2matsim
 from lxml import etree
 from functools import partial
@@ -15,6 +17,7 @@ def configure(context):
     context.config("parseTurnRestrictions", True)
     context.config("pt2matsim.respectVehicleAccess", True)
     context.config("pt2matsim.allowPtRoutesOnPrivateRoads", True)
+    context.config("pt2matsim.preserveExplicitBusAccess", True)
     context.config("pt2matsim.maxLinkLength", 1000.0)
     context.config("pt2matsim.useOsmTurnArrows", True)
     context.config("java_memory", "50G", volatile=True)
@@ -58,8 +61,8 @@ def execute(context):
 
     # --- 1. Fix bus subnetwork ----------------------------------------
     for subnet in osm_module.xpath('parameterset[@type="routableSubnetwork"]'):
-        allowed = get_param("allowedTransportModes", parent=subnet)
-        if allowed is not None and allowed.get("value") == "bus, car":
+        mode = get_param("subnetworkMode", parent=subnet)
+        if mode is not None and mode.get("value") == "bus":
             config_tools.set_param("allowedTransportModes", "bus", subnet)
 
     # --- 2. Add taxi & bus to all road wayDefaultParams ---------------
@@ -81,6 +84,15 @@ def execute(context):
     set_param("parseTurnRestrictions", str(context.config("parseTurnRestrictions")).lower())
     set_param("respectVehicleAccess", str(context.config("pt2matsim.respectVehicleAccess")).lower())
     set_param("allowPtRoutesOnPrivateRoads", str(context.config("pt2matsim.allowPtRoutesOnPrivateRoads")).lower())
+    preserve = config_tools.parse_boolean(context.config("pt2matsim.preserveExplicitBusAccess"),
+                                          "pt2matsim.preserveExplicitBusAccess")
+    if get_param("preserveExplicitBusAccess") is not None:
+        set_param("preserveExplicitBusAccess", preserve)
+    elif preserve:
+        logging.getLogger(__name__).warning(
+            "This pt2matsim build lacks preserveExplicitBusAccess. Isolated bus streets may be lost. "
+            "Use an updated pt2matsim_path to preserve them."
+        )
     set_param("useOsmTurnArrows", str(context.config("pt2matsim.useOsmTurnArrows")).lower())
     if context.config("add_traffic_lights"):
         # The approach matcher needs the original way ID on each directed link.

@@ -25,11 +25,13 @@ logger = logging.getLogger("synpp:\t\t NetworkHandler")
 
 class NetworkHandler:
     def __init__(self, context, network_path: str, detailed_network_path:str, schedule_path: str = None,
-                 path_to_border_crossing_links: str = None):
+                 path_to_border_crossing_links: str = None, bus_corridors=None):
         self.network_path = network_path
         self.detailed_network_path = detailed_network_path
         self.path_to_border_crossing_links = path_to_border_crossing_links
         self.schedule_path = schedule_path
+        self.bus_corridors = bus_corridors
+        self.transit_only = set()
         self.net = read_network(network_path, context=context)
         self.context = context
 
@@ -131,7 +133,8 @@ class NetworkHandler:
         protected_nodes = self._compute_pt_stop_protected_nodes() if simplify else set()
 
         with CleaningAudit(Path(self.context.path()) / "cleaning_events.jsonl.gz") as audit:
-            self.net, stats = networkCleaner(self.net, self.context, audit=audit).run(
+            cleaner = networkCleaner(self.net, self.context, audit=audit, bus_corridors=self.bus_corridors)
+            self.net, stats = cleaner.run(
                 remove_network_loops=simplify and self.context.config("remove_network_loops"),
                 remove_replicate_links=simplify and self.context.config("remove_replicate_links"),
                 remove_nodes_with_no_intersection=simplify and self.context.config("remove_nodes_with_no_intersection"),
@@ -140,6 +143,7 @@ class NetworkHandler:
                 only_important_roads_outside_border=filter_roads,
                 protected_nodes=protected_nodes,
             )
+            self.transit_only = cleaner.transit_only
             stats["audit"] = audit.summary()
 
         with open("%s/statistics_of_cleaning_network.json" % self.context.path(), "w") as f:
@@ -212,7 +216,7 @@ class NetworkHandler:
     def _route_bike_if_requested(self):
         if self.context.config("route_bike"):
             logger.info("Routing Bike...")
-            self.net.links = networkCleaner(self.net).add_bike_to_network()
+            self.net.links = networkCleaner(self.net).add_bike_to_network(exclude=self.transit_only)
 
     def _tag_border_crossing_points(self):
         # Detect true country transitions using full, directed, LV95 link shapes.
