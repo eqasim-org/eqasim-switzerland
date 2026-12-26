@@ -15,9 +15,11 @@ import logging
 logger = logging.getLogger(__name__)
 
 class networkCleaner():
-    def __init__(self, network, context=None, audit=None):
+    def __init__(self, network, context=None, audit=None, bus_corridors=None):
         self.context = context
         self.audit = audit
+        self.bus_corridors = bus_corridors or set()
+        self.transit_only = set()
         self.links = network.links.copy()
         self.nodes = network.nodes.copy()        
         self.network = network
@@ -52,6 +54,9 @@ class networkCleaner():
         protected = restricted_link_ids(zip(df.link_id, df.attributes)) if (
             remove_network_loops or remove_replicate_links or remove_nodes_with_no_intersection
         ) else set()
+
+        # Keep the IDs of scheduled directions through duplicate removal and contraction.
+        protected.update(self.bus_corridors)
 
         # Removing loops (restriction identities must remain valid).
         if remove_network_loops:
@@ -94,7 +99,8 @@ class networkCleaner():
             logger.info("Removed truck access from %d disconnected links; links retained.", num_removed)
             df = clean_restriction_references(df)
 
-        self.links = df        
+        stats["retained_transit_only_links"] = len(self.transit_only)
+        self.links = df
         
         if correct_speeds:
             # Limit the speed limit in the network
@@ -136,9 +142,32 @@ class networkCleaner():
             ends = nodes.loc[candidates.to_node, ["x", "y"]].to_numpy()
             geometries = linestrings(np.stack([starts, ends], axis=1))
         outside_ids = candidates.loc[~intersects(geometries, border), "link_id"]
+        remove = df.link_id.isin(outside_ids)
+        df, remove = self._retain_bus_links(df, remove, "outside_region")
         if self.audit:
-            self.audit.rows(candidates.loc[candidates.link_id.isin(outside_ids)], "outside_region")
-        return df.loc[~df.link_id.isin(outside_ids)].reset_index(drop=True)
+            self.audit.rows(df.loc[remove], "outside_region")
+        return df.loc[~remove].reset_index(drop=True)
+
+    def _retain_bus_links(self, df, remove, reason):
+        """Keep only existing transit permissions on roads otherwise removed."""
+        if not self.bus_corridors:
+            return df, remove
+        protect = remove & df.link_id.isin(self.bus_corridors)
+        if not protect.any():
+            return df, remove
+        protect.loc[protect] = df.loc[protect, "modes"].str.split(",").map(lambda modes: "bus" in modes)
+        if not protect.any():
+            return df, remove
+
+        df = df.copy()
+        df.loc[protect, "modes"] = df.loc[protect, "modes"].map(
+            lambda modes: ",".join(m for m in modes.split(",") if m in {"bus", "pt"})
+        )
+        self.transit_only.update(df.loc[protect, "link_id"])
+        if self.audit:
+            self.audit.rows(df.loc[protect], "bus_corridor_" + reason, action="transit_only", mode="bus")
+        logger.info("Retained %d bus corridor links for transit only (%s).", int(protect.sum()), reason)
+        return df, remove & ~protect
 
     @staticmethod
     def _apply_connectivity_filter(df, selected, connected, mode, remove_mode_only):
@@ -166,6 +195,9 @@ class networkCleaner():
         logger.info("    Building sequence-aware connectivity graph for %s ...", mode)
         connected_ids = largest_connected_links(mode_links, mode)
         connected = df["link_id"].isin(connected_ids)
+        if mode == "car" and not remove_mode_only and self.bus_corridors:
+            df, disconnected = self._retain_bus_links(df, selected & ~connected, "disconnected_car")
+            selected = connected | disconnected
         if self.audit:
             self.audit.rows(df.loc[selected & ~connected], "disconnected_"+mode,
                             action="mode_removed" if remove_mode_only else "removed", mode=mode)
@@ -305,13 +337,19 @@ class networkCleaner():
         result = pd.concat([retained, pd.DataFrame(replacements, columns=df.columns)], ignore_index=True)
         return result, stats
 
-    def add_bike_to_network(self):
+    def add_bike_to_network(self, exclude=None):
         car_links = self.links.modes.str.split(',').map(lambda x: "car" in x)
         taxi_links = self.links.modes.str.split(',').map(lambda x: "taxi" in x)
         bus_links = self.links.modes.str.split(',').map(lambda x: "bus" in x)
         truck_links = self.links.modes.str.split(',').map(lambda x: "truck" in x)
         candidate_links = car_links | taxi_links | bus_links | truck_links
         
+        if exclude:
+            candidate_links &= ~self.links.link_id.isin(exclude)
+
+        if not candidate_links.any():
+            return self.links
+
         # find largest connected component of this network and add bike to these links
         G = nx.DiGraph()
         G.add_edges_from(zip(self.links.loc[candidate_links,'from_node'], 

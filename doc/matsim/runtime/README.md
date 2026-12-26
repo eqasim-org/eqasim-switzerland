@@ -5,8 +5,14 @@
 
 ```yaml
 eqasim_branch: cmdp_new_developments
-eqasim_commit: 31debf37d5a399676daef7c1a042691554edd6fc
+eqasim_commit: 5cfcd659930d11fbd72ea67f2acccd06546e9f3d
 ```
+
+The pinned SpeedyALT router checks whether the final turn into the destination
+link is legal. It keeps separate landmark distances for each approach and
+applies the inclusive cost limit to the links between the two endpoints.
+The [transit mapper](../scenario/network/gtfs_request_stops.md) uses the same
+routing rules when matching scheduled services.
 
 The default pins the Java runtime and its bundled Linux/Windows Rust router,
 including rate-limited routing health and memory diagnostics. No Rust installation
